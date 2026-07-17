@@ -45,6 +45,6 @@ pub use game::Reversi;
 pub use game::MoveRecord;
 pub use zobrist::ZobristTable;
 pub use pattern::{Pattern, PatternSet, PatternWeights, SET12_PATTERNS, LINEAR_PATTERNS};
-pub use evaluator::{AdamOptimizer, Evaluator, STAGE_COUNT};
+pub use evaluator::{AdamOptimizer, Evaluator, Optimizer, SgdOptimizer, STAGE_COUNT};
 pub use solver::{EndSolverMode, EndSolverResult, Solver};
 pub use trainer::{Example, Trainer};
