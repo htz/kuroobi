@@ -46,7 +46,10 @@ pub use board::BOARD_INIT_STRING;
 pub use game::Reversi;
 pub use game::MoveRecord;
 pub use zobrist::ZobristTable;
-pub use pattern::{Pattern, PatternSet, PatternWeights, SET12_PATTERNS, LINEAR_PATTERNS};
+pub use pattern::{
+    Pattern, PatternSet, PatternWeights, SET12_PATTERNS, LINEAR_PATTERNS,
+    LINEAR_PLUS_PATTERNS,
+};
 pub use pattern_index::{PatternIndexer, PatternIndices};
 pub use evaluator::{AdamOptimizer, Evaluator, Optimizer, SgdOptimizer, STAGE_COUNT};
 pub use search::{Searcher, SearchResult};
