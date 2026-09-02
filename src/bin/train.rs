@@ -139,8 +139,7 @@ Options:
                     A shared rate starves the rare cells and overshoots the
                     common ones, and the rate that suits neither gets halved
                     again and again -- 16 halvings in 29 epochs here without
-                    the stage converging. Per-cell rate:
-                    (`lr = alpha / n_appear[cell]`)
+                    the stage converging
   --restore-on-halve  On a halving, put the stage back on the weights that
                     scored its best before continuing. Halving alone only
                     slows a drift: training resumes from the weights that
