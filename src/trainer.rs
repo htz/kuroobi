@@ -521,10 +521,7 @@ mod tests {
             white: b.white,
             score: 2.0,
         }];
-        let mut trainer = Trainer::new(
-            Linear::new(LINEAR_PATTERNS),
-            SgdOptimizer::new(0.01, 0.5),
-        );
+        let mut trainer = Trainer::new(Linear::new(LINEAR_PATTERNS), SgdOptimizer::new(0.01, 0.5));
         let before = trainer.optimizer.learning_rate;
         trainer.train_pass(&examples, |_, _| {});
         assert_eq!(trainer.optimizer.learning_rate, before, "pass holds lr");

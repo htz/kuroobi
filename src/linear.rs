@@ -663,11 +663,6 @@ impl Linear {
         self.weights[stage][pattern][index]
     }
 
-    /// Disc-count feature weight for `count` player discs at `stage`.
-    pub fn num_weight(&self, stage: usize, count: usize) -> f32 {
-        self.num_weights[stage][count]
-    }
-
     pub fn set_weight(&mut self, stage: usize, pattern: usize, index: usize, value: f32) {
         self.invalidate_flat();
         self.weights[stage][pattern][index] = value;
@@ -1447,10 +1442,10 @@ mod tests {
         let e = Linear::new(LINEAR_PATTERNS);
         e.save_weights(&path).unwrap();
 
-        let mut set12 = Linear::new(crate::pattern::SET12_PATTERNS);
+        let mut other = Linear::new(crate::pattern::NNUE_PATTERNS);
         assert!(
-            set12.load_weights(&path).is_err(),
-            "loading linear-set weights into a set12 linear must fail"
+            other.load_weights(&path).is_err(),
+            "loading one set's weights into another set's linear must fail"
         );
 
         std::fs::remove_file(&path).ok();
