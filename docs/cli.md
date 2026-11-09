@@ -61,7 +61,7 @@ linear_train --stage 40 --epochs 20 --weights weights/linear.bin \
       --val val.rec \
       train/*.rec
 
-# Every stage with Adam on the GPU (build with --features gpu)
+# Every stage with Adam on the GPU
 linear_train --optimizer adam --gpu --cosine --epochs 20 \
       --weights weights/linear.bin --val val.rec \
       train/*.rec
