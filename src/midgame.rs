@@ -905,6 +905,7 @@ impl NnueSearch {
         let mut kids: [Kid; MAX_KIDS] = [(Position(0), 0, 0); MAX_KIDS];
         let mut scratch = *acc;
         let n = self.ordered_into(b, &mut scratch, 1, b.movable(), &mut kids, false, 64, 64);
+        self.nodes += n as u64;
         let want = depth.saturating_sub(1);
         let bar = value - margin;
         for pos in kids[..n].iter().map(|k| k.0).filter(|p| Some(*p) != best) {
@@ -1459,7 +1460,9 @@ impl NnueSearch {
         let ordered = depth >= 2 && moves.count_ones() > 1;
         let n_kids = if ordered {
             let first_key = if early { tt_move } else { 64 };
-            self.ordered_into(
+            let keyed = |sq: u8| moves & 1u64.checked_shl(sq as u32).unwrap_or(0);
+            let scored = (moves & !keyed(first_key) & !keyed(tt_move2)).count_ones();
+            let n = self.ordered_into(
                 b,
                 acc,
                 depth,
@@ -1468,7 +1471,9 @@ impl NnueSearch {
                 null_window,
                 first_key,
                 tt_move2,
-            )
+            );
+            self.nodes += scored as u64;
+            n
         } else {
             let mut n = 0usize;
             let mut m = moves;
