@@ -17,10 +17,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test --release
 ```
 
-`cargo fmt` must leave no diff. Clippy exceptions exist only for loops
-whose iteration order is meaningful and for wide-signature search
-functions, allowed per module with the reason commented in code; fix
-everything else.
+Clippy exceptions exist only for loops whose iteration order is
+meaningful and for wide-signature search functions, allowed per module
+with the reason commented in code.
 
 **The GUI is a workspace member outside `default-members`.** Root
 `cargo fmt --all` formats it, but root clippy and test skip it. When
@@ -30,53 +29,34 @@ you touch the GUI, also run:
 cd crates/gui && cargo clippy --all-targets -- -D warnings && cargo test --release
 ```
 
-Before the GUI joined the workspace, missing this produced four
-consecutive red CI runs while everything passed locally.
-
-### If CI fails but local passes, suspect the toolchain first
-
-CI uses `rust-toolchain@stable`, i.e. always the latest stable. An
-older local toolchain silently misses newly added clippy lints (this
-happened: 1.92 locally missed four 1.98 lints).
-
-```sh
-rustup update stable    # get on CI's footing before fixing
-```
+CI uses the latest stable toolchain; when CI fails but local passes,
+run `rustup update stable` before fixing anything.
 
 ## Touching the GUI
 
-**Tauri embeds the frontend into the binary.** Build order matters or
-the screen simply never updates:
+**Tauri embeds the frontend into the binary**, so the frontend builds
+first:
 
 ```sh
 cd crates/gui
-npm run build    # frontend first
+npm run build
 cargo build --release
 ```
 
-The reverse order builds fine and changes nothing — half a day was
-once lost to this.
-
-**Verify the embed instead of guessing.** Check that the JS filename
-referenced by `ui/index.html` exists inside the binary (the name is a
-content hash, so a match proves freshness):
+**Verify the embed** by checking that the JS filename referenced by
+`ui/index.html` (a content hash) exists inside the binary; content
+strings do not show up in `strings` because the embed is compressed:
 
 ```sh
 W=$(grep -o 'index-[A-Za-z0-9_-]*\.js' ui/index.html)
 strings ../../target/release/kuroobi-gui | grep -c "$W"    # 0 means stale
 ```
 
-Grepping for content strings is useless — the embed is compressed and
-does not show up in `strings`. Every "working code doesn't work"
-incident traced back to this.
-
 **Never leave `.js` files in `src-ui/js/`.** Vite resolves
-extension-less imports to `.js` before `.ts`, so a stale `.js` left
-after TypeScript conversion gets bundled silently and later changes
-never reach the screen. `npm run check` fails on this.
+extension-less imports to `.js` before `.ts`. `npm run check` fails on
+this.
 
-**Take window-scoped screenshots.** Full-screen or coordinate captures
-pick up unrelated windows in front; use the `window-screenshot` skill.
+**Take window-scoped screenshots** with the `window-screenshot` skill.
 
 **Drive the GUI through its control socket, not by clicking**: with
 `kuroobi-mcp` (`crates/mcp`, built by the root `cargo build` into
@@ -99,61 +79,37 @@ control or `--no-control` turns it off. `--instance test` is
 `tmp/guitest`, whose `ggs_games` holds only local-server accounts; use it
 for anything that is not meant to reach the real GGS account.
 
-**Launch the real GUI only from `crates/gui/`** (`launch` does). Weights and
-GGS data are found relative to the launch folder; a GUI built and launched
-in a worktree once found neither, logged in anyway and lost two games on
-time.
+**Launch the real GUI only from `crates/gui/`** (`launch` does): weights
+and GGS data are found relative to the launch folder.
 
 **The app's design system lives in `design-system/gui/`, its screen
 designs in `design/gui/`** (how to build and publish each: its README). A
 change to a screen updates `design-system/gui/project/screens.md` in the
-same commit as the code, so the spec never trails the implementation.
+same commit as the code.
 
 **The site (`web/`) has its own design system, `design-system/web/`, and
-its own canvas, `design/web/`; never the app's.** A web page is read and
-tapped, not used in a desktop window: no text under 13px as it appears on
-screen (graphics included), 44px for anything pressed. Any change to what
-a page shows goes canvas first, then the design system if the canvas needs
-something new, then the code; the canvas draws with the design system's
-built components (`window.KuroobiWeb`).
+its own canvas, `design/web/`; never the app's.** No text under 13px as it
+appears on screen (graphics included), 44px for anything pressed. Any
+change to what a page shows goes canvas first, then the design system if
+the canvas needs something new, then the code; the canvas draws with the
+design system's built components (`window.KuroobiWeb`).
 
 ## Measure before deciding
 
-Eight rules distilled from repeated misreadings of numbers; each has a
-real incident behind it.
-
 1. **No measured improvement, no merge.** Discard the implementation
-   and record the rejection reason in the README (prevents wasteful
-   reimplementation).
-2. **Strength is judged only by head-to-head play.** Training loss
-   (MSE) does not correlate: models at MSE 36.07 vs 33.02 scored 52.5%
-   (95% CI 47.6..57.4) over 400 games at equal search — no significance.
-3. **Arena under game conditions** (`--depth N --solve-empties M`);
-   greedy matches only exercise endgame play.
-4. **Clear transposition tables every game.** A warm table carried over
-   skews even self-vs-self matches to results like 42%.
-5. **Check both shallow and deep position sets.** Balanced-only sets
-   rejected a measure that helped lopsided positions (the beta-side
-   stable-disc cut), and an ordering term that was -3% shallow was
-   +18% deep.
-6. **Imported values must carry their relative scale.** A square-type
-   tiebreaker at 1/1000 of mobility's scale, added at comparable
-   weight, degraded deep positions by 31%.
-7. **Exactness is guarded by reference-implementation agreement.** Root
-   values must match a reference negamax; this test caught and rejected
-   midgame aspiration.
-8. **Suspect capacity before treating symptoms.** Patching the search
-   for what was actually table oversaturation turns harmful the moment
-   capacity is fixed.
+   and record the rejection reason in the README.
+2. **Strength is judged only by head-to-head play**, never by training
+   loss (MSE).
+3. **Arena under game conditions** (`--depth N --solve-empties M`).
+4. **Clear transposition tables every game.**
+5. **Check both shallow and deep position sets.**
+6. **Imported values must carry their relative scale.**
+7. **Exactness is guarded by reference-implementation agreement**: root
+   values must match a reference negamax.
+8. **Suspect capacity before treating symptoms.**
 
-### Known traps
-
-- **`linear_train`'s MSE is the mean squared error**, not mean absolute.
-  As training progresses MAE shrinks faster than RMS, so a squared-MAE proxy can move opposite to true MSE (this was
-  once misread as training regressing).
-- **PGO training positions must include deep ones.** Shallow-only
-  profiles look 3-6% faster on the training set but 0.1% overall;
-  include 30-empties problems.
+- `linear_train`'s MSE is the mean squared error, not mean absolute.
+- PGO training positions must include 30-empties problems.
 
 ## Weights and the book
 
@@ -172,9 +128,8 @@ crashes.
 **No implementation file carries display text.** Every user-visible
 string is a key in `crates/gui/src-ui/locales/en.yaml` and `ja.yaml`; the
 screen calls `t('key')` (`crates/gui/src-ui/js/i18n.ts`). English is the
-fallback for every language, so a key missing from `ja.yaml` still
-renders. The language follows the machine by default and is switchable
-in Settings > Display.
+fallback for every language. The language follows the machine by default
+and is switchable in Settings > Display.
 
 Adding a string means adding the key to **both** files. `t()` must be
 called during render — a module-level constant holding translated text
@@ -220,14 +175,8 @@ protocol quirk, or the reason behind a branch that looks wrong — each
 in one line. Anything that restates the code, narrates a change, or
 describes a test its name already describes gets deleted.
 
-The 2026-09-23 cleanup (`566d9bb`) cut 10,133 comment lines to 179.
-Two days later 322 had come back, 40 of them multi-line essays,
-because the rule lived only in that commit message.
-
 ## Commits
 
-- **Messages are English** (switched 2026-08-22; older history stays
-  Japanese). Explain **why**, not what.
+- Messages are English and explain **why**, not what.
 - Include numbers for anything measured.
 - Sign commits (`commit.gpgsign` is on).
-- `.git/hooks/commit-msg` mechanically rejects Japanese messages.
