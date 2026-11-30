@@ -733,6 +733,30 @@
       "w": 390,
       "x": 13670,
       "y": 5600
+    },
+    "Ogp.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "シェアの画像 (OGP)"
+    },
+    "OgpEn.dc.html": {
+      "x": 1360,
+      "y": 750,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "Share image (OGP) · English"
+    },
+    "OgpCrops.dc.html": {
+      "x": 2640,
+      "y": 0,
+      "w": 2320,
+      "h": 640,
+      "page": "parts",
+      "title": "シェアの画像 (OGP) · 表示のされ方"
     }
   },
   "createdOnFiles": {
@@ -833,7 +857,10 @@
     "BenchBad.dc.html",
     "BenchBig.dc.html",
     "BenchMany.dc.html",
-    "BenchPhoneMany.dc.html"
+    "BenchPhoneMany.dc.html",
+    "OgpCrops.dc.html",
+    "Ogp.dc.html",
+    "OgpEn.dc.html"
   ],
   "pages": [
     {
