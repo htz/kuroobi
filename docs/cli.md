@@ -39,6 +39,7 @@ held-out numbers only compare when they match.
 | `--max-score-diff <d>` | Drop positions whose search value and final result differ by more than d |
 | `--keep-above-ply <n>` | From ply n on, keep what `--drop-random` and `--max-score-diff` would drop |
 | `--min-ply <n>` | Drop positions before ply n |
+| `--max-ply <n>` | Drop positions after ply n |
 
 ### linear_train
 

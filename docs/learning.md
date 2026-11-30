@@ -20,8 +20,8 @@ search value instead. In memory an example is the mover's discs as Black
 with the teacher value from the mover's view.
 
 Filters drop positions by ply, random moves and the gap between search
-value and result (`--min-ply`, `--drop-random`, `--max-score-diff`,
-`--keep-above-ply`).
+value and result (`--min-ply`, `--max-ply`, `--drop-random`,
+`--max-score-diff`, `--keep-above-ply`).
 
 ### Sharded loading
 

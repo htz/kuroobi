@@ -97,6 +97,7 @@ Target and filters:
                     From this ply on, keep what --drop-random and
                     --max-score-diff drop
   --min-ply <n>     Drop positions before this ply
+  --max-ply <n>     Drop positions after this ply
 
 Validation and stopping:
   --val <path>      Held-out file scored after every epoch (repeatable);
