@@ -18,6 +18,9 @@ export function t(lang: Lang, key: string, vars: Record<string, string | number>
   return s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 }
 
+/** Text without the break hints the pages use, for where it is not laid out (meta tags). */
+export const plain = (s: string): string => s.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+
 /** A site path (`/play/`) in `lang`: Japanese at the root, English under /en/. */
 export const href = (lang: Lang, path: string): string => (lang === 'ja' ? path : '/en' + path);
 

@@ -5,7 +5,7 @@ import touchIcon from '../../../crates/gui/icons/128x128@2x.png';
 import tabIcon from '../../../crates/gui/icons/32x32.png';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader, { type Section } from '../components/SiteHeader.astro';
-import { href, LANGS, splitPath, t } from '../i18n';
+import { href, LANGS, plain, splitPath, t } from '../i18n';
 import '../styles/site.css';
 
 interface Props {
@@ -15,11 +15,18 @@ interface Props {
   active: Section;
   /** The path the language menu and alternates point at, when not this page's own (the 404 page). */
   path?: string;
+  /** Set on an article: when it was published. */
+  published?: Date;
+  /** Kept out of search engines (the 404 page). */
+  noindex?: boolean;
 }
-const { title, description, active } = Astro.props;
+const { title, active, published, noindex } = Astro.props;
 const { lang, path: own } = splitPath(Astro.url.pathname);
 const path = Astro.props.path ?? own;
 const site = t(lang, 'site.title');
+const description = plain(Astro.props.description ?? t(lang, 'site.description'));
+const abs = (p: string) => new URL(p, Astro.site).href;
+const LOCALES = { ja: 'ja_JP', en: 'en_US' };
 ---
 
 <!doctype html>
@@ -30,9 +37,26 @@ const site = t(lang, 'site.title');
     <title>{title ? `${title} · ${site}` : site}</title>
     <link rel="icon" href={tabIcon.src} type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href={touchIcon.src} />
-    <meta name="description" content={description ?? t(lang, 'site.description')} />
-    {LANGS.map((l) => <link rel="alternate" hreflang={l} href={href(l, path)} />)}
-    <link rel="alternate" hreflang="x-default" href={href('ja', path)} />
+    <meta name="description" content={description} />
+    {
+      noindex ? (
+        <meta name="robots" content="noindex" />
+      ) : (
+        <>
+          <link rel="canonical" href={abs(href(lang, path))} />
+          {LANGS.map((l) => <link rel="alternate" hreflang={l} href={abs(href(l, path))} />)}
+          <link rel="alternate" hreflang="x-default" href={abs(href('ja', path))} />
+        </>
+      )
+    }
+    <meta property="og:site_name" content={site} />
+    <meta property="og:type" content={published ? 'article' : 'website'} />
+    <meta property="og:title" content={title ?? site} />
+    <meta property="og:description" content={description} />
+    <meta property="og:locale" content={LOCALES[lang]} />
+    {LANGS.filter((l) => l !== lang).map((l) => <meta property="og:locale:alternate" content={LOCALES[l]} />)}
+    {published && <meta property="article:published_time" content={published.toISOString()} />}
+    <meta name="twitter:card" content="summary" />
     <script is:inline>
       // Again after each page the router swaps in, whose <html> comes without the chosen theme.
       if (!window.__kuroobiTheme) {

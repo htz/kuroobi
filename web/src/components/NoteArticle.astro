@@ -20,7 +20,7 @@ const next = all[i - 1];
 const tag = note.data.tags[0];
 ---
 
-<Base title={note.data.title} description={note.data.summary} active="notes">
+<Base title={note.data.title} description={note.data.summary} published={note.data.date} active="notes">
   <main class="w-wrap na">
     <header class="na-head">
       <nav aria-label={t(lang, 'notes.breadcrumb')} class="na-crumbs">

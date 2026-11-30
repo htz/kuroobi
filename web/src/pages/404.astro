@@ -5,7 +5,7 @@ import Base from '../layouts/Base.astro';
 // One page answers every missing path in either language, so it says it in both and its language menu leads to each top page.
 ---
 
-<Base title={`${t('ja', 'notFound.title')} / ${t('en', 'notFound.title')}`} active="top" path="/">
+<Base title={`${t('ja', 'notFound.title')} / ${t('en', 'notFound.title')}`} active="top" path="/" noindex>
   <main class="w-wrap nf">
     <div lang="ja" class="nf-block">
       <h1 class="nf-title">{t('ja', 'notFound.title')}</h1>
