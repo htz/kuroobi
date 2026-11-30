@@ -20,6 +20,7 @@ function engineFiles() {
 const ISOLATED = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 
 export default defineConfig({
+  site: 'https://kuroobi.h2z.dev',
   integrations: [react(), mdx()],
   trailingSlash: 'always',
   markdown: {
