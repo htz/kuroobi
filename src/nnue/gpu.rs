@@ -7,33 +7,47 @@ use wgpu::util::DeviceExt;
 use super::*;
 use crate::trainer::{Example, SymPlan};
 
-/// Per-example record the forward/backward kernel writes, in f32 slots.
-const R_DRAW: usize = 0;
-const R_DPA: usize = R_DRAW + ACC_DIMS / 2;
-/// `xin` followed by the mobility input, so L1's 257 inputs are contiguous.
-const R_XIN: usize = R_DPA + PA_DIMS;
-const R_A1: usize = R_XIN + SO_L1_IN;
-const R_V2: usize = R_A1 + SO_L1 * 2;
-const R_DL1: usize = R_V2 + SO_L2;
-const R_DL2: usize = R_DL1 + SO_L1;
-const R_ERR: usize = R_DL2 + SO_L2;
-const R_SQ: usize = R_ERR + 1;
-const REC: usize = (R_SQ + 1).div_ceil(16) * 16;
+/// Where the kernels find things, from a network's widths.
+trait Layout: Dims {
+    /// Per-example record the forward/backward kernel writes, in f32 slots.
+    const R_DRAW: usize = 0;
+    const R_DPA: usize = Self::R_DRAW + Self::ACC / 2;
+    /// `xin` followed by the mobility input, so L1's inputs are contiguous.
+    const R_XIN: usize = Self::R_DPA + Self::PA;
+    const R_A1: usize = Self::R_XIN + Self::L1_IN;
+    const R_V2: usize = Self::R_A1 + Self::L1 * 2;
+    const R_DL1: usize = Self::R_V2 + Self::L2;
+    const R_DL2: usize = Self::R_DL1 + Self::L1;
+    const R_ERR: usize = Self::R_DL2 + Self::L2;
+    const R_SQ: usize = Self::R_ERR + 1;
+    const REC: usize = (Self::R_SQ + 1).div_ceil(16) * 16;
 
-/// The dense parameter vector: the six read-out tables in `apply_adamw_batch`'s order, then the transformer bias, then the phase-adaptive biases.
-const D_L1W: usize = 0;
-const D_L1B: usize = D_L1W + SO_SIZES.0;
-const D_L2W: usize = D_L1B + SO_SIZES.1;
-const D_L2B: usize = D_L2W + SO_SIZES.2;
-const D_OW: usize = D_L2B + SO_SIZES.3;
-const D_OB: usize = D_OW + SO_SIZES.4;
-const D_FTB: usize = D_OB + SO_SIZES.5;
-const D_PAB: usize = D_FTB + ACC_DIMS;
-const N_DENSE: usize = D_PAB + PA_BUCKETS * PA_DIMS;
+    /// The dense parameter vector: the six read-out tables in `apply_adamw_batch`'s order, then the transformer bias, then the phase-adaptive biases.
+    const D_L1W: usize = 0;
+    const D_L1B: usize = Self::D_L1W + Self::SO_SIZES.0;
+    const D_L2W: usize = Self::D_L1B + Self::SO_SIZES.1;
+    const D_L2B: usize = Self::D_L2W + Self::SO_SIZES.2;
+    const D_OW: usize = Self::D_L2B + Self::SO_SIZES.3;
+    const D_OB: usize = Self::D_OW + Self::SO_SIZES.4;
+    const D_FTB: usize = Self::D_OB + Self::SO_SIZES.5;
+    const D_PAB: usize = Self::D_FTB + Self::ACC;
+    const N_DENSE: usize = Self::D_PAB + Self::PA_BUCKETS * Self::PA;
 
-/// Examples per workgroup in the bias-partial kernel, and the width of one chunk's partial sums (transformer lanes, then the phase-adaptive lanes per bucket).
+    /// The width of one chunk's partial sums: transformer lanes, then the phase-adaptive lanes per bucket.
+    const PART: usize = Self::ACC + Self::PA_BUCKETS * Self::PA;
+
+    const FACTOR_LEN: usize = Self::SO_SIZES.0 / SO_STAGES
+        + Self::SO_SIZES.1 / SO_STAGES
+        + Self::SO_SIZES.2 / SO_STAGES
+        + Self::SO_SIZES.3 / SO_STAGES
+        + Self::SO_SIZES.4 / SO_STAGES
+        + 1;
+}
+
+impl<D: Dims> Layout for D {}
+
+/// Examples per workgroup in the bias-partial kernel.
 const CHUNK: usize = 256;
-const PART: usize = ACC_DIMS + PA_BUCKETS * PA_DIMS;
 
 const WG: usize = 256;
 /// Examples one `K_ROW_GRAD` workgroup sums; longer rows are split so no single workgroup's serial loop bounds the kernel.
@@ -45,11 +59,17 @@ const N_PARAMS: usize = 24;
 /// Workgroups per dispatch dimension a conforming device must accept.
 const MAX_WG: u32 = 65535;
 
-fn prelude() -> String {
+fn prelude<D: Dims>() -> String {
     format!(
         r#"
 const ACC: u32 = {acc}u;
 const NSG_MAX: u32 = 32u;
+/// The middle layers' threads per output: L2's 256 threads split each L2 lane QL2 ways, dA1's each A1 lane QA1 ways,
+/// in contiguous runs where the widths divide (MID_CONTIG) and strided otherwise.
+const QL2: u32 = 256u / L2;
+const QA1: u32 = 256u / (L1 * 2u);
+const MID_CONTIG: bool = {mid_contig};
+const PARTN: u32 = {partn}u;
 const HH: u32 = {h}u;
 const PAD: u32 = {pad}u;
 const PAB: u32 = {pab}u;
@@ -129,37 +149,40 @@ fn linear_wg(wg: vec3<u32>, nwg: vec3<u32>) -> u32 {{
     return wg.x + wg.y * nwg.x;
 }}
 "#,
-        acc = ACC_DIMS,
-        h = H,
-        pad = PA_DIMS,
-        pab = PA_BUCKETS,
-        skip = SO_SKIP,
-        l1 = SO_L1,
-        l1in = SO_L1_IN,
-        l2 = SO_L2,
-        outin = SO_OUT_IN,
+        acc = D::ACC,
+        h = D::H,
+        pad = D::PA,
+        pab = D::PA_BUCKETS,
+        skip = D::SKIP,
+        l1 = D::L1,
+        l1in = D::L1_IN,
+        l2 = D::L2,
+        outin = D::OUT_IN,
         nst = SO_STAGES,
-        rec = REC,
-        r_draw = R_DRAW,
-        r_dpa = R_DPA,
-        r_xin = R_XIN,
-        r_a1 = R_A1,
-        r_v2 = R_V2,
-        r_dl1 = R_DL1,
-        r_dl2 = R_DL2,
-        r_err = R_ERR,
-        r_sq = R_SQ,
-        d_l1w = D_L1W,
-        d_l1b = D_L1B,
-        d_l2w = D_L2W,
-        d_l2b = D_L2B,
-        d_ow = D_OW,
-        d_ob = D_OB,
-        d_ftb = D_FTB,
-        d_pab = D_PAB,
-        n_dense = N_DENSE,
+        mid_contig =
+            (D::L1 * 2).is_multiple_of(256 / D::L2) && D::L2.is_multiple_of(256 / (D::L1 * 2)),
+        partn = (D::L1 * 32).max(256),
+        rec = D::REC,
+        r_draw = D::R_DRAW,
+        r_dpa = D::R_DPA,
+        r_xin = D::R_XIN,
+        r_a1 = D::R_A1,
+        r_v2 = D::R_V2,
+        r_dl1 = D::R_DL1,
+        r_dl2 = D::R_DL2,
+        r_err = D::R_ERR,
+        r_sq = D::R_SQ,
+        d_l1w = D::D_L1W,
+        d_l1b = D::D_L1B,
+        d_l2w = D::D_L2W,
+        d_l2b = D::D_L2B,
+        d_ow = D::D_OW,
+        d_ob = D::D_OB,
+        d_ftb = D::D_FTB,
+        d_pab = D::D_PAB,
+        n_dense = D::N_DENSE,
         chunk = CHUNK,
-        part = PART,
+        part = D::PART,
         act_scale = ACT_SCALE,
         so_score = SO_SCORE,
         so_max_w = 127.0 / 64.0,
@@ -180,13 +203,13 @@ var<workgroup> raw: array<f32, ACC>;
 var<workgroup> xin: array<f32, SKIP>;
 var<workgroup> paz: array<f32, PAD>;
 var<workgroup> l1: array<f32, L1>;
-var<workgroup> a1: array<f32, 32>;
+var<workgroup> a1: array<f32, L1 * 2u>;
 var<workgroup> l2: array<f32, L2>;
 var<workgroup> v2: array<f32, L2>;
 var<workgroup> dl2: array<f32, L2>;
-var<workgroup> da1: array<f32, 32>;
+var<workgroup> da1: array<f32, L1 * 2u>;
 var<workgroup> dl1: array<f32, L1>;
-var<workgroup> part: array<f32, L1 * NSG_MAX>;
+var<workgroup> part: array<f32, PARTN>;
 var<workgroup> sh_err: f32;
 
 @compute @workgroup_size(256)
@@ -290,17 +313,26 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     {
         let o = h % L2;
         let q = h / L2;
-        let row = D_L2W + (st * L2 + o) * (L1 * 2u) + q * (L1 * 2u / 4u);
-        var x = 0.0;
-        for (var i = 0u; i < L1 * 2u / 4u; i++) {
-            x += dense[row + i] * a1[q * (L1 * 2u / 4u) + i];
+        if (MID_CONTIG) {
+            let row = D_L2W + (st * L2 + o) * (L1 * 2u) + q * (L1 * 2u / QL2);
+            var x = 0.0;
+            for (var i = 0u; i < L1 * 2u / QL2; i++) {
+                x += dense[row + i] * a1[q * (L1 * 2u / QL2) + i];
+            }
+            part[q * L2 + o] = x;
+        } else if (q < QL2) {
+            let row = D_L2W + (st * L2 + o) * (L1 * 2u);
+            var x = 0.0;
+            for (var i = q; i < L1 * 2u; i += QL2) {
+                x += dense[row + i] * a1[i];
+            }
+            part[q * L2 + o] = x;
         }
-        part[q * L2 + o] = x;
     }
     workgroupBarrier();
     if (h < L2) {
         var x = dense[D_L2B + st * L2 + h];
-        for (var q = 0u; q < 4u; q++) {
+        for (var q = 0u; q < QL2; q++) {
             x += part[q * L2 + h];
         }
         l2[h] = x;
@@ -347,16 +379,24 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     {
         let i = h % (L1 * 2u);
         let q = h / (L1 * 2u);
-        var d = 0.0;
-        for (var j = q * (L2 / 8u); j < (q + 1u) * (L2 / 8u); j++) {
-            d += dl2[j] * dense[D_L2W + (st * L2 + j) * (L1 * 2u) + i];
+        if (MID_CONTIG) {
+            var d = 0.0;
+            for (var j = q * (L2 / QA1); j < (q + 1u) * (L2 / QA1); j++) {
+                d += dl2[j] * dense[D_L2W + (st * L2 + j) * (L1 * 2u) + i];
+            }
+            part[q * (L1 * 2u) + i] = d;
+        } else if (q < QA1) {
+            var d = 0.0;
+            for (var j = q; j < L2; j += QA1) {
+                d += dl2[j] * dense[D_L2W + (st * L2 + j) * (L1 * 2u) + i];
+            }
+            part[q * (L1 * 2u) + i] = d;
         }
-        part[q * (L1 * 2u) + i] = d;
     }
     workgroupBarrier();
     if (h < L1 * 2u) {
         var d = 0.0;
-        for (var q = 0u; q < 8u; q++) {
+        for (var q = 0u; q < QA1; q++) {
             d += part[q * (L1 * 2u) + h];
         }
         da1[h] = d;
@@ -1033,13 +1073,6 @@ pub struct Factors {
     pub heads: bool,
 }
 
-const FACTOR_LEN: usize = SO_SIZES.0 / SO_STAGES
-    + SO_SIZES.1 / SO_STAGES
-    + SO_SIZES.2 / SO_STAGES
-    + SO_SIZES.3 / SO_STAGES
-    + SO_SIZES.4 / SO_STAGES
-    + 1;
-
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 struct Params {
@@ -1241,7 +1274,7 @@ struct Binds {
 }
 
 #[derive(Clone, Copy)]
-struct Dims {
+struct Sizes {
     n: usize,
     chunks: usize,
     dense_wg: usize,
@@ -1293,7 +1326,8 @@ const PROF_STEP: usize = 8;
 const UNTIMED: usize = PROF_N;
 const PROF_LA: usize = 3;
 
-pub struct GpuTrainer {
+pub struct GpuTrainer<D: Dims = MainDims> {
+    dims: std::marker::PhantomData<D>,
     device: wgpu::Device,
     heads_only: bool,
     prof: Option<Prof>,
@@ -1418,25 +1452,25 @@ fn u32s(v: &[u32]) -> &[u8] {
     bytemuck::cast_slice(v)
 }
 
-impl GpuTrainer {
+impl<D: Dims> GpuTrainer<D> {
     pub fn new(
-        nn: &Nnue,
+        nn: &NnueOf<D>,
         batch: usize,
         adam: &AdamState,
         lookahead: (u32, f32),
         factors: Factors,
-    ) -> GpuTrainer {
+    ) -> Self {
         const {
             assert!(
-                SO_SKIP <= WG && WG.is_multiple_of(ACC_DIMS) && WG.is_multiple_of(PA_DIMS),
+                D::SKIP <= WG && WG.is_multiple_of(D::ACC) && WG.is_multiple_of(D::PA),
                 "a workgroup holds a whole number of rows of either table"
             );
             assert!(
-                SO_L2 * 4 == WG && SO_L1 * 2 * 8 == WG,
-                "fwd_bwd splits the middle layer four and eight ways"
+                D::L2 <= WG && D::L1 * 2 <= WG,
+                "fwd_bwd gives each middle-layer lane a thread"
             );
         }
-        assert_eq!(nn.pa.len(), PA_BUCKETS * nn.n_features * PA_DIMS);
+        assert_eq!(nn.pa.len(), D::PA_BUCKETS * nn.n_features * D::PA);
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -1475,7 +1509,7 @@ impl GpuTrainer {
         }))
         .expect("GPU device");
 
-        let pre = prelude();
+        let pre = prelude::<D>();
         let make = |src: &str, label: &str| -> Kernel {
             let module = unsafe {
                 device.create_shader_module_trusted(
@@ -1505,8 +1539,8 @@ impl GpuTrainer {
                 w < 64
             )
         };
-        let k_row_grad = make(&row_grad_src(ACC_DIMS, true), "row_grad");
-        let k_row_grad_pair = make(&row_grad_src(PA_DIMS, false), "row_grad_pair");
+        let k_row_grad = make(&row_grad_src(D::ACC, true), "row_grad");
+        let k_row_grad_pair = make(&row_grad_src(D::PA, false), "row_grad_pair");
         let k_row_finish = make(K_ROW_FINISH, "row_finish");
         let k_bias_part = make(K_BIAS_PART, "bias_part");
         let k_dense_grad = make(K_DENSE_GRAD, "dense_grad");
@@ -1520,8 +1554,8 @@ impl GpuTrainer {
 
         let n_masks = nn.n_masks;
         let nfb = nn.n_features;
-        let ft_rows = nn.ft.len() / ACC_DIMS;
-        let pa_rows = nn.pa.len() / PA_DIMS;
+        let ft_rows = nn.ft.len() / D::ACC;
+        let pa_rows = nn.pa.len() / D::PA;
         let st = wgpu::BufferUsages::STORAGE;
         let upload = |label: &str, data: &[f32], usage: wgpu::BufferUsages| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1545,7 +1579,7 @@ impl GpuTrainer {
                 mapped_at_creation: false,
             })
         };
-        let mut dense = Vec::with_capacity(N_DENSE);
+        let mut dense = Vec::with_capacity(D::N_DENSE);
         dense.extend_from_slice(&nn.so_l1_w);
         dense.extend_from_slice(&nn.so_l1_b);
         dense.extend_from_slice(&nn.so_l2_w);
@@ -1554,7 +1588,7 @@ impl GpuTrainer {
         dense.extend_from_slice(&nn.so_out_b);
         dense.extend_from_slice(&nn.ft_bias);
         dense.extend_from_slice(&nn.pa_bias);
-        assert_eq!(dense.len(), N_DENSE);
+        assert_eq!(dense.len(), D::N_DENSE);
 
         let wu = st | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
         let b_ft = upload("ft", &nn.ft, wu);
@@ -1566,13 +1600,13 @@ impl GpuTrainer {
         let b_pa_m = upload("pa_m", &adam.m_pa, sr);
         let b_pa_v = upload("pa_v", &adam.v_pa, sr);
         let pack = |so: &[Vec<f32>], bft: &[f32], bpa: &[f32]| {
-            let mut v: Vec<f32> = Vec::with_capacity(N_DENSE);
+            let mut v: Vec<f32> = Vec::with_capacity(D::N_DENSE);
             for t in so {
                 v.extend_from_slice(t);
             }
             v.extend_from_slice(bft);
             v.extend_from_slice(bpa);
-            v.resize(N_DENSE, 0.0);
+            v.resize(D::N_DENSE, 0.0);
             v
         };
         let b_dense_m = upload(
@@ -1598,7 +1632,7 @@ impl GpuTrainer {
             [
                 upload("ft_slow", &take(0, nn.ft.len()), dst),
                 upload("pa_slow", &take(1, nn.pa.len()), dst),
-                upload("dense_slow", &take(2, N_DENSE), dst),
+                upload("dense_slow", &take(2, D::N_DENSE), dst),
             ]
         } else {
             [
@@ -1614,33 +1648,33 @@ impl GpuTrainer {
         let pa_touch_max = pa_rows.min(max_occ);
         let sd = st | wgpu::BufferUsages::COPY_DST;
         let b_inp = zeros("inp", batch * in_stride, sd);
-        let b_rec = zeros("rec", batch * REC, st);
+        let b_rec = zeros("rec", batch * D::REC, st);
         let b_stage_off = zeros("stage_off", SO_STAGES + 1, sd);
         let seg_max = |touch_max: usize| touch_max + max_occ / SEG as usize;
         let part_max = 2 * max_occ / SEG as usize;
         let b_ft_segs = zeros("ft_segs", 4 * seg_max(ft_touch_max), sd);
         let b_ft_multi = zeros("ft_multi", 3 * part_max, sd);
-        let b_ft_part = zeros("ft_part", part_max * ACC_DIMS, st);
+        let b_ft_part = zeros("ft_part", part_max * D::ACC, st);
         let b_ft_exids = zeros("ft_exids", max_occ, sd);
         let b_ft_slot = zeros("ft_slot", ft_rows, sd);
         let b_ft_touch = zeros("ft_touch", ft_touch_max, sd);
         let b_ft_last = upload_u32("ft_last", &adam.ft_last, sd | wgpu::BufferUsages::COPY_SRC);
-        let b_ft_grad = zeros("ft_grad", ft_touch_max * ACC_DIMS, st);
+        let b_ft_grad = zeros("ft_grad", ft_touch_max * D::ACC, st);
         let b_ft_sq = zeros("ft_sq", ft_touch_max, st);
         let b_pa_segs = zeros("pa_segs", 4 * seg_max(pa_touch_max), sd);
         let b_pa_multi = zeros("pa_multi", 3 * part_max, sd);
-        let b_pa_part = zeros("pa_part", part_max * PA_DIMS, st);
+        let b_pa_part = zeros("pa_part", part_max * D::PA, st);
         let b_pa_exids = zeros("pa_exids", max_occ, sd);
         let b_pa_slot = zeros("pa_slot", pa_rows, sd);
         let b_pa_touch = zeros("pa_touch", pa_touch_max, sd);
         let b_pa_last = upload_u32("pa_last", &adam.pa_last, sd | wgpu::BufferUsages::COPY_SRC);
-        let b_pa_grad = zeros("pa_grad", pa_touch_max * PA_DIMS, st);
+        let b_pa_grad = zeros("pa_grad", pa_touch_max * D::PA, st);
         let b_pa_sq = zeros("pa_sq", pa_touch_max, st);
         let n_chunks_max = batch.div_ceil(CHUNK);
-        let b_part = zeros("part", n_chunks_max * PART, st);
+        let b_part = zeros("part", n_chunks_max * D::PART, st);
         let b_sqe = zeros("sqe", n_chunks_max, st);
-        let b_dense_grad = zeros("dense_grad", N_DENSE, st);
-        let b_dense_sq = zeros("dense_sq", N_DENSE.div_ceil(WG), st);
+        let b_dense_grad = zeros("dense_grad", D::N_DENSE, st);
+        let b_dense_sq = zeros("dense_sq", D::N_DENSE.div_ceil(WG), st);
         let b_step = zeros("step", 4, st);
         let b_stats = zeros(
             "stats",
@@ -1671,11 +1705,11 @@ impl GpuTrainer {
         let rb_ft = rb("rb_ft", nn.ft.len());
         let rb_pa = rb("rb_pa", nn.pa.len());
         let b_factor = [
-            zeros("factor_m", FACTOR_LEN, st),
-            zeros("factor_v", FACTOR_LEN, st),
-            zeros("factor_step", FACTOR_LEN, st),
+            zeros("factor_m", D::FACTOR_LEN, st),
+            zeros("factor_v", D::FACTOR_LEN, st),
+            zeros("factor_step", D::FACTOR_LEN, st),
         ];
-        let rb_dense = rb("rb_dense", N_DENSE);
+        let rb_dense = rb("rb_dense", D::N_DENSE);
 
         let mk_batch = || Batch {
             n: 0,
@@ -1714,6 +1748,7 @@ impl GpuTrainer {
             }
         });
         GpuTrainer {
+            dims: std::marker::PhantomData,
             device,
             prof,
             queue,
@@ -1833,7 +1868,7 @@ impl GpuTrainer {
     /// Fill `batches[slot]` from `examples`: symmetry draw, feature rows, stage sort, both CSRs.
     fn prepare(
         &mut self,
-        nn: &Nnue,
+        nn: &NnueOf<D>,
         examples: &[Example],
         slot: usize,
         threads: usize,
@@ -1862,7 +1897,7 @@ impl GpuTrainer {
                         let f = nn.features_black(&ix);
                         o[..nm].copy_from_slice(&f[..nm]);
                         o[nm] = stage as u32;
-                        o[nm + 1] = mob_unit(Nnue::mob_index(&board)).to_bits();
+                        o[nm + 1] = mob_unit(NnueOf::<D>::mob_index(&board)).to_bits();
                         o[nm + 2] = ex.score.to_bits();
                     }
                 });
@@ -1900,7 +1935,7 @@ impl GpuTrainer {
         std::thread::scope(|scope| {
             scope.spawn(|| ft.build(inp, n, stride, nm, |_| 0));
             pa.build(inp, n, stride, nm, |e| {
-                pa_bucket(inp[e * stride + nm] as usize) as u32 * nfb
+                D::pa_bucket(inp[e * stride + nm] as usize) as u32 * nfb
             });
         });
         if std::env::var_os("KUROOBI_GPU_PROF").is_some() {
@@ -1939,7 +1974,7 @@ impl GpuTrainer {
         let n_chunks = n.div_ceil(CHUNK);
         let (n_dense_wg, dense_now) = self.upload_uniforms(slot, lr, wd, la_fold);
         let bg = self.binds();
-        let dims = Dims {
+        let dims = Sizes {
             n,
             chunks: n_chunks,
             dense_wg: n_dense_wg,
@@ -1981,8 +2016,8 @@ impl GpuTrainer {
             0,
             &Params {
                 n_items: b.ft.n_segs() as u32,
-                width: ACC_DIMS as u32,
-                rec_off: R_DRAW as u32,
+                width: D::ACC as u32,
+                rec_off: D::R_DRAW as u32,
                 ..base
             }
             .bytes(),
@@ -1992,7 +2027,7 @@ impl GpuTrainer {
             0,
             &Params {
                 n_items: b.ft.n_multi() as u32,
-                width: ACC_DIMS as u32,
+                width: D::ACC as u32,
                 ..base
             }
             .bytes(),
@@ -2002,8 +2037,8 @@ impl GpuTrainer {
             0,
             &Params {
                 n_items: b.pa.n_segs() as u32,
-                width: PA_DIMS as u32,
-                rec_off: R_DPA as u32,
+                width: D::PA as u32,
+                rec_off: D::R_DPA as u32,
                 ..base
             }
             .bytes(),
@@ -2013,14 +2048,14 @@ impl GpuTrainer {
             0,
             &Params {
                 n_items: b.pa.n_multi() as u32,
-                width: PA_DIMS as u32,
+                width: D::PA as u32,
                 ..base
             }
             .bytes(),
         );
         q.write_buffer(&self.u_bias, 0, &base.bytes());
         q.write_buffer(&self.u_dense, 0, &base.bytes());
-        let n_dense_wg = N_DENSE.div_ceil(WG);
+        let n_dense_wg = D::N_DENSE.div_ceil(WG);
         q.write_buffer(
             &self.u_fin,
             0,
@@ -2044,16 +2079,16 @@ impl GpuTrainer {
             q.write_buffer(&self.b_pa_slot, 0, u32s(&b.pa.slot));
         }
         let (ft_items, pa_items) = if dense_now {
-            (self.ft_rows * ACC_DIMS, self.pa_rows * PA_DIMS)
+            (self.ft_rows * D::ACC, self.pa_rows * D::PA)
         } else {
-            (b.ft.n_touched() * ACC_DIMS, b.pa.n_touched() * PA_DIMS)
+            (b.ft.n_touched() * D::ACC, b.pa.n_touched() * D::PA)
         };
         q.write_buffer(
             &self.u_step_ft,
             0,
             &Params {
                 n_items: ft_items as u32,
-                width: ACC_DIMS as u32,
+                width: D::ACC as u32,
                 ..step_base
             }
             .bytes(),
@@ -2063,7 +2098,7 @@ impl GpuTrainer {
             0,
             &Params {
                 n_items: pa_items as u32,
-                width: PA_DIMS as u32,
+                width: D::PA as u32,
                 ..step_base
             }
             .bytes(),
@@ -2079,9 +2114,9 @@ impl GpuTrainer {
         );
         if la_fold {
             for (u, n, w) in [
-                (&self.u_fold_ft, self.ft_rows * ACC_DIMS, ACC_DIMS),
-                (&self.u_fold_pa, self.pa_rows * PA_DIMS, PA_DIMS),
-                (&self.u_fold_dense, N_DENSE, 1),
+                (&self.u_fold_ft, self.ft_rows * D::ACC, D::ACC),
+                (&self.u_fold_pa, self.pa_rows * D::PA, D::PA),
+                (&self.u_fold_dense, D::N_DENSE, 1),
             ] {
                 q.write_buffer(
                     u,
@@ -2293,11 +2328,11 @@ impl GpuTrainer {
         &mut self,
         slot: usize,
         bg: &Binds,
-        Dims {
+        Sizes {
             n,
             chunks: n_chunks,
             dense_wg: n_dense_wg,
-        }: Dims,
+        }: Sizes,
         Steps {
             dense_now,
             la_fold,
@@ -2350,13 +2385,13 @@ impl GpuTrainer {
                 1,
                 &self.k_row_grad,
                 &bg.row_ft,
-                b.ft.n_segs().div_ceil(WG / ACC_DIMS),
+                b.ft.n_segs().div_ceil(WG / D::ACC),
             );
             run(
                 2,
                 &self.k_row_grad_pair,
                 &bg.row_pa,
-                b.pa.n_segs().div_ceil(WG / PA_DIMS),
+                b.pa.n_segs().div_ceil(WG / D::PA),
             );
             if b.ft.n_multi() > 0 {
                 run(3, &self.k_row_finish, &bg.fin_ft, b.ft.n_multi());
@@ -2374,14 +2409,14 @@ impl GpuTrainer {
                         st,
                         &self.k_step_rows,
                         &bg.step_ft,
-                        (self.ft_rows * ACC_DIMS).div_ceil(WG),
+                        (self.ft_rows * D::ACC).div_ceil(WG),
                     );
                 }
                 run(
                     st + 1,
                     &self.k_step_rows,
                     &bg.step_pa,
-                    (self.pa_rows * PA_DIMS).div_ceil(WG),
+                    (self.pa_rows * D::PA).div_ceil(WG),
                 );
             } else {
                 if !self.heads_only {
@@ -2389,14 +2424,14 @@ impl GpuTrainer {
                         st,
                         &self.k_step_sparse,
                         &bg.sparse_ft,
-                        (b.ft.n_touched() * ACC_DIMS).div_ceil(WG),
+                        (b.ft.n_touched() * D::ACC).div_ceil(WG),
                     );
                 }
                 run(
                     st + 1,
                     &self.k_step_sparse,
                     &bg.sparse_pa,
-                    (b.pa.n_touched() * PA_DIMS).div_ceil(WG),
+                    (b.pa.n_touched() * D::PA).div_ceil(WG),
                 );
                 if !self.heads_only {
                     let n_wg = b.ft.n_touched().div_ceil(WG);
@@ -2406,7 +2441,12 @@ impl GpuTrainer {
                 run(UNTIMED, &self.k_stamp_rows, &bg.stamp_pa, n_wg);
             }
             if self.factors.heads {
-                run(UNTIMED, &self.k_factor, &bg.factor, FACTOR_LEN.div_ceil(WG));
+                run(
+                    UNTIMED,
+                    &self.k_factor,
+                    &bg.factor,
+                    D::FACTOR_LEN.div_ceil(WG),
+                );
             }
             run(st + 2, &self.k_step_dense, &bg.step_dense, n_dense_wg);
             if la_fold {
@@ -2414,13 +2454,13 @@ impl GpuTrainer {
                     st,
                     &self.k_la_fold,
                     &bg.fold[0],
-                    (self.ft_rows * ACC_DIMS).div_ceil(WG),
+                    (self.ft_rows * D::ACC).div_ceil(WG),
                 );
                 run(
                     st + 1,
                     &self.k_la_fold,
                     &bg.fold[1],
-                    (self.pa_rows * PA_DIMS).div_ceil(WG),
+                    (self.pa_rows * D::PA).div_ceil(WG),
                 );
                 run(st + 2, &self.k_la_fold, &bg.fold[2], n_dense_wg);
             }
@@ -2534,7 +2574,7 @@ impl GpuTrainer {
 
     pub fn train_shard(
         &mut self,
-        nn: &Nnue,
+        nn: &NnueOf<D>,
         examples: &[Example],
         threads: usize,
         lr_for_step: &mut impl FnMut() -> f32,
@@ -2638,7 +2678,7 @@ impl GpuTrainer {
     }
 
     /// Bring the optimizer's own state back, not just the weights.
-    pub fn download_state(&mut self, nn: &mut Nnue, adam: &mut AdamState) {
+    pub fn download_state(&mut self, nn: &mut NnueOf<D>, adam: &mut AdamState) {
         self.download(nn);
         self.read_back(&self.b_ft_m, &self.rb_ft, &mut adam.m_ft);
         self.read_back(&self.b_ft_v, &self.rb_ft, &mut adam.v_ft);
@@ -2646,7 +2686,7 @@ impl GpuTrainer {
         self.read_back(&self.b_pa_v, &self.rb_pa, &mut adam.v_pa);
         self.read_back_u32(&self.b_ft_last, &mut adam.ft_last);
         self.read_back_u32(&self.b_pa_last, &mut adam.pa_last);
-        let mut d = vec![0f32; N_DENSE];
+        let mut d = vec![0f32; D::N_DENSE];
         for (src, so, bias_ft, bias_pa) in [
             (
                 &self.b_dense_m,
@@ -2663,20 +2703,20 @@ impl GpuTrainer {
         ] {
             self.read_back(src, &self.rb_dense, &mut d);
             for (t, (lo, hi)) in [
-                (D_L1W, D_L1B),
-                (D_L1B, D_L2W),
-                (D_L2W, D_L2B),
-                (D_L2B, D_OW),
-                (D_OW, D_OB),
-                (D_OB, D_FTB),
+                (D::D_L1W, D::D_L1B),
+                (D::D_L1B, D::D_L2W),
+                (D::D_L2W, D::D_L2B),
+                (D::D_L2B, D::D_OW),
+                (D::D_OW, D::D_OB),
+                (D::D_OB, D::D_FTB),
             ]
             .into_iter()
             .enumerate()
             {
                 so[t].copy_from_slice(&d[lo..hi]);
             }
-            bias_ft.copy_from_slice(&d[D_FTB..D_PAB]);
-            bias_pa.copy_from_slice(&d[D_PAB..N_DENSE]);
+            bias_ft.copy_from_slice(&d[D::D_FTB..D::D_PAB]);
+            bias_pa.copy_from_slice(&d[D::D_PAB..D::N_DENSE]);
         }
         if self.la_k > 0 {
             let mut ft = vec![0f32; nn.ft.len()];
@@ -2690,20 +2730,20 @@ impl GpuTrainer {
         adam.la_step = self.la_step;
     }
 
-    pub fn download(&mut self, nn: &mut Nnue) {
+    pub fn download(&mut self, nn: &mut NnueOf<D>) {
         self.drain(0);
         self.read_back(&self.b_ft, &self.rb_ft, &mut nn.ft);
         self.read_back(&self.b_pa, &self.rb_pa, &mut nn.pa);
-        let mut dense = vec![0f32; N_DENSE];
+        let mut dense = vec![0f32; D::N_DENSE];
         self.read_back(&self.b_dense, &self.rb_dense, &mut dense);
-        nn.so_l1_w.copy_from_slice(&dense[D_L1W..D_L1B]);
-        nn.so_l1_b.copy_from_slice(&dense[D_L1B..D_L2W]);
-        nn.so_l2_w.copy_from_slice(&dense[D_L2W..D_L2B]);
-        nn.so_l2_b.copy_from_slice(&dense[D_L2B..D_OW]);
-        nn.so_out_w.copy_from_slice(&dense[D_OW..D_OB]);
-        nn.so_out_b.copy_from_slice(&dense[D_OB..D_FTB]);
-        nn.ft_bias.copy_from_slice(&dense[D_FTB..D_PAB]);
-        nn.pa_bias.copy_from_slice(&dense[D_PAB..N_DENSE]);
+        nn.so_l1_w.copy_from_slice(&dense[D::D_L1W..D::D_L1B]);
+        nn.so_l1_b.copy_from_slice(&dense[D::D_L1B..D::D_L2W]);
+        nn.so_l2_w.copy_from_slice(&dense[D::D_L2W..D::D_L2B]);
+        nn.so_l2_b.copy_from_slice(&dense[D::D_L2B..D::D_OW]);
+        nn.so_out_w.copy_from_slice(&dense[D::D_OW..D::D_OB]);
+        nn.so_out_b.copy_from_slice(&dense[D::D_OB..D::D_FTB]);
+        nn.ft_bias.copy_from_slice(&dense[D::D_FTB..D::D_PAB]);
+        nn.pa_bias.copy_from_slice(&dense[D::D_PAB..D::N_DENSE]);
     }
 }
 

@@ -19,6 +19,20 @@ the far smaller network that orders the solve at 20 empties and below, trained a
 (`cargo run -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web -- --order IN.bin OUT.bin`).
 `public/engine/` is generated and stays out of git.
 
+`order.bin` is trained on stages 38-46 (14-22 empties), starting from `model/nnue.bin`'s tables, and the
+epoch kept is the best mean error over those stages. From the repository root:
+
+```sh
+cargo build -p train --release --features order-nnue
+target/release/nnue_train --order --init-from-web web/model/nnue.bin --select-stages 38-46 \
+  --gpu --interleave --epochs 20 --adam --minibatch 65536 --lr 0.005 --wd 0.01 --sym-train --factor-heads \
+  --cosine --lookahead --max-examples 100000000 --drop-random --keep-above-ply 50 --search-value-to-ply 32 \
+  --val data/remake/val_random-d24.rec --val data/remake/val_openings-ply0-7.rec --val-cap 250000 \
+  --val-by-stage --threads 8 --out order-f32.bin data/remake/by-stage/stage_{38..46}.rec
+cargo build -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web
+target/release/nnue_to_web --order order-f32.bin web/model/order.bin
+```
+
 ## Notes
 
 One file per article and language: `src/content/notes/ja/<slug>.mdx` and `src/content/notes/en/<slug>.mdx`,
