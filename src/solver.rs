@@ -28,8 +28,8 @@ const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 10, 8];
 /// 6: -7.8% / -7.8%, 7: -9.0% / -5.9%, 8: -11.5% / -5.9%; 12 alone: -12.5% / +1.9%.
 const POTENTIAL_ORDER_WEIGHT: i32 = 7;
 /// The lookahead's leaves count their mover's mobility too, as NTest's ordering does:
-/// FFO 40-49, 3 runs, 10.65-10.79 -> 10.54-10.55 s; 1.0 / 1.5 / 2.0 were slower.
-const LEAF_MOBILITY_WEIGHT: f32 = 0.5;
+/// FFO 33-51 / 40-59 nodes, 0.5 -> 1.0: -2.3% / -0.3%; 2.0 before potential mobility: +8.0% on 33-51.
+const LEAF_MOBILITY_WEIGHT: f32 = 1.0;
 /// A child's legal set is never all ones, so this marks "not known yet".
 const NO_LEGAL_HINT: u64 = u64::MAX;
 
@@ -3367,13 +3367,14 @@ fn score_moves_static(
     moves: &mut [ScoredMove],
     tt_best: Option<Position>,
 ) {
+    let parity = parity_of(player | opponent);
     for sm in moves.iter_mut() {
         let cp = opponent ^ sm.flipped;
         let co = player | sm.flipped | sm.pos.to_bit();
         sm.value = if cp == 0 {
             i32::MIN
         } else {
-            let (v, legal) = move_ordering_value(sm.pos, cp, co);
+            let (v, legal) = move_ordering_value(sm.pos, cp, co, parity);
             sm.legal = legal;
             v
         };
@@ -3388,12 +3389,15 @@ fn score_moves_static(
     }
 }
 
-fn move_ordering_value(pos: Position, cp: u64, co: u64) -> (i32, u64) {
+fn move_ordering_value(pos: Position, cp: u64, co: u64, parity: u8) -> (i32, u64) {
     const W_MOBILITY: i32 = 1 << 15;
     const W_CORNER_STABILITY: i32 = 1 << 11;
+    /// A move into a region with an odd number of empties; 1 << 14 and up lose nodes.
+    const W_ODD_REGION: i32 = 1 << 8;
 
     let mut score = SQUARE_VALUE[(pos.index() & 63) as usize] as i32;
     score += corner_stability_bb(co) * W_CORNER_STABILITY;
+    score += (parity & quadrant_id(pos.index()) != 0) as i32 * W_ODD_REGION;
     let (wm, legal) = weighted_mobility(cp, co);
     score += (36 - wm) * W_MOBILITY;
     (-score, legal)
