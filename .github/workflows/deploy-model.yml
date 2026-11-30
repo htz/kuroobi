@@ -4,7 +4,7 @@ name: Deploy model
 # engine/model.json is pointed at them. The site itself is not rebuilt.
 on:
   push:
-    branches: [main, web-model]
+    branches: [main]
     paths:
       - 'web/model/**'
       - '.github/workflows/deploy-model.yml'
