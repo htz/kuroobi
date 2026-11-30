@@ -162,9 +162,11 @@ Plus the shared target and filter options above.
 | `--epochs <n>` | 10 | Number of passes |
 | `--start-epoch <n>` | 1 | Enter the cosine schedule at epoch n, for continuing trained weights |
 | `--train-stages <lo-hi>` | all | Train only the per-stage heads of that stage range, which has to cover whole 10-stage buckets (e.g. `50-59`). Needs `--wd 0` and no `--lookahead` |
+| `--order` | off | Train the far smaller network that orders the web's endgame solve instead of the engine's (`order-nnue` feature; recipe in [web/README.md](../web/README.md)) |
 | `--out <path>` | `weights/nnue.bin` | Where the best epoch's weights go. The latest epoch is always written beside it with the extension replaced by `.last.bin` (`nnue.bin` → `nnue.last.bin`) |
 | `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`nnue.bin` → `nnue.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
 | `--init <path>` | — | Initial weights. Restores weights only -- Adam starts cold |
+| `--init-from-web <path>` | — | Start from the leading lanes of a wider web model's tables, averaged over the masks that share a table; the per-stage heads start fresh. One of `--init`, `--init-from-web` and `--resume` at most |
 | `--checkpoint <path>` | — | Write weights, moments and loop state every epoch. The best epoch is copied beside it with the extension replaced by `.best.ckpt` |
 | `--resume <path>` | — | Pick a checkpoint up. Indistinguishable from an uninterrupted run |
 
@@ -180,6 +182,7 @@ lookahead copy, and takes them all again at construction.
 | `--val-cap <n>` | all | Cap on the examples used for validation |
 | `--val-by-stage` | off | Print the per-stage breakdown behind the val numbers |
 | `--select-by <k>` | `mse` | Which held-out number decides the best epoch: `mse` / `mae` / `spread` |
+| `--select-stages <lo-hi>` | all | Decide it by the mean of that number over these stages rather than over the whole held-out set |
 
 ## Assembling a model
 
