@@ -149,8 +149,3 @@ null windows, which sit near the root value, so the second gate is a
 if the opponent's disc count falls short of `need` plus a margin of 8,
 nothing can be pruned and stable discs are not counted at all. Below four
 empties the cut is not attempted (`STAB_MIN_EMPTIES`).
-
-The β side (our own stable discs proving a fail high) is not in the
-solver. Its measurements are the standard example of why both balanced
-and lopsided position sets are needed: neutral on balanced positions
-(FFO40-45), effective on a lopsided one (FFO#59).

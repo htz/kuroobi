@@ -166,13 +166,12 @@ estimate. Details in
 | [Evaluation function](docs/eval.md) | Pattern evaluation, incremental indices, NNUE (architecture, integer inference, width) |
 | [Search](docs/search.md) | Search on a clock, midgame search (PVS, ProbCut, parallel search), endgame exact solve, transposition tables |
 | [Learning](docs/learning.md) | Training data, linear and NNUE training, the GPU step |
-| [Where it stands](docs/benchmarks.md) | Match results, FFO benchmarks, parallel-scaling measurements, rejected changes |
+| [Where it stands](docs/benchmarks.md) | Match results and FFO benchmarks |
 | [CLI tools](docs/cli.md) | Commands for self-play data, training, assembling a model, building the book and playing |
 | [GUI](docs/gui.md) | Play, study, book, GGS, and learning the book from real games |
 
-Whether a given change was adopted rests on measurement throughout:
-**anything that measured no better was not adopted**. Rejected changes
-are recorded together with the reason they were rejected.
+Whether a change is adopted rests on measurement: **anything that
+measures no better is not adopted**.
 
 ---
 
@@ -246,12 +245,8 @@ stable discs across a game (property tests), value equivalence of the
 search against a reference negamax, and how long the search takes to
 leave after a stop is raised.
 
-**Matching values is not enough.** A parallel-search defect that returned
-"the right value" with "the wrong move" passed the exact-solution tests
-and every FFO position, and lost 36 discs in a real game. It was caught
-by playing the returned move and checking it, not by comparing values
-(aborts happen once in a few thousand moves in real play, so
-`SOLVER_CHAOS` makes them dense on purpose). Details in
+The move a parallel search returns is played and checked, not just its
+value (`SOLVER_CHAOS` makes aborts dense on purpose). Details in
 [Search](docs/search.md#parallel-search-correctness).
 
 CI runs on push and pull request: the engine (format, clippy, tests,

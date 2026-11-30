@@ -93,16 +93,14 @@ one's best move through the table. With a deadline:
 - **A settled move stops early.** From depth 28, once 10% of the time is
   spent, if the best move is the one of one or two depths back and every
   other move fails a null-window check 2 discs below the best value, the
-  search stops. Shallower stops lost discs in live games; the best move
-  can alternate between two candidates across depths, which is why two
-  back counts.
+  search stops. The best move can alternate between two candidates across
+  depths, which is why two back counts.
 
 ### One node
 
 - **PVS**: the first child gets the full window; the rest are checked
   with a null window and re-searched with a full window when they beat
-  alpha. The re-search window starts at the null-window result, not the
-  old alpha (the old alpha costs 17% more nodes).
+  alpha. The re-search window starts at the null-window result.
 - **The table's move is searched on its own, before any ordering.** If it
   cuts, the ordering — one NNUE evaluation per child — never runs. Both
   stored moves still get a large bonus in the ordering keys, so where the
@@ -138,12 +136,6 @@ Weighted mobility is `38 − (2 × opponent replies + opponent corner
 replies)`; potential mobility counts the empties next to the opponent's
 discs. The child's evaluation is used from depth 3 (`eval_order_depth`);
 at depth 2 mobility alone orders.
-
-Most of the tree is null-window nodes, so most of it is ordered mostly by
-the evaluation with mobility as a tiebreaker of a quarter disc. The ratio
-17 : 7 that suits a pattern evaluation in whole discs lets mobility
-outvote our evaluation there and searches about 1.5 times the nodes;
-weights from 0.12 to 0.6 search about the same tree.
 
 Every move is scored even when the table has a move: the younger
 siblings are exactly what the parallel search hands out, and a badly
@@ -182,21 +174,13 @@ table.
 ### Parallel search
 
 The search runs in a thread pool that lives for the whole process.
-Results are not bit-identical to the sequential search, by design:
-requiring that left helpers nothing to contribute. Strength is checked
-instead by self-play between identical engines that differ only in thread
-count — at equal depth that must come out at 50%. Win rates against an
-outside engine are too coarse for this, and both defects below showed up
-as fewer nodes, which looks like a speedup if only time is watched:
-
-- the table ignored selectivity (fixed by the relax level above)
-- a sibling's fail-high discarded the whole node, including the fail-high
+Results are not bit-identical to the sequential search, by design.
 
 **Shallow depths: Lazy SMP** (depths 1-10). Each helper searches the root
 on its own, some ahead of the main depth (helper `i` by twice the
 trailing zeros of `i + 1` plies) and some with ProbCut widened by
 `1.18^level` (level `i / 2`, at most 2), filling the shared table for the
-main thread. Replacing it with splitting at these depths is slower.
+main thread.
 
 **Deeper: open siblings (YBWC).** From depth 11, a node at or above the
 split depth leaves its unsearched siblings open (`Fan`) after the first
@@ -223,61 +207,16 @@ child returns:
   parent that waits. A flag is allocated only at nodes that can split;
   the fan-out's own cutoff is a local bool, which also works where no flag
   exists.
-- **The split depth** (`YBWC_MIN`) is 6 on two threads and 5 from three:
-  one ply lower gains from three threads and loses on two.
+- **The split depth** (`YBWC_MIN`) is 6 on two threads and 5 from three.
 - **One worker starts the next depth** while the rest split the current
   one (from depth 11 and three threads), opening its own nodes to the pool like the
   main thread, and stops when the current depth returns. Split work runs
   out near the end of a depth; the next depth is work that is certain to
-  be needed. With two threads the one worker would do nothing else, and
-  that loses.
+  be needed.
 
 The search knobs in this section (`YBWC_MIN`, `SMP_MAX_DEPTH`, `MPC_T`,
 …) are constants in a normal build; `--features tunable` reads them from
 the environment variable of the same name.
-
-Speed-up from threads is set by tree size: the split points are nodes at
-the split depth or above, and a shallow search has few of them. A ratio
-measured at a depth games never reach is not a result.
-
-### Not used, with the reason
-
-- **Aspiration windows.** They interfere with PVS null-window entries on
-  the shared table and break the exactness of the root value (the
-  agreement test against a reference negamax failed).
-- **LMR** (searching later moves shallower under a null window). Reducing
-  from the third move by `0.5 + ln(depth)·ln(move)/2.2` and re-searching
-  every fail-high cut nodes by 31% at depth 14 with the best move
-  unchanged, and lost in self-play: 44.4% at fixed depth 8 and 41.3% at
-  300 ms a move (400 games each). The reduced searches' values mix into
-  the table's bounds, the more so the deeper the search; ordering by the
-  evaluation already leaves a branching factor near 3, and ProbCut's σ is
-  calibrated on unreduced searches.
-- **ETC** (probing every child's table entry first). No effect at any
-  threshold: the table's window narrowing and searching its move first
-  already do the job.
-- **A cache of leaf evaluations.** The hit rate is about 10%, and the
-  probe and store on the misses cost more than they save; the larger the
-  cache the worse. One evaluation costs about as much as a random access
-  into such a cache. The same arithmetic rules out replacing the index
-  update with a lookup in a table that does not fit in L2.
-- **Rounding the evaluation** to 0.25 / 0.5 / 1 disc: the parallel tree
-  stays as large relative to one thread.
-- **Parallel variants**: splitting only at the root (slower than one
-  thread); a private table per worker (more nodes per second, many more
-  nodes, slower); 16-20 threads on 10 cores; ordering the children only at
-  split candidates; a bucket in one cache line; spinning before a worker
-  sleeps; a serial path for nodes that will not split; letting running
-  siblings finish after a fail-high; letting a PV node's siblings finish
-  when one beats alpha; counting blocked threads as idle; copying a task's
-  indices from the parent; speculating on every null-window node through a
-  low-priority queue; a deeper task queue; idle threads joining the
-  deepest or the newest open node; searching the second move alone at an
-  expected Cut node; opening expected All nodes early only from depth 7,
-  8 or 10, or not at all; predicting All nodes from the static evaluation
-  (an expected All node is All 44-63% of the time whatever the evaluation
-  says); closing an early fan once its first child's first move failed to
-  cut. Each measured slower or no faster.
 
 ---
 
@@ -309,8 +248,7 @@ In the midgame search (`mpc_cut`):
 - Two stages: the static evaluation must clear the bound by the margin
   less 4 discs before the probe runs at all
 - ProbCut stays on inside its own probe, up to three levels deep, unless
-  the probe reaches the end of the game (empties < depth + 6); there it
-  drifted from exact solves
+  the probe reaches the end of the game (empties < depth + 6);
 - **ProbCut results are never written to the transposition table**, so an
   unproven bound never masquerades as a settled value carrying a depth
 - Off in a bare `NnueSearch` (the exactness tests assume that) and on in
@@ -348,61 +286,31 @@ the ordering gets more precise as the empty count grows:
 | 20 or more | evaluation + **2-ply lookahead** |
 | 17 or more | evaluation + **1-ply lookahead** |
 | 14 or more | evaluation (0 ply) |
-| below 14 | static heuristics (opponent mobility + corner stable discs) |
+| below 14 | static: opponent mobility, then corner-anchored stable discs, then an odd region, then square value |
 
-**The ladder is a two-sided optimum.** Stepping it two empties earlier
-buys a smaller tree everywhere and loses on the clock every time; stepping
-it later grows the tree by more than it saves. Nodes per second is not the
-objective here: the later ladder *raises* nodes/s while the solve gets
-slower, because it does more of the cheap work.
+With the evaluation the key is (smaller first)
 
-The ordering key is
+    eval × 8
+    + opponent replies × (24, 16, 10, 8 for a lookahead of 0, 1, 2, 3 plies)
+    + potential mobility × 7
+    − corner-anchored stable discs × 8
 
-    eval × 8 + opponent replies × 12 − corner-anchored stable discs × 8   (smaller first)
+A reply onto a corner counts twice; potential mobility is the empties
+beside the mover's discs, where the opponent may come to play. Below 14
+empties an odd region is a quadrant with an odd number of empties.
 
-Adding the opponent's mobility **at the weight of the evaluation** (one
-reply ≒ 1.5 discs) was the single largest ordering improvement (-33%
-nodes on the deep set): the evaluation does not directly express "how
-many moves this move leaves the opponent". A reply onto a corner counts
-twice, and the stable discs counted are the corners and the edge discs an
-owned corner anchors.
-
-The lookahead is not full width: it uses `shallow_search` with pruning,
-and **caps the value with the node's alpha**. The ordering only needs the
-candidates ranked, not the exact value of hopeless moves. The lookahead
-runs from the child's point of view, so the node's alpha becomes an upper
-bound with its sign flipped (passing it as a lower bound makes nodes
-44-71% worse).
+The lookahead is not full width: it uses `shallow_search` with pruning
+and caps the value with the node's alpha (its sign flipped, as it runs
+from the child's point of view). Its leaves add one disc per reply to the
+evaluation, `LEAF_MOBILITY_WEIGHT`. Its nodes, the children the ordering
+scores and the children ETC probes all count as nodes.
 
 The evaluation is the linear pattern evaluation over i8 tables
-(`eval_order_bb`), carried incrementally down the tree. **Scoring with the
-NNUE instead was measured and rejected**: at the same band it orders
-better, 2.6-2.8% fewer nodes, and costs 5.7-6.1% more time. Moving the
-band down to use it more only gets worse — 99.8% of exact-pass nodes sit
-at 13 empties or fewer, so each step down multiplies the call count far
-faster than it shrinks the tree.
-
-Also rejected:
-
-- **Dropping likely All nodes (table move failed to cut) to static
-  ordering.** Neutral at 22 empties, +6.3% nodes and +5.7% time at 29:
-  cuts are delayed where the prediction is wrong, and children searched in
-  a bad order warm the table in a bad shape.
-- **Potential mobility and square-type values in the key.** They are
-  tiebreakers under 1/1000 of mobility's scale, which the evaluation-based
-  key cannot represent; added at comparable weight they helped shallow
-  positions and made deep ones 4-31% worse. The square-type table survives
-  only as the last tiebreak of the static key below 14 empties and as the
-  move order inside `shallow_search`.
+(`eval_order_bb`), carried incrementally down the tree.
 
 At 5-6 empties the legal squares (one mobility call) are tried in five
 classes: a quadrant's only empty, odd corners, even corners, the odd
-rest, the even rest. Generating legal moves instead of scanning every
-empty square is a wash on its own, and so is putting corners first inside
-each parity class (2-4% fewer nodes, eaten by the masking); the lone empty
-in front is what makes the classes pay. A doubly-linked empty-square list
-would buy nothing more here: the quadrant parity it maintains is already
-kept incrementally.
+rest, the even rest.
 
 ### Quadrant parity
 
@@ -413,10 +321,7 @@ to the fight over the last move. It is built into `last4` / `last3`
 as well.
 
 Within one parity class the squares stay in board-index order, except
-that a quadrant's only empty is played first. Sorting them by strategic
-value as a second key shrinks the tree by 0.4-1.6% and loses on the
-clock every time: a four-empty subtree is too small to repay any ordering
-work beyond the parity key.
+that a quadrant's only empty is played first.
 
 ### The stability cut, and where it stops paying
 
@@ -425,15 +330,9 @@ return without searching (see [Stable discs](board.md#stable-discs-stability)).
 Two guards keep it cheap: the window must be extreme enough for the empty
 count (`STABILITY_THRESHOLD`), and a popcount must show enough discs of
 the right colour before `stable_count_at_least` runs at all. The popcount
-gate's margin is 8 discs: a larger margin looks better on shallow sets and
-loses on the deep one, which holds the veto.
+gate's margin is 8 discs.
 
-The floor is four empties (`STAB_MIN_EMPTIES`). The cut costs most at the
-lowest layers, where the subtree it can prune is a few plies deep, and
-raising the floor further is a clean demonstration that **nodes/s is not
-the objective**: skipping it below six or seven raises nodes per second
-by over a third while the clock gets slower — the nodes left behind are
-the cheap ones.
+The floor is four empties (`STAB_MIN_EMPTIES`).
 
 ### Immediate wipeout detection
 
@@ -467,7 +366,7 @@ but **the score it returns, which centres the exact pass's window**.
   lets a wrong first move be searched exactly against a bound far below
   the value, which can cost more than the rest of the solve
 - The cheap first rung gives the next one its moves, which otherwise
-  searches on a cold table. A rung above 1.8 costs more than it gains
+  searches on a cold table
 - Below 18 empties the exact search is cheap enough that the pass does not
   pay for itself
 
@@ -475,14 +374,6 @@ but **the score it returns, which centres the exact pass's window**.
 (`Solver::warm_rung`); otherwise `Engine::choose_within`, when it has a
 deadline, plays a midgame search given 5% of the time before the solve
 started.
-
-The warm-up makes seeding the table with evaluation searches on lopsided
-positions unnecessary; that seeding was nearly all of the nodes on
-positions like FFO#59. **ProbCut inside the seeding was
-counterproductive** (#59 12.6 times worse): a node that cuts stores no
-best move for the full depth, so the seeding gets worse and the expensive
-exact search pays for it. ProbCut suits a search that is itself the final
-output, not one that prepares another search.
 
 ### Parallel solve
 
@@ -510,32 +401,15 @@ window at the shared lower bound and re-search on an improvement.
 ## Parallel search correctness
 
 `split_siblings` hands children to other threads and takes the best of
-the returned values. A **defect that confused a value with a move** here
-lost 36 discs in a real game, so its nature and the fix are recorded.
+the returned values. Value and move are accumulated separately, and an
+aborted child proves nothing.
 
 ### A fail-soft lower bound is the node's value, not the move to play
 
-A child that was given a split of the window `(α, β)` returns a
-fail-low. Under fail-soft that return value is **an upper bound for
-that move**, and it can be used correctly as the node's value. But it
-is **no evidence that the move is best**. If a single variable
-accumulates both "the maximum" and "the move that produced that
-value", then **when no move exceeded the window** the fail-low move
-that happened to be the largest is returned as the "best move".
-
-    max = i32::MIN;   best = None;
-    for child in siblings {
-        val = -search(child);
-        if val > max { max = val; best = Some(child); }   // ← wrong here
-    }
-
-The value is correct, so **every exactness test passes**, FFO40-59
-included. It breaks only "when the returned move is actually played",
-which value checks cannot find.
-
-The fix is to separate the variables. The value accumulates
-unconditionally; the move accumulates **only when it exceeds the
-window (`val > cur`)**.
+A child searched with a null window that does not exceed it returns an
+**upper bound for that move**: usable as the node's value, no evidence
+that the move is best. The value accumulates unconditionally; the move
+accumulates **only when it exceeds the window (`val > cur`)**.
 
     if val > max { max = val; }                       // node value
     if val > cur && val > best_val { best_val = val; best = Some(child); }
@@ -557,25 +431,14 @@ paths that propagate the value with its sign flipped**, so the
 sentinel has to be a value that survives negation. In the midgame search
 `ABORTED` is −∞, and a node that would store it stores nothing.
 
-### Verifiers — checking the move played, not the value
+### Verifiers
 
-The defect above is caught by checks that make the engine play and
-check the move, not by comparing values: the move the parallel search
-returns against the sequential exact solve, the midgame search against
+Checks make the engine play and compare the move: the parallel search's
+move against the sequential exact solve, the midgame search against
 itself, the same through `Engine::choose_within`, and the fallback move on
-a deadline.
-
-**The midgame does not match between parallel and sequential**: the
-parallel search runs in a non-deterministic order by design. Midgame
-verification therefore looks at self-consistency rather than agreement
-with the sequential result.
-
-Reproduction needs **a mechanism that breaks things deliberately**.
-Aborts happen only about once in several thousand moves in real games,
-so in a `--features tunable` build an environment variable raises the
-firing rate (`SOLVER_CHAOS=n` aborts a thread that has not produced a cut
-once every n times). With the defect, 4-5% of 320 positions disagree;
-without it, none.
+a deadline. A `--features tunable` build raises the abort rate with
+`SOLVER_CHAOS=n` (a thread that has not produced a cut aborts once every
+n times).
 
 ---
 
@@ -607,12 +470,6 @@ The `depth` field holds **the empty count**, and the shallower of the
 pair is evicted. The closer an entry is to the root (the more empties it
 has), the stronger its survival.
 
-A PV-only table was implemented and measured: **the node counts matched
-exactly on all three problem sets**. The replacement rule above already
-protects entries near the root; a PV-only table is meaningful only where
-replacement is keyed on search depth and entries near the root are the
-weak ones.
-
 ### The tables by empties
 
 | Empties | Table |
@@ -633,9 +490,7 @@ The **capacity** of the main table strongly governs endgame performance.
 For problems that search billions of nodes, 2^22 entries is
 oversaturated by orders of magnitude, and the overwriting directly hurts
 search efficiency: 2^26 takes 14-16% fewer nodes and 23-31% less time on
-the hard FFO positions. 4-way associativity, on the other hand, is no
-better than 2-way: under empty-count replacement, capacity dominates
-associativity.
+the hard FFO positions.
 
 > **Important invariant**: a transposition table must never be shared
 > across evaluation functions. Entries identify only the position and
