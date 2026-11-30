@@ -60,8 +60,7 @@ for `linear_train`, `--out` for `nnue_train` (whose latest epoch goes to
 `<out>.last.bin`). Since the last epoch is not necessarily the best, the
 kept file is the deliverable.
 
-A lower held-out MSE is not playing strength. Strength is judged by
-head-to-head games; MSE differences of several disc² have played even.
+Strength is judged by head-to-head games.
 
 ## The linear evaluator (`linear_train`)
 
@@ -135,19 +134,8 @@ the kernels, a batch is ordered by stage and leading pattern index, the
 accumulator gradients are packed as pairs of halves, and the narrower
 table takes two segments per workgroup.
 
-**Kernel time is not a proxy for wall clock.** Removing a kernel that
-held half of the kernel total did not move the epoch. Decide on epoch
-time. With the step sparse, the CPU side — building each batch's sparse
+With the step sparse, the CPU side — building each batch's sparse
 rows, single-threaded — is the larger share of a batch.
 
 `KUROOBI_GPU_PROF=1` prints the per-kernel breakdown; `KUROOBI_TRAIN_PROF=1`
 splits an epoch into load / shuffle / pass / val.
-
-## Not used
-
-**Self-play reinforcement learning.** TD(λ)-style credit assignment over
-every position (target `λ × final result + (1 − λ) × bootstrap value`,
-trained back to front so the bootstrap used the updated weights) never
-beat weights trained on game records. A run that appeared to beat them
-was an artefact of a transposition table shared between the two sides,
-which is why tables are cleared every game.

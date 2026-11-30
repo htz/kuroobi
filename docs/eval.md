@@ -38,12 +38,6 @@ per cell spent, the 2x5 corner block is worth the most and the tenth
 square of the 3x3 corner the least. The diagonals stay at 9 squares for
 the cost of a tenth.
 
-Measured and rejected as the linear set: "star" shapes (a key square
-with the squares along every line through it, for X, C, A and the edge
-centre) in place of the corner shapes, worse at 51 of 52 stages; the
-12-shape set Edax evaluates with; an 18-shape extension of the sixteen; a
-shared-table 8-shape set; and a 7-shape corner-weighted one.
-
 ### Stage split and the disc-count feature
 
 The weights are 3-dimensional, `weights[stage][pattern][cell]`.
@@ -167,9 +161,7 @@ The search runs the network in integers (`nnue/stack_q.rs`, built by
 - The stack in **i8** weights with i32 sums, laid out for `vdotq_laneq_s32`
 
 **i16 is the precision of the tables.** f32 and i32 cost about five times
-the time for no measurable accuracy; i16 loses about 0.1% of MSE. An i8
-feature table was measured 8% faster but lost 0.5 disc² of MSE and is not
-used: accuracy is not traded for speed.
+the time for no measurable accuracy; i16 loses about 0.1% of MSE.
 
 > **Pitfall**: integer read-outs accumulate into i32 lanes, and an
 > accumulator times a weight times the width overflows them, flipping the
@@ -185,12 +177,5 @@ used: accuracy is not traded for speed.
 The width is **H = 128**, a constant in `nnue.rs`; a weights file records
 its own width, so another width means editing that constant and training
 from scratch.
-
-**A width is judged under a clock, not at fixed depth.** Fixed depth
-ignores speed, so it measures only the quality of the evaluation: four
-times the width scored 60.8% over 200 games at fixed depth 8, and 52.6%
-(95% CI 47.7..57.5) over 400 at 300 ms a move, where it costs half the
-nodes per second. Width acts monotonically on MSE; whether that pays
-depends on what the extra time costs in depth.
 
 Training is in [Learning](learning.md#nnue-training-nnue_train).
