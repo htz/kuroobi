@@ -250,8 +250,8 @@ export function Segmented({ label, items }: {
       display: 'inline-flex', padding: 3, borderRadius: 10, background: 'var(--panel)', border: '1px solid var(--border)',
     }}>
       {items.map((it) => (
-        <a key={it.label} href={it.href} aria-current={it.on ? 'page' : undefined} className="w-plain" style={{
-          display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '0 18px', boxSizing: 'border-box',
+        <a key={it.label} href={it.href} aria-current={it.on ? 'page' : undefined} className="w-plain w-seg" style={{
+          display: 'inline-flex', alignItems: 'center', minHeight: 44, boxSizing: 'border-box', whiteSpace: 'nowrap',
           borderRadius: 7, font: `500 var(--t-small) ${FONT}`,
           background: it.on ? 'var(--card)' : 'transparent', color: it.on ? 'var(--text)' : 'var(--sub)',
         }}>{it.label}</a>
@@ -685,24 +685,32 @@ export type BenchRow = {
 };
 
 /**
- * The problems of a run (FFO's or an obf of one's own), one row each: number, empties, time, nodes and NPS (first, so a phone shows them without
- * scrolling), then the answer and KUROOBI's move and value (in `bad` when it is not the answer); the totals at the foot
- * once a problem is solved. A row pressed shows its board.
+ * The problems of a set (FFO's or an obf of one's own), one row each: a box to pick it by with its number, empties, time,
+ * nodes and NPS (first, so a phone shows them without scrolling), then the answer and KUROOBI's move and value (in `bad`
+ * when it is not the answer); the totals at the foot once a problem is solved. A row pressed shows its board; `locked`
+ * (while solving) the boxes cannot be changed.
  */
-export function BenchTable({ lang, rows, current, onSelect }: {
+export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPickAll, locked }: {
   lang: Lang; rows: BenchRow[]; current?: number; onSelect?: (i: number) => void;
+  picked: number[]; onPick: (i: number) => void; onPickAll: (on: boolean) => void; locked?: boolean;
 }) {
   const B = (key: string, vars?: Record<string, string | number>) => t(lang, 'bench.' + key, vars);
   const sec = (ms: number) => t(lang, 'kifu.seconds', { s: (ms / 1000).toFixed(3) });
   const nps = (nodes: number, ms: number) => compact(ms > 0 ? nodes / (ms / 1000) : 0);
   const grid: React.CSSProperties = {
-    display: 'grid', gridTemplateColumns: '1.8em 2.5em 5.5em 4.5em 4.5em minmax(10em, 1fr) minmax(6em, 1fr)',
-    alignItems: 'center', gap: 8, padding: '0 8px', minWidth: 540, boxSizing: 'border-box',
+    display: 'grid', gridTemplateColumns: '52px 34px 77px 59px 59px minmax(126px, 1fr) minmax(84px, 1fr)',
+    alignItems: 'center', columnGap: 8, paddingRight: 8, minWidth: 560, boxSizing: 'border-box',
   };
-  const right: React.CSSProperties = { textAlign: 'right' };
+  const right: React.CSSProperties = { textAlign: 'right', whiteSpace: 'nowrap' };
   // The measured figures end flush right; the moves that follow start a column of their own.
   const answerGap: React.CSSProperties = { paddingLeft: 12 };
   const clip: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+  // Stays at the left while the rest scrolls under it, on its row's own ground (hover included).
+  const held: React.CSSProperties = { position: 'sticky', left: 0, zIndex: 1, background: 'inherit' };
+  const pick: React.CSSProperties = {
+    display: 'flex', alignItems: 'center', gap: 6, minHeight: 44, paddingLeft: 4, cursor: locked ? 'default' : 'pointer',
+  };
+  const box: React.CSSProperties = { width: 18, height: 18, margin: 0, flex: 'none', accentColor: 'var(--accent)' };
   // A problem can have many best moves (FFO #39 has nine): two are named, the rest counted; all of them count as right.
   const answer = (a: { moves: string[]; score: number }) => (
     <>
@@ -715,14 +723,23 @@ export function BenchTable({ lang, rows, current, onSelect }: {
   const ms = solved.reduce((a, r) => a + r.got!.ms, 0);
   const nodes = solved.reduce((a, r) => a + r.got!.nodes, 0);
   const checked = solved.filter((r) => r.got!.right !== undefined);
+  const all = rows.length > 0 && picked.length === rows.length;
   const cell: React.CSSProperties = { font: `var(--t-small) ${CODE}`, fontVariantNumeric: 'tabular-nums' };
   // relative: the running row's absolute .w-sr label would otherwise escape the scroll and widen the page
   return (
     <div style={{ position: 'relative', overflowX: 'auto', overscrollBehaviorX: 'contain' }}>
       <div role="table" aria-label={B('results')}>
-        <div role="row" style={{ ...grid, minHeight: 32, borderBottom: '1px solid var(--border)', font: `var(--t-meta) ${FONT}`, color: 'var(--sub)' }}>
-          {(['no', 'empties', 'time', 'nodes', 'nps', 'answer', 'got'] as const).map((k, i) => (
-            <span role="columnheader" key={k} style={i < 5 ? right : i === 5 ? answerGap : undefined}>{B(k)}</span>
+        <div role="row" style={{ ...grid, background: 'var(--panel)', borderBottom: '1px solid var(--border)', font: `var(--t-meta) ${FONT}`, color: 'var(--sub)' }}>
+          <span role="columnheader" style={held}>
+            <label style={pick}>
+              <input type="checkbox" aria-label={B('all')} checked={all} disabled={locked || !rows.length}
+                ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !all; }}
+                onChange={() => onPickAll(!all)} style={box} />
+              <span aria-hidden="true">{B('no')}</span>
+            </label>
+          </span>
+          {(['empties', 'time', 'nodes', 'nps', 'answer', 'got'] as const).map((k, i) => (
+            <span role="columnheader" key={k} style={i < 4 ? right : i === 4 ? answerGap : undefined}>{B(k)}</span>
           ))}
         </div>
         {!rows.length && <div style={{ padding: '10px 8px', font: `var(--t-small) ${FONT}`, color: 'var(--sub)' }}>{B('empty')}</div>}
@@ -730,34 +747,80 @@ export function BenchTable({ lang, rows, current, onSelect }: {
           const on = i === current;
           const g = r.got;
           return (
-            <button type="button" role="row" key={r.no} onClick={onSelect ? () => onSelect(i) : undefined} disabled={!onSelect}
+            <div role="row" key={r.no} onClick={onSelect ? () => onSelect(i) : undefined}
               aria-current={on || undefined} className={onSelect ? 'k-row' : undefined}
               style={{
-                ...grid, width: '100%', minHeight: 40, border: 0, borderBottom: '1px solid var(--border-weak)',
-                background: on ? 'var(--card)' : 'transparent', boxShadow: on ? 'inset 2px 0 0 var(--accent)' : 'none',
-                color: 'var(--text)', textAlign: 'left', cursor: onSelect ? 'pointer' : 'default', ...cell,
+                ...grid, minHeight: 44, borderBottom: '1px solid var(--border-weak)',
+                background: on ? 'var(--card)' : 'var(--panel)', ...cell,
               }}>
-              <span role="cell" style={{ ...right, color: 'var(--sub)', fontSize: 'var(--t-meta)' }}>{r.no}</span>
-              <span role="cell" style={right}>{r.empties}</span>
-              <span role="cell" style={right}>{g ? sec(g.ms) : ''}</span>
+              <span role="cell" style={{ ...held, boxShadow: on ? 'inset 2px 0 0 var(--accent)' : 'none' }}>
+                {/* Picking a problem leaves the board on the one being looked at. */}
+                <label style={pick} onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" aria-label={`#${r.no}`} checked={picked.includes(i)} disabled={locked} onChange={() => onPick(i)} style={box} />
+                  <span aria-hidden="true" style={{ color: 'var(--sub)', fontSize: 'var(--t-meta)' }}>{r.no}</span>
+                </label>
+              </span>
+              <span role="cell" style={right}>
+                {onSelect
+                  ? <button type="button" aria-label={B('look', { no: r.no, e: r.empties })} style={{
+                      width: '100%', minHeight: 44, padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit',
+                      textAlign: 'right', cursor: 'pointer',
+                    }}>{r.empties}</button>
+                  : r.empties}
+              </span>
+              <span role="cell" style={right}>
+                {g ? sec(g.ms) : r.running ? <span role="status" style={{ display: 'inline-flex' }}><Busy><span className="w-sr">{B('running')}</span></Busy></span> : ''}
+              </span>
               <span role="cell" style={right}>{g ? compact(g.nodes) : ''}</span>
               <span role="cell" style={right}>{g ? nps(g.nodes, g.ms) : ''}</span>
               <span role="cell" style={{ ...answerGap, ...clip }} title={r.answer?.moves.join(' ')}>{r.answer ? answer(r.answer) : ''}</span>
               <span role="cell" style={{ ...clip, color: g && g.right === false ? 'var(--bad)' : undefined }}>
-                {g ? <>{g.move} {wholeEval(g.score)}{g.right === false && <span className="w-sr"> ({B('wrong')})</span>}</>
-                  : r.running ? <span role="status" style={{ display: 'inline-flex' }}><Busy><span className="w-sr">{B('running')}</span></Busy></span> : ''}
+                {g && <>{g.move} {wholeEval(g.score)}{g.right === false && <span className="w-sr"> ({B('wrong')})</span>}</>}
               </span>
-            </button>
+            </div>
           );
         })}
         {solved.length > 0 && (
-          <div role="row" style={{ ...grid, minHeight: 40, borderTop: '1px solid var(--border)', ...cell, fontWeight: 700 }}>
-            <span role="cell" style={{ gridColumn: 'span 2', font: `700 var(--t-small) ${FONT}` }}>{B('total')}</span>
+          <div role="row" style={{ ...grid, minHeight: 44, background: 'var(--panel)', borderTop: '1px solid var(--border)', ...cell, fontWeight: 700 }}>
+            <span role="cell" style={{ ...held, alignSelf: 'stretch', display: 'flex', alignItems: 'center', paddingLeft: 4, font: `700 var(--t-small) ${FONT}`, whiteSpace: 'nowrap' }}>{B('total')}</span>
+            <span role="cell" />
             <span role="cell" style={right}>{sec(ms)}</span>
             <span role="cell" style={right}>{compact(nodes)}</span>
             <span role="cell" style={right}>{nps(nodes, ms)}</span>
             <span role="cell" />
             <span role="cell">{checked.length ? `${checked.filter((r) => r.got!.right).length} / ${checked.length}` : ''}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What is done with the problems picked, floating at the foot of the screen so it is in reach wherever the table is
+ * scrolled to: clear the picks and solve them, or, while solving, how far it has got and Stop.
+ */
+export function SolveBar({ lang, count, running, disabled, onClear, onSolve, onStop }: {
+  lang: Lang; count: number; running?: { done: number; total: number }; disabled?: boolean;
+  onClear: () => void; onSolve: () => void; onStop: () => void;
+}) {
+  const B = (key: string, vars?: Record<string, string | number>) => t(lang, 'bench.' + key, vars);
+  return (
+    <div className="w-bar">
+      <div className="w-bar-in">
+        {running ? (
+          <div role="status" className="pa-analysis">
+            <div className="pa-analysis-row">
+              <Busy>{B('running')}</Busy>
+              <span className="pa-mono">{running.done} / {running.total}</span>
+              <Button onClick={onStop} style={{ marginLeft: 'auto' }}>{B('stop')}</Button>
+            </div>
+            <Progress value={running.done / running.total} label={B('running')} />
+          </div>
+        ) : (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button onClick={onClear}>{B('clear')}</Button>
+            <Button kind="primary" disabled={disabled} onClick={onSolve} style={{ flex: 1 }}>{B(count === 1 ? 'runOne' : 'run', { n: count })}</Button>
           </div>
         )}
       </div>

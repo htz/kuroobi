@@ -3,8 +3,9 @@ import { useEngine } from '../engine/useEngine';
 import { href, t, type Lang } from '../i18n';
 import { FFO_SETS, readObf, solvedRight, type ProblemSet } from '../lib/ffo';
 import { legal, squareName } from '../lib/othello';
+import { boardText } from '../lib/record';
 import { Board, BoardDefs, type EvalInfo } from './Board';
-import { BenchTable, Busy, Button, Field, Panel, Progress, Segmented, Select, Toast, type BenchRow } from './ui';
+import { BenchTable, Button, Field, Panel, Progress, Segmented, Select, SolveBar, Toast, type BenchRow } from './ui';
 
 /** Each problem is solved to the end from empty tables, as FFO times are taken. */
 const SOLVE_ALL = { depth: 1, solve: 64 };
@@ -24,7 +25,8 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   const [note, setNote] = React.useState<string | null>(null);
   const picker = React.useRef<HTMLInputElement>(null);
   const [got, setGot] = React.useState<(Got | undefined)[]>([]);
-  const [running, setRunning] = React.useState<number | null>(null);
+  const [picked, setPicked] = React.useState<number[]>([]);
+  const [running, setRunning] = React.useState<{ at: number; done: number; total: number } | null>(null);
   const [selected, setSelected] = React.useState(0);
   const gen = React.useRef(0);
   const set = sets[which];
@@ -33,6 +35,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   const pick = (i: number) => {
     setWhich(i);
     setGot([]);
+    setPicked([]);
     setSelected(0);
   };
 
@@ -60,17 +63,16 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   const run = async () => {
     if (!engine) return;
     const g = ++gen.current;
-    const out: (Got | undefined)[] = [];
-    setGot([]);
-    for (let i = 0; i < set.problems.length; i++) {
+    const todo = [...picked].sort((a, b) => a - b);
+    for (const [done, i] of todo.entries()) {
       const p = set.problems[i];
-      setRunning(i);
+      setRunning({ at: i, done, total: todo.length });
       setSelected(i);
       await engine.newGame();
       const c = await engine.choose(p.pos.cells, p.pos.turn, SOLVE_ALL);
       if (g !== gen.current) return;
-      out[i] = { move: squareName(c.move), score: c.score, right: solvedRight(p, c.move, c.score), ms: c.ms, nodes: c.nodes };
-      setGot(out.slice());
+      const r: Got = { move: squareName(c.move), score: c.score, right: solvedRight(p, c.move, c.score), ms: c.ms, nodes: c.nodes };
+      setGot((all) => { const next = all.slice(); next[i] = r; return next; });
     }
     setRunning(null);
   };
@@ -82,10 +84,15 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   };
 
   const rows: BenchRow[] = set.problems.map((p, i) => ({
-    no: p.no, empties: p.empties, got: got[i], running: running === i,
+    no: p.no, empties: p.empties, got: running?.at === i ? undefined : got[i], running: running?.at === i,
     answer: p.best && p.score !== undefined ? { moves: p.best, score: p.score } : undefined,
   }));
-  const done = got.filter(Boolean).length;
+  const everyOne = set.problems.map((_, i) => i);
+  const unsolved = everyOne.filter((i) => !got[i]);
+  // Those left once some are solved; all of them before that, and again when none is left.
+  const rest = unsolved.length ? unsolved : everyOne;
+  const study = () => window.open(
+    href(lang, '/play/study/') + '?' + new URLSearchParams({ start: boardText(problem.pos) }), '_blank', 'noopener');
   // The obf's values on the board, the best in bold; no mark, as nothing says how they were found.
   const evals: Record<number, EvalInfo> = Object.fromEntries((problem.values ?? []).map((v) =>
     [v.sq, { score: v.score, best: v.score === problem.score }]));
@@ -125,8 +132,10 @@ export default function BenchApp({ lang }: { lang: Lang }) {
       <div className="pa-cols">
         <div className="pa-left">
           <div className="pa-o-kifu">
-            <Panel id="bench-results" title={B('results')}>
-              <BenchTable lang={lang} rows={rows} current={selected} onSelect={setSelected} />
+            <Panel id="bench-results" title={B('results')} note={B('done', { done: rows.filter((r) => r.got).length, n: rows.length })}>
+              <BenchTable lang={lang} rows={rows} current={selected} onSelect={setSelected} locked={busy} picked={picked}
+                onPick={(i) => setPicked((all) => (all.includes(i) ? all.filter((x) => x !== i) : [...all, i]))}
+                onPickAll={(on) => setPicked(on ? everyOne : [])} />
             </Panel>
           </div>
         </div>
@@ -140,18 +149,9 @@ export default function BenchApp({ lang }: { lang: Lang }) {
               <Button icon="file" disabled={busy} onClick={() => picker.current?.click()}>{B('loadObf')}</Button>
               <input ref={picker} type="file" hidden
                 onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} />
-              {busy ? (
-                <div role="status" className="pa-analysis">
-                  <div className="pa-analysis-row">
-                    <Busy>{B('running')}</Busy>
-                    <span className="pa-mono">{done} / {set.problems.length}</span>
-                    <Button onClick={stop} style={{ marginLeft: 'auto' }}>{B('stop')}</Button>
-                  </div>
-                  <Progress value={done / set.problems.length} label={B('panel')} />
-                </div>
-              ) : (
-                <Button kind="primary" disabled={!ready} onClick={run}>{B('run')}</Button>
-              )}
+              <Button disabled={busy} onClick={() => setPicked(rest)}>
+                {B(rest.length < everyOne.length ? 'pickRest' : 'pickAll', { n: rest.length })}
+              </Button>
             </Panel>
           </div>
           <div className="pa-o-board pa-bench-board">
@@ -163,10 +163,17 @@ export default function BenchApp({ lang }: { lang: Lang }) {
               <figcaption className="pa-meta">
                 {B('caption', { set: set.name, no: problem.no, e: problem.empties, side: L(problem.pos.turn === 1 ? 'black' : 'white') })}
               </figcaption>
+              {/* A window of its own: what has been solved is lost when the page is left. */}
+              <Button disabled={busy} onClick={study}>{t(lang, 'notes.openInStudy')}</Button>
             </figure>
           </div>
         </div>
       </div>
+
+      {(picked.length > 0 || busy) && (
+        <SolveBar lang={lang} count={picked.length} running={running ?? undefined} disabled={!ready}
+          onClear={() => setPicked([])} onSolve={() => void run()} onStop={stop} />
+      )}
     </div>
   );
 }

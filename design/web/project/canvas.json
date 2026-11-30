@@ -52,7 +52,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測  /play/bench/",
+      "title": "ベンチマーク  /play/bench/",
       "w": 1280,
       "x": 0,
       "y": 5600
@@ -61,7 +61,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · 終わったとき",
+      "title": "ベンチマーク · 解き終えたとき",
       "w": 1280,
       "x": 4080,
       "y": 5600
@@ -79,25 +79,25 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · 初回の読み込み",
+      "title": "ベンチマーク · 初回の読み込み",
       "w": 1280,
       "x": 1360,
       "y": 5600
     },
     "BenchPhone.dc.html": {
-      "h": 2200,
+      "h": 844,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · スマートフォン · 計測中",
+      "title": "ベンチマーク · スマートフォン · 解いているとき",
       "w": 390,
       "x": 5440,
       "y": 5600
     },
     "BenchPhoneDone.dc.html": {
-      "h": 2200,
+      "h": 844,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · スマートフォン · 終わったとき",
+      "title": "ベンチマーク · スマートフォン · 解き終えたとき",
       "w": 390,
       "x": 5910,
       "y": 5600
@@ -106,7 +106,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · 計測中",
+      "title": "ベンチマーク · 解いているとき",
       "w": 1280,
       "x": 2720,
       "y": 5600
@@ -684,7 +684,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · obf を読み込んだとき",
+      "title": "ベンチマーク · obf を読み込んだとき",
       "w": 1280,
       "x": 7760,
       "y": 5600
@@ -693,7 +693,7 @@
       "h": 2200,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · スマートフォン · obf を読み込んだとき",
+      "title": "ベンチマーク · スマートフォン · obf を読み込んだとき",
       "w": 390,
       "x": 9120,
       "y": 5600
@@ -702,7 +702,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · obf として読めないとき",
+      "title": "ベンチマーク · obf として読めないとき",
       "w": 1280,
       "x": 9590,
       "y": 5600
@@ -711,7 +711,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · 10 MB を超えるファイル",
+      "title": "ベンチマーク · 10 MB を超えるファイル",
       "w": 1280,
       "x": 10950,
       "y": 5600
@@ -720,7 +720,7 @@
       "h": 1400,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · 最善手が多い問題 (FFO #39)",
+      "title": "ベンチマーク · 最善手が多い問題 (FFO #39)",
       "w": 1280,
       "x": 12310,
       "y": 5600
@@ -729,10 +729,18 @@
       "h": 2200,
       "is_interactive": true,
       "page": "web",
-      "title": "計測 · スマートフォン · 最善手が多い問題",
+      "title": "ベンチマーク · スマートフォン · 最善手が多い問題",
       "w": 390,
       "x": 13670,
       "y": 5600
+    },
+    "OgpCrops.dc.html": {
+      "x": 2640,
+      "y": 0,
+      "w": 2320,
+      "h": 640,
+      "page": "parts",
+      "title": "シェアの画像 (OGP) · 表示のされ方"
     },
     "Ogp.dc.html": {
       "x": 1360,
@@ -750,13 +758,32 @@
       "page": "parts",
       "title": "Share image (OGP) · English"
     },
-    "OgpCrops.dc.html": {
-      "x": 2640,
-      "y": 0,
-      "w": 2320,
-      "h": 640,
-      "page": "parts",
-      "title": "シェアの画像 (OGP) · 表示のされ方"
+    "BenchPicked.dc.html": {
+      "h": 1400,
+      "is_interactive": true,
+      "page": "web",
+      "title": "ベンチマーク · 選んだとき",
+      "w": 1280,
+      "x": 14140,
+      "y": 5600
+    },
+    "BenchOne.dc.html": {
+      "h": 1400,
+      "is_interactive": true,
+      "page": "web",
+      "title": "ベンチマーク · 1 問だけ選んだとき",
+      "w": 1280,
+      "x": 15500,
+      "y": 5600
+    },
+    "BenchPhonePicked.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "page": "web",
+      "title": "ベンチマーク · スマートフォン · 選んだとき",
+      "w": 390,
+      "x": 16860,
+      "y": 5600
     }
   },
   "createdOnFiles": {
@@ -860,7 +887,10 @@
     "BenchPhoneMany.dc.html",
     "OgpCrops.dc.html",
     "Ogp.dc.html",
-    "OgpEn.dc.html"
+    "OgpEn.dc.html",
+    "BenchPicked.dc.html",
+    "BenchOne.dc.html",
+    "BenchPhonePicked.dc.html"
   ],
   "pages": [
     {

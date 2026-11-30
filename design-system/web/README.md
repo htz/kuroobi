@@ -96,12 +96,13 @@ from the built bundle as `window.KuroobiWeb`.
 | `LoadRecord` | The load dialog: a 5-row `ff-code` text box that also takes a dropped file (dashed `accent` edge while one is over it), a 120px board of where the record ends with its format `Tag`, file name, disc counts and moves · side to move; Choose a file at the left of the foot, Cancel and Load at the right. Reads what the app reads: moves, a board, a board with moves, GGF, Othello Quest. Its picker, like Load an obf's, lists every file: a type filter greys out .ggf and .obf on iOS, which has no type for them |
 | `BoardCover` | A card over the board for what has to be settled before the board is played (a game's colour and strength, and Start the game): the board dimmed behind it in the page's ground, a `panel` card up to 380px with a `t-body` 700 title. It sits in the board's frame, so it is in view wherever the board is, a phone's first screen included |
 | `StepNav` | Moving through a record from just under the board: first, back, `n / m` (`ff-code`, the current ply bold), forward, last; 44px buttons, the ends disabled where there is nowhere to go |
-| `Segmented` | A choice of pages or modes shown side by side (Play / Study / Benchmark); 44px items in a 3px-padded frame |
+| `Segmented` | A choice of pages or modes shown side by side (Play / Study / Benchmark); 44px items in a 3px-padded frame, 18px at their sides (12px on a phone, 4px under 380px, so the names keep one line) |
 | `RadioCards` | Two to four exclusive choices as cards; 44px each. Where the choice is a colour each card holds its `stone`, the name and a `t-meta` `sub` `hint` at the right (first, second); the radio dot goes (it stays for keyboards and readers) and the chosen card shows as `card` ground with a 2px `accent` edge. Disabled, the whole set goes to 0.7 and `sub` text, the chosen card keeps a `border` edge and the others `border-weak` |
 | `Select` | A native select styled to 44px, `t-small`, with its own `chevron` 14px in from the right edge (the browser's arrow is turned off); full width in a panel |
 | `Strength` | KUROOBI's level: a `Select` of Lv1–Lv13, each named with how it reads (Lv7 · 12 手 · 読切 16 マス), and Custom, which opens two `Select`s for depth and solve under it |
 | `Field` | A `t-meta` `sub` label over a control or a value (`.pa-value`, `t-small`), 8px apart |
-| `BenchTable` | A run of endgame problems, one 40px row per problem: #, empties, then time (3 decimals), nodes and NPS ending flush right so a phone shows them without scrolling, then the answer (two best moves, `/` between, the rest counted in `sub` `t-meta` (他 7); empty where the obf gives none; a cell too narrow ends in …) and KUROOBI's move and value 12px apart from them; a value that is not the answer in `bad`; the problem being solved shows `Busy`'s dot. A row pressed shows its board and is the current one (`card` ground, `accent` edge). The totals (time, nodes, NPS, and right answers of those solved that have one) close it in 700 once one is solved. `ff-code`, wider than its box scrolls sideways inside it |
+| `BenchTable` | The endgame problems of a set, one 44px row per problem: an 18px checkbox with the number as its label (52px × 44px; the one in the heading picks them all, dashed while only some are), empties, then time (3 decimals), nodes and NPS ending flush right so a phone shows them without scrolling, then the answer (two best moves, `/` between, the rest counted in `sub` `t-meta` (他 7); empty where the obf gives none; a cell too narrow ends in …) and KUROOBI's move and value 12px apart from them; a value that is not the answer in `bad`; the problem being solved shows `Busy`'s dot under time, and while solving the boxes are disabled. A row pressed outside its box shows its board and is the current one (`card` ground, `accent` edge). The totals (time, nodes, NPS, and right answers of those solved that have one) close it in 700 once one is solved. `ff-code`, wider than its box scrolls sideways inside it, the checkbox and number staying at the left |
+| `SolveBar` (`.w-bar`) | What is done with the problems picked, floating at the foot of the screen: a `panel` card up to 480px, 16px off the edges, Clear selection and a primary that counts them (Solve 3 problems); while solving `Busy`, n / m, Stop and a `Progress`. Nothing picked, no bar. The page ends clear of it and a `Toast` comes over it |
 | `Toggle` | An on/off switch with its label on the left; a 44px row, a 44×26 switch |
 | `Progress` | A known share of work done; a 6px bar, `track` groove, `accent` fill |
 | `Busy` | Work running now: an 8px `accent` dot and `t-small` `accent` text |
@@ -170,18 +171,22 @@ keep only their icons.
 
 ## Benchmark
 
-`/play/bench/` times endgame problems solved to the end in the browser: FFO's four
-sets (`problems/fforum-*.obf`) built in, and any obf one loads. The results `Panel`
-with the `BenchTable` is the left column; the right holds the run's `Panel` (Benchmark,
-the threads the engine searches on as its note, the problem set as a
-`Select`, Load an obf, then Start the benchmark, which while it runs becomes `Busy`, n / m, Stop and a
-`Progress`) and under it the board of the current problem, with each move's value
-from the obf on it where the obf gives them (the best bold, no mark: nothing says
-whether they were solved), and its set, number, empties and side to move. A loaded obf joins the sets under its file name and is
-chosen; its problems are numbered from 1, and a file with no board in it, or one over
-10 MB, is said so in a `Toast`. Each problem is solved
-to the end from empty tables. On a narrow screen: the board, the run's panel, the
-results.
+`/play/bench/` solves endgame problems to the end in the browser and times them: FFO's
+four sets (`problems/fforum-*.obf`) built in, and any obf one loads. The results `Panel`
+(its note how many are solved, 8 / 19) with the `BenchTable` is the left column; the
+right holds the `Panel` of the set (Benchmark, the threads the engine searches on as its
+note, the set as a `Select`, Load an obf, then Select the 11 left, which picks those
+not solved yet, or all of them while none or all are) and under it the board of the
+current problem, with each move's value from the obf on it where the obf gives them
+(the best bold, no mark: nothing says whether they were solved), its set, number,
+empties and side to move, and Open this position in Study, in a window of its own as
+the results go with the page. The `SolveBar` solves what is picked, one or many, in
+order; only the rows solved change, the picks stay for another go, and Stop leaves the
+problem being solved as it was. While solving, everything but the rows and Stop is
+disabled. A loaded obf joins the sets under its file name and is chosen; its problems
+are numbered from 1, and a file with no board in it, or one over 10 MB, is said so in a
+`Toast`. Choosing a set clears the results and the picks. Each problem is solved from
+empty tables. On a narrow screen: the board, the set's panel, the results.
 
 Moving between play, study and the benchmark does not reload the page (Astro's
 `ClientRouter`, with no animation): the engine and its evaluation load once per
