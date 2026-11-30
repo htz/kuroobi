@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>計測 · スマートフォン · 計測中</title>
+<title>ベンチマーク · スマートフォン · 解いているとき</title>
 <script src="./support.js"></script>
 <link rel="stylesheet" href="kuroobi-tokens.css">
 <link rel="stylesheet" href="site.css">
@@ -16,10 +16,11 @@
 body{margin:0}
 </style>
 </helmet>
-<dc-import name="Bench" state="running" hint-size="390px,2200px"></dc-import>
+<dc-import name="Bench" state="running" hint-size="390px,844px"></dc-import>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":2200}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
 class Component extends DCLogic {
+  componentDidMount() { setTimeout(() => document.getElementById("bench-results")?.scrollIntoView(), 600); }
   renderVals() { return {}; }
 }
 </script>

@@ -108,6 +108,10 @@ a:hover { color: var(--text); }
 @media (min-width: 761px) {
   .w-only-phone { display: none !important; }
 }
+/* A narrow phone gives up the room round a mode's name before its line: the tools stand on the same row. */
+.w-seg { padding: 0 18px; }
+@media (max-width: 560px) { .w-seg { padding: 0 12px; } }
+@media (max-width: 380px) { .w-seg { padding: 0 4px; } }
 /* A short note that something was done (copied), at the foot of the screen; whoever shows it removes it. */
 .w-toast {
   position: fixed; left: 50%; bottom: 24px; z-index: 40; transform: translateX(-50%); max-width: calc(100vw - 32px);
@@ -118,6 +122,18 @@ a:hover { color: var(--text); }
 }
 .w-toast-icon { display: inline-flex; color: var(--accent); }
 @keyframes w-toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+
+/* Actions on what is picked, floating at the foot of the screen; the page ends clear of it, and a toast comes over it. */
+.w-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; pointer-events: none;
+  padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.w-bar-in {
+  pointer-events: auto; max-width: 480px; margin: 0 auto; box-sizing: border-box; padding: 12px;
+  border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); box-shadow: 0 12px 32px rgba(0, 0, 0, .35);
+}
+body:has(.w-bar) { padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
+body:has(.w-bar) .w-toast { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
 
 /* The site header (SiteHeader.astro, SiteHeader.dc.html). */
 .hd { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }

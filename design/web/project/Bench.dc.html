@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>Kuroobi for web · 計測</title>
+<title>Kuroobi for web · ベンチマーク</title>
 <script src="./support.js"></script>
 <link rel="stylesheet" href="kuroobi-tokens.css">
 <link rel="stylesheet" href="site.css">
@@ -39,8 +39,8 @@ body{margin:0}
 <div class="pa-cols">
 <div class="pa-left">
 <div class="pa-o-kifu">
-<x-import component-from-global-scope="KuroobiWeb.Panel" id="bench-results" title="{{t.results}}">
-<x-import component-from-global-scope="KuroobiWeb.BenchTable" lang="{{lang}}" rows="{{rows}}" current="{{selected}}" on-select="{{noop}}"></x-import>
+<x-import component-from-global-scope="KuroobiWeb.Panel" id="bench-results" title="{{t.results}}" note="{{doneNote}}">
+<x-import component-from-global-scope="KuroobiWeb.BenchTable" lang="{{lang}}" rows="{{rows}}" current="{{selected}}" on-select="{{noop}}" picked="{{picked}}" on-pick="{{noop}}" on-pick-all="{{noop}}" locked="{{running}}"></x-import>
 </x-import>
 </div>
 </div>
@@ -51,19 +51,7 @@ body{margin:0}
 <x-import component-from-global-scope="KuroobiWeb.Select" label="{{t.set}}" value="{{setValue}}" options="{{sets}}" disabled="{{running}}"></x-import>
 </x-import>
 <x-import component-from-global-scope="KuroobiWeb.Button" icon="file" disabled="{{running}}">{{t.loadObf}}</x-import>
-<sc-if value="{{running}}" hint-placeholder-val="{{false}}">
-<div role="status" class="pa-analysis">
-<div class="pa-analysis-row">
-<x-import component-from-global-scope="KuroobiWeb.Busy">{{t.running}}</x-import>
-<span class="pa-mono">{{progressText}}</span>
-<x-import component-from-global-scope="KuroobiWeb.Button" style="{{pushRight}}">{{t.stop}}</x-import>
-</div>
-<x-import component-from-global-scope="KuroobiWeb.Progress" value="{{progress}}" label="{{t.panel}}"></x-import>
-</div>
-</sc-if>
-<sc-if value="{{still}}" hint-placeholder-val="{{true}}">
-<x-import component-from-global-scope="KuroobiWeb.Button" kind="primary" disabled="{{notReady}}">{{t.run}}</x-import>
-</sc-if>
+<x-import component-from-global-scope="KuroobiWeb.Button" disabled="{{running}}">{{restLabel}}</x-import>
 </x-import>
 </div>
 <div class="pa-o-board">
@@ -72,6 +60,7 @@ body{margin:0}
 <x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{pos.cells}}" legal="{{pos.legal}}" evals="{{evals}}" turn="{{pos.turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
 </div>
 <figcaption class="pa-meta">{{caption}}</figcaption>
+<x-import component-from-global-scope="KuroobiWeb.Button" disabled="{{running}}">{{t.study1}}</x-import>
 </figure>
 </div>
 </div>
@@ -80,21 +69,24 @@ body{margin:0}
 </main>
 
 <dc-import name="SiteFooter" lang="{{lang}}" hint-size="100%,380px"></dc-import>
+<sc-if value="{{barOn}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="KuroobiWeb.SolveBar" lang="{{lang}}" count="{{count}}" running="{{progress}}" on-clear="{{noop}}" on-solve="{{noop}}" on-stop="{{noop}}"></x-import>
+</sc-if>
 <sc-if value="{{toastOn}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiWeb.Toast">{{toastText}}</x-import>
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"state":{"editor":"enum","options":["idle","running","done","loading"],"default":"idle"},"file":{"editor":"boolean","default":false},"toast":{"editor":"enum","options":["","bad","big"],"default":""},"set":{"editor":"enum","options":["1","20"],"default":"1"},"$preview":{"width":1280,"height":1400}}'>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"state":{"editor":"enum","options":["idle","picked","one","running","done","loading"],"default":"idle"},"file":{"editor":"boolean","default":false},"toast":{"editor":"enum","options":["","bad","big"],"default":""},"set":{"editor":"enum","options":["1","20"],"default":"1"},"$preview":{"width":1280,"height":1400}}'>
 class Component extends DCLogic {
   renderVals() {
     const lang = this.props.lang ?? 'ja';
     const T = {
       ja: {
-        modes: 'モード', play: '対局', study: '検討', bench: '計測', black: '黒', white: '白',
+        modes: 'モード', play: '対局', study: '検討', bench: 'ベンチマーク', black: '黒', white: '白',
         loading: '評価関数を読み込んでいます', loadingAria: '評価関数の読み込み',
         loadObf: 'obf を読み込み', loadBad: 'obf として読めませんでした', tooBig: '10 MB を超えるファイルは読めません',
-        results: '結果', panel: 'ベンチマーク', set: '問題', threads: (n) => n + ' スレッド', run: '計測を始める', running: '計測中', stop: '止める',
+        results: '結果', panel: 'ベンチマーク', set: '問題', threads: (n) => n + ' スレッド', rest: (n) => '残り ' + n + ' 問を選ぶ', every: (n) => n + ' 問すべてを選ぶ', done: (a, b) => a + ' / ' + b + ' 問', study1: 'この局面を検討で開く',
         caption: (no, e, side) => 'FFO #' + no + ' · ' + e + ' マス空き · ' + side + '番',
         fileCaption: (name, no, e, side) => name + ' #' + no + ' · ' + e + ' マス空き · ' + side + '番',
       },
@@ -102,7 +94,7 @@ class Component extends DCLogic {
         modes: 'Mode', play: 'Play', study: 'Study', bench: 'Benchmark', black: 'Black', white: 'White',
         loading: 'Loading the evaluation', loadingAria: 'Loading the evaluation',
         loadObf: 'Load an obf', loadBad: 'Could not read this as an obf', tooBig: 'Files over 10 MB cannot be read',
-        results: 'Results', panel: 'Benchmark', set: 'Problems', threads: (n) => n + ' threads', run: 'Start the benchmark', running: 'Measuring', stop: 'Stop',
+        results: 'Results', panel: 'Benchmark', set: 'Problems', threads: (n) => n + ' threads', rest: (n) => 'Select the ' + n + ' left', every: (n) => 'Select all ' + n, done: (a, b) => a + ' / ' + b, study1: 'Open this position in Study',
         caption: (no, e, side) => 'FFO #' + no + ' · ' + e + ' empty · ' + side + ' to move',
         fileCaption: (name, no, e, side) => name + ' #' + no + ' · ' + e + ' empty · ' + side + ' to move',
       },
@@ -119,10 +111,11 @@ class Component extends DCLogic {
     const GOT = [['g8', 18, 10, 38600], ['a4', 10, 8, 21500], ['d1', 2, 8, 67800], ['h8', 0, 8, 22300], ['g8', 32, 10, 11300], ['h3', 14, 8, 63100],
       ['a6', 8, 8, 19200], ['e1', 8, 14, 176600], ['a4', -8, 6, 33100], ['b2', 10, 15, 73800], ['b3', 30, 8, 60700], ['b7', -8, 7, 76400],
       ['b7', 14, 8, 66900], ['a3', 18, 8, 63600], ['b8', 4, 13, 133600], ['f8', 24, 12, 154300], ['f8', 8, 6, 17700], ['g2', -2, 14, 198100], ['b6', 8, 15, 194100]];
-    // Running: eight solved, the ninth on the board; done: all solved, the fourth pressed
-    const solved = state === 'done' ? 19 : running ? 8 : 0;
+    // Eight solved before; #9, #13 and #19 picked, the first of them solved when running, all three when done; one: #13 alone
+    const picked = state === 'one' ? [12] : ['picked', 'running', 'done'].includes(state) ? [8, 12, 18] : [];
+    const solvedAt = new Set([...(['idle', 'loading'].includes(state) ? [] : [0, 1, 2, 3, 4, 5, 6, 7]), ...(running ? [8] : state === 'done' ? [8, 12, 18] : [])]);
     // FFO #20-39 opens on #39, its nine best moves on the board
-    const selected = this.props.set === '20' && !(this.props.file ?? false) ? 19 : state === 'done' ? 3 : running ? 8 : 0;
+    const selected = this.props.set === '20' && !(this.props.file ?? false) ? 19 : state === 'done' ? 18 : picked.length ? 12 : 0;
     const D = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
     const flips = (c, sq, me) => {
       if (c[sq]) return [];
@@ -154,28 +147,26 @@ class Component extends DCLogic {
     const ps = (file ? FILE : set20 ? BOARDS20 : BOARDS).map(problem);
     const sqName = (sq) => 'abcdefgh'[Math.floor(sq / 8)] + (sq % 8 + 1);
     const rows = ps.map((p, i) => ({
-      no: (file ? 1 : first) + i, empties: p.empties, running: running && i === solved,
+      no: (file ? 1 : first) + i, empties: p.empties, running: running && i === 12,
       answer: p.values.length ? { moves: p.values.filter((v) => v.score === p.values[0].score).map((v) => sqName(v.sq)), score: p.values[0].score } : undefined,
-      got: i < solved ? { move: GOT[i][0], score: GOT[i][1], right: true, ms: GOT[i][2], nodes: GOT[i][3] } : undefined,
+      got: solvedAt.has(i) ? { move: GOT[i][0], score: GOT[i][1], right: true, ms: GOT[i][2], nodes: GOT[i][3] } : undefined,
     }));
     const p = ps[selected];
+    const done = rows.filter((r) => r.got).length, n = rows.length;
     return {
       lang, t, loading, running,
       // A file that is not an obf, or one over 10 MB, is said so for 2 seconds; the sets stay as they were
       toastOn: (this.props.toast ?? '') !== '',
       toastText: this.props.toast === 'big' ? t.tooBig : t.loadBad,
-      still: !running,
-      notReady: loading,
+      picked, count: picked.length, barOn: picked.length > 0, progress: running ? { done: 1, total: 3 } : undefined,
+      doneNote: t.done(done, n), restLabel: done && done < n ? t.rest(n - done) : t.every(n),
       yes: true,
       noop: () => {},
-      pushRight: { marginLeft: 'auto' },
       dimClass: loading ? 'pa-dim' : '',
       loadRatio: 12.3 / 43.7,
       threadsNote: loading ? '' : t.threads(8),
       sets: [...[[0, 1, 19], [1, 20, 39], [2, 40, 59], [3, 60, 79]].map(([v, a, b]) => [String(v), 'FFO #' + a + '–' + b]), ...(file ? [['file', 'band22.obf']] : [])],
       setValue: file ? 'file' : set20 ? '1' : '0',
-      progressText: solved + ' / 19',
-      progress: solved / 19,
       rows,
       selected,
       // The obf's values on the board, the best bold; no mark, as nothing says how they were found
