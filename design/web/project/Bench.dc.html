@@ -51,7 +51,7 @@ body{margin:0}
 <x-import component-from-global-scope="KuroobiWeb.Select" label="{{t.set}}" value="{{setValue}}" options="{{sets}}" disabled="{{running}}"></x-import>
 </x-import>
 <x-import component-from-global-scope="KuroobiWeb.Button" icon="file" disabled="{{running}}">{{t.loadObf}}</x-import>
-<x-import component-from-global-scope="KuroobiWeb.Button" disabled="{{running}}">{{restLabel}}</x-import>
+<x-import component-from-global-scope="KuroobiWeb.Button" kind="primary" disabled="{{notAll}}">{{restLabel}}</x-import>
 </x-import>
 </div>
 <div class="pa-o-board">
@@ -86,7 +86,7 @@ class Component extends DCLogic {
         modes: 'モード', play: '対局', study: '検討', bench: 'ベンチマーク', black: '黒', white: '白',
         loading: '評価関数を読み込んでいます', loadingAria: '評価関数の読み込み',
         loadObf: 'obf を読み込み', loadBad: 'obf として読めませんでした', tooBig: '10 MB を超えるファイルは読めません',
-        results: '結果', panel: 'ベンチマーク', set: '問題', threads: (n) => n + ' スレッド', rest: (n) => '残り ' + n + ' 問を選ぶ', every: (n) => n + ' 問すべてを選ぶ', done: (a, b) => a + ' / ' + b + ' 問', study1: 'この局面を検討で開く',
+        results: '結果', panel: 'ベンチマーク', set: '問題', threads: (n) => n + ' スレッド', rest: (n) => '残り ' + n + ' 問を解く', every: (n) => n + ' 問すべてを解く', again: (n) => n + ' 問すべてを解き直す', done: (a, b) => a + ' / ' + b + ' 問', study1: 'この局面を検討で開く',
         caption: (no, e, side) => 'FFO #' + no + ' · ' + e + ' マス空き · ' + side + '番',
         fileCaption: (name, no, e, side) => name + ' #' + no + ' · ' + e + ' マス空き · ' + side + '番',
       },
@@ -94,7 +94,7 @@ class Component extends DCLogic {
         modes: 'Mode', play: 'Play', study: 'Study', bench: 'Benchmark', black: 'Black', white: 'White',
         loading: 'Loading the evaluation', loadingAria: 'Loading the evaluation',
         loadObf: 'Load an obf', loadBad: 'Could not read this as an obf', tooBig: 'Files over 10 MB cannot be read',
-        results: 'Results', panel: 'Benchmark', set: 'Problems', threads: (n) => n + ' threads', rest: (n) => 'Select the ' + n + ' left', every: (n) => 'Select all ' + n, done: (a, b) => a + ' / ' + b, study1: 'Open this position in Study',
+        results: 'Results', panel: 'Benchmark', set: 'Problems', threads: (n) => n + ' threads', rest: (n) => 'Solve the ' + n + ' left', every: (n) => 'Solve all ' + n, again: (n) => 'Solve all ' + n + ' again', done: (a, b) => a + ' / ' + b, study1: 'Open this position in Study',
         caption: (no, e, side) => 'FFO #' + no + ' · ' + e + ' empty · ' + side + ' to move',
         fileCaption: (name, no, e, side) => name + ' #' + no + ' · ' + e + ' empty · ' + side + ' to move',
       },
@@ -160,7 +160,7 @@ class Component extends DCLogic {
       toastOn: (this.props.toast ?? '') !== '',
       toastText: this.props.toast === 'big' ? t.tooBig : t.loadBad,
       picked, count: picked.length, barOn: picked.length > 0, progress: running ? { done: 1, total: 3 } : undefined,
-      doneNote: t.done(done, n), restLabel: done && done < n ? t.rest(n - done) : t.every(n),
+      doneNote: t.done(done, n), restLabel: done === n ? t.again(n) : done ? t.rest(n - done) : t.every(n), notAll: loading || picked.length > 0,
       yes: true,
       noop: () => {},
       dimClass: loading ? 'pa-dim' : '',

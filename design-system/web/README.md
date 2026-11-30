@@ -101,7 +101,7 @@ from the built bundle as `window.KuroobiWeb`.
 | `Select` | A native select styled to 44px, `t-small`, with its own `chevron` 14px in from the right edge (the browser's arrow is turned off); full width in a panel |
 | `Strength` | KUROOBI's level: a `Select` of Lv1–Lv13, each named with how it reads (Lv7 · 12 手 · 読切 16 マス), and Custom, which opens two `Select`s for depth and solve under it |
 | `Field` | A `t-meta` `sub` label over a control or a value (`.pa-value`, `t-small`), 8px apart |
-| `BenchTable` | The endgame problems of a set, one 44px row per problem: an 18px checkbox with the number as its label (52px × 44px; the one in the heading picks all not solved yet, dashed while only some are, and is gone with none left), which on a solved row is an 18px `redo` mark in `sub` until pressed, then the box again, checked, empties, then time (3 decimals), nodes and NPS ending flush right so a phone shows them without scrolling, then the answer (two best moves, `/` between, the rest counted in `sub` `t-meta` (他 7); empty where the obf gives none; a cell too narrow ends in …) and KUROOBI's move and value 12px apart from them; a value that is not the answer in `bad`; the problem being solved shows `Busy`'s dot under time, and while solving the boxes are disabled. A row pressed outside its box shows its board and is the current one (`card` ground, `accent` edge). The totals (time, nodes, NPS, and right answers of those solved that have one) close it in 700 once one is solved. `ff-code`, wider than its box scrolls sideways inside it, the checkbox and number staying at the left |
+| `BenchTable` | The endgame problems of a set, one 44px row per problem: an 18px checkbox with the number as its label (52px × 44px; the one in the heading picks all not solved yet, or with none left all of them, dashed while only some are), which on a solved row is an 18px `redo` mark in `sub` until pressed, then the box again, checked, empties, then time (3 decimals), nodes and NPS ending flush right so a phone shows them without scrolling, then the answer (two best moves, `/` between, the rest counted in `sub` `t-meta` (他 7); empty where the obf gives none; a cell too narrow ends in …) and KUROOBI's move and value 12px apart from them; a value that is not the answer in `bad`; the problem being solved shows `Busy`'s dot under time, and while solving the boxes are disabled. A row pressed outside its box shows its board and is the current one (`card` ground, `accent` edge). The totals (time, nodes, NPS, and right answers of those solved that have one) close it in 700 once one is solved. `ff-code`, wider than its box scrolls sideways inside it, the checkbox and number staying at the left |
 | `SolveBar` (`.w-bar`) | What is done with the problems picked, floating at the foot of the screen: a `panel` card up to 480px, 16px off the edges, Clear selection and a primary that counts them (Solve 3 problems); while solving `Busy`, n / m, Stop and a `Progress`. Nothing picked, no bar. The page ends clear of it and a `Toast` comes over it |
 | `Toggle` | An on/off switch with its label on the left; a 44px row, a 44×26 switch |
 | `Progress` | A known share of work done; a 6px bar, `track` groove, `accent` fill |
@@ -175,8 +175,10 @@ keep only their icons.
 four sets (`problems/fforum-*.obf`) built in, and any obf one loads. The results `Panel`
 (its note how many are solved, 8 / 19) with the `BenchTable` is the left column; the
 right holds the `Panel` of the set (Benchmark, the threads the engine searches on as its
-note, the set as a `Select`, Load an obf, then Select the 11 left, which picks those
-not solved yet, or all of them while none or all are) and under it the board of the
+note, the set as a `Select`, Load an obf, then a primary that
+solves at once, with nothing picked: Solve all 19, Solve the 11 left once some are, or
+Solve all 19 again once all are; disabled while any is picked, the bar being what solves
+then) and under it the board of the
 current problem, with each move's value from the obf on it where the obf gives them
 (the best bold, no mark: nothing says whether they were solved), its set, number,
 empties and side to move, and Open this position in Study. The set, its results, the
