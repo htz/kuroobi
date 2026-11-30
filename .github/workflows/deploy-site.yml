@@ -4,7 +4,7 @@ name: Deploy site
 # The model is deployed on its own (deploy-model.yml), so a site change never re-uploads it.
 on:
   push:
-    branches: [main, web-model]
+    branches: [main]
     paths:
       - 'web/**'
       - '!web/model/**'

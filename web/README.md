@@ -28,7 +28,7 @@ draws a position with a link to it in Study.
 ## Deploy
 
 The site is served from an S3 bucket through CloudFront; the infrastructure lives elsewhere. GitHub Actions
-deploys from `main` and `web-model`, and only from there, the site and the model each only when it changed:
+deploys from `main`, and only from there, the site and the model each only when it changed:
 
 - `deploy-site.yml` (pages, scripts, the wasm; `web/` other than `model/`, `crates/web`, the engine's `src/`)
   builds the site and uploads it.
