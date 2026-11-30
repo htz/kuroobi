@@ -22,7 +22,11 @@ const EVAL_ORDER_EMPTIES: u8 = 14;
 const DEEP_ORDER_EMPTIES: u8 = 17;
 const DEEP2_ORDER_EMPTIES: u8 = 20;
 const DEEP3_ORDER_EMPTIES: u8 = 29;
-const MOBILITY_ORDER_WEIGHT: i32 = 12;
+/// Per lookahead depth: the deeper the value, the less the mobility under it says.
+const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 10, 8];
+/// Per empty square beside the mover's discs; FFO 33-51 / 40-59 nodes on one thread, with the weights above:
+/// 6: -7.8% / -7.8%, 7: -9.0% / -5.9%, 8: -11.5% / -5.9%; 12 alone: -12.5% / +1.9%.
+const POTENTIAL_ORDER_WEIGHT: i32 = 7;
 /// The lookahead's leaves count their mover's mobility too, as NTest's ordering does:
 /// FFO 40-49, 3 runs, 10.65-10.79 -> 10.54-10.55 s; 1.0 / 1.5 / 2.0 were slower.
 const LEAF_MOBILITY_WEIGHT: f32 = 0.5;
@@ -3157,7 +3161,10 @@ impl Worker<'_> {
                 let edge = corner_stability_bb(co) * 8;
                 let (wm, legal) = weighted_mobility(cp, co);
                 sm.legal = legal;
-                (v * 8.0) as i32 + wm * MOBILITY_ORDER_WEIGHT - edge * EDGE_STABILITY_ORDER_WEIGHT
+                (v * 8.0) as i32
+                    + wm * MOBILITY_ORDER_WEIGHT[sort_depth as usize]
+                    + potential_mobility(cp, co) * POTENTIAL_ORDER_WEIGHT
+                    - edge * EDGE_STABILITY_ORDER_WEIGHT
             };
         }
     }
@@ -3343,6 +3350,15 @@ fn shallow_search(
 fn weighted_mobility(cp: u64, co: u64) -> (i32, u64) {
     let m = bitboard::mobility(cp, co, !(cp | co));
     ((m.count_ones() + (m & CORNER_MASK).count_ones()) as i32, m)
+}
+
+/// Empty squares beside `co`'s discs: what `cp` may come to play.
+#[inline]
+fn potential_mobility(cp: u64, co: u64) -> i32 {
+    const NOT_FIRST: u64 = 0xfefe_fefe_fefe_fefe;
+    const NOT_LAST: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let row = co | ((co << 1) & NOT_FIRST) | ((co >> 1) & NOT_LAST);
+    ((row | (row << 8) | (row >> 8)) & !(cp | co)).count_ones() as i32
 }
 
 fn score_moves_static(
