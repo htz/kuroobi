@@ -91,6 +91,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
       if (g !== gen.current) return;
       const r: Got = { move: squareName(c.move), score: c.score, right: solvedRight(p, c.move, c.score), ms: c.ms, nodes: c.nodes };
       setGot((all) => { const next = all.slice(); next[i] = r; return next; });
+      setPicked((all) => all.filter((x) => x !== i));
     }
     setRunning(null);
   };
@@ -152,7 +153,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
             <Panel id="bench-results" title={B('results')} note={B('done', { done: rows.filter((r) => r.got).length, n: rows.length })}>
               <BenchTable lang={lang} rows={rows} current={selected} onSelect={setSelected} locked={busy} picked={picked}
                 onPick={(i) => setPicked((all) => (all.includes(i) ? all.filter((x) => x !== i) : [...all, i]))}
-                onPickAll={(on) => setPicked(on ? everyOne : [])} />
+                onPickAll={(on) => setPicked((all) => [...all.filter((i) => got[i]), ...(on ? unsolved : [])])} />
             </Panel>
           </div>
         </div>
@@ -166,7 +167,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
               <Button icon="file" disabled={busy} onClick={() => picker.current?.click()}>{B('loadObf')}</Button>
               <input ref={picker} type="file" hidden
                 onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} />
-              <Button disabled={busy} onClick={() => setPicked(rest)}>
+              <Button disabled={busy} onClick={() => setPicked((all) => [...new Set([...all, ...rest])])}>
                 {B(rest.length < everyOne.length ? 'pickRest' : 'pickAll', { n: rest.length })}
               </Button>
             </Panel>

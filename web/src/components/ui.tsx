@@ -16,6 +16,7 @@ const ICONS: Record<string, React.ReactNode> = {
   chevron: <path d="m6 9 6 6 6-6" />,
   close: <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>,
   file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
+  redo: <><path d="M20 11a8 8 0 1 0-2.3 6" /><path d="M20 5v6h-6" /></>,
   check: <path d="m5 12.5 4.5 4.5L19 7" />,
   first: <><path d="M6 5v14" /><path d="m18 6-6 6 6 6" /></>,
   prev: <path d="m15 6-6 6 6 6" />,
@@ -687,8 +688,9 @@ export type BenchRow = {
 /**
  * The problems of a set (FFO's or an obf of one's own), one row each: a box to pick it by with its number, empties, time,
  * nodes and NPS (first, so a phone shows them without scrolling), then the answer and KUROOBI's move and value (in `bad`
- * when it is not the answer); the totals at the foot once a problem is solved. A row pressed shows its board; `locked`
- * (while solving) the boxes cannot be changed.
+ * when it is not the answer); the totals at the foot once a problem is solved. A solved row has a redo mark for its box
+ * until that is pressed, which picks it to be solved again. A row pressed shows its board; `locked` (while solving) the
+ * boxes cannot be changed.
  */
 export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPickAll, locked }: {
   lang: Lang; rows: BenchRow[]; current?: number; onSelect?: (i: number) => void;
@@ -723,7 +725,9 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
   const ms = solved.reduce((a, r) => a + r.got!.ms, 0);
   const nodes = solved.reduce((a, r) => a + r.got!.nodes, 0);
   const checked = solved.filter((r) => r.got!.right !== undefined);
-  const all = rows.length > 0 && picked.length === rows.length;
+  // The heading's box is for those not solved yet; with none left there is nothing for it to pick.
+  const left = rows.flatMap((r, i) => (r.got || r.running ? [] : [i]));
+  const all = left.length > 0 && left.every((i) => picked.includes(i));
   const cell: React.CSSProperties = { font: `var(--t-small) ${CODE}`, fontVariantNumeric: 'tabular-nums' };
   // relative: the running row's absolute .w-sr label would otherwise escape the scroll and widen the page
   return (
@@ -732,9 +736,11 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
         <div role="row" style={{ ...grid, background: 'var(--panel)', borderBottom: '1px solid var(--border)', font: `var(--t-meta) ${FONT}`, color: 'var(--sub)' }}>
           <span role="columnheader" style={held}>
             <label style={pick}>
-              <input type="checkbox" aria-label={B('all')} checked={all} disabled={locked || !rows.length}
-                ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !all; }}
-                onChange={() => onPickAll(!all)} style={box} />
+              {left.length > 0
+                ? <input type="checkbox" aria-label={B('all')} checked={all} disabled={locked}
+                    ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !all; }}
+                    onChange={() => onPickAll(!all)} style={box} />
+                : <span style={{ width: 18 }} />}
               <span aria-hidden="true">{B('no')}</span>
             </label>
           </span>
@@ -746,6 +752,7 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
         {rows.map((r, i) => {
           const on = i === current;
           const g = r.got;
+          const redo = !!g && !picked.includes(i);
           return (
             <div role="row" key={r.no} onClick={onSelect ? () => onSelect(i) : undefined}
               aria-current={on || undefined} className={onSelect ? 'k-row' : undefined}
@@ -755,8 +762,11 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
               }}>
               <span role="cell" style={{ ...held, boxShadow: on ? 'inset 2px 0 0 var(--accent)' : 'none' }}>
                 {/* Picking a problem leaves the board on the one being looked at. */}
-                <label style={pick} onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" aria-label={`#${r.no}`} checked={picked.includes(i)} disabled={locked} onChange={() => onPick(i)} style={box} />
+                <label className={redo ? 'w-redo' : undefined} style={{ ...pick, position: 'relative', opacity: redo && locked ? 0.5 : 1 }} onClick={(e) => e.stopPropagation()}>
+                  {/* One box throughout, hidden behind the mark, so the keyboard stays on it when pressed. */}
+                  <input type="checkbox" aria-label={redo ? B('again', { no: r.no }) : `#${r.no}`} checked={picked.includes(i)} disabled={locked}
+                    onChange={() => onPick(i)} className={redo ? 'w-sr' : undefined} style={redo ? undefined : box} />
+                  {redo && <span style={{ display: 'inline-flex', color: 'var(--sub)' }}><Icon name="redo" /></span>}
                   <span aria-hidden="true" style={{ color: 'var(--sub)', fontSize: 'var(--t-meta)' }}>{r.no}</span>
                 </label>
               </span>

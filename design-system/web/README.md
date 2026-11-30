@@ -88,7 +88,7 @@ from the built bundle as `window.KuroobiWeb`.
 
 | Component | What |
 |---|---|
-| `Icon` | A 24-grid line icon in the text's colour, 18px beside a label: share, link, copy, x, more, open, chevron, close, file, load, check, first, prev, next, last |
+| `Icon` | A 24-grid line icon in the text's colour, 18px beside a label: share, link, copy, x, more, open, chevron, close, file, load, redo, check, first, prev, next, last |
 | `Button` | `primary` (accent ground) or `secondary` (outline); 44px, never smaller; text `t-small` 500/700; an `icon` before the label, which sits in `.w-btn-label` so a narrow bar can keep only the icon (the button then carries the label as its `aria-label`) |
 | `MenuButton` | A `Button` that opens a list of actions under it, right-aligned: `card` ground, 44px items with an icon in `sub`; Escape and a click outside close it, arrow keys move between items. An item with `checked` is a switch (`menuitemcheckbox`): it stays open when pressed and shows an `accent` check at the right while on |
 | `Dialog` | A modal over the page (`<dialog>`): `panel` ground, `border`, 20px padding, title `t-body` 700 with a 44px close button at its right, actions in a wrapping row at the foot; Escape, the backdrop and the close button close it; `inline` draws it in place for the canvas |
@@ -101,7 +101,7 @@ from the built bundle as `window.KuroobiWeb`.
 | `Select` | A native select styled to 44px, `t-small`, with its own `chevron` 14px in from the right edge (the browser's arrow is turned off); full width in a panel |
 | `Strength` | KUROOBI's level: a `Select` of Lv1–Lv13, each named with how it reads (Lv7 · 12 手 · 読切 16 マス), and Custom, which opens two `Select`s for depth and solve under it |
 | `Field` | A `t-meta` `sub` label over a control or a value (`.pa-value`, `t-small`), 8px apart |
-| `BenchTable` | The endgame problems of a set, one 44px row per problem: an 18px checkbox with the number as its label (52px × 44px; the one in the heading picks them all, dashed while only some are), empties, then time (3 decimals), nodes and NPS ending flush right so a phone shows them without scrolling, then the answer (two best moves, `/` between, the rest counted in `sub` `t-meta` (他 7); empty where the obf gives none; a cell too narrow ends in …) and KUROOBI's move and value 12px apart from them; a value that is not the answer in `bad`; the problem being solved shows `Busy`'s dot under time, and while solving the boxes are disabled. A row pressed outside its box shows its board and is the current one (`card` ground, `accent` edge). The totals (time, nodes, NPS, and right answers of those solved that have one) close it in 700 once one is solved. `ff-code`, wider than its box scrolls sideways inside it, the checkbox and number staying at the left |
+| `BenchTable` | The endgame problems of a set, one 44px row per problem: an 18px checkbox with the number as its label (52px × 44px; the one in the heading picks all not solved yet, dashed while only some are, and is gone with none left), which on a solved row is an 18px `redo` mark in `sub` until pressed, then the box again, checked, empties, then time (3 decimals), nodes and NPS ending flush right so a phone shows them without scrolling, then the answer (two best moves, `/` between, the rest counted in `sub` `t-meta` (他 7); empty where the obf gives none; a cell too narrow ends in …) and KUROOBI's move and value 12px apart from them; a value that is not the answer in `bad`; the problem being solved shows `Busy`'s dot under time, and while solving the boxes are disabled. A row pressed outside its box shows its board and is the current one (`card` ground, `accent` edge). The totals (time, nodes, NPS, and right answers of those solved that have one) close it in 700 once one is solved. `ff-code`, wider than its box scrolls sideways inside it, the checkbox and number staying at the left |
 | `SolveBar` (`.w-bar`) | What is done with the problems picked, floating at the foot of the screen: a `panel` card up to 480px, 16px off the edges, Clear selection and a primary that counts them (Solve 3 problems); while solving `Busy`, n / m, Stop and a `Progress`. Nothing picked, no bar. The page ends clear of it and a `Toast` comes over it |
 | `Toggle` | An on/off switch with its label on the left; a 44px row, a 44×26 switch |
 | `Progress` | A known share of work done; a 6px bar, `track` groove, `accent` fill |
@@ -182,8 +182,10 @@ current problem, with each move's value from the obf on it where the obf gives t
 empties and side to move, and Open this position in Study. The set, its results, the
 picks and the problem looked at last the visit, so coming back from Study finds them.
 The `SolveBar` solves what is picked, one or many, in
-order; only the rows solved change, the picks stay for another go, and Stop leaves the
-problem being solved as it was. While solving, everything but the rows and Stop is
+order; only the rows solved change, each leaving the picks as it is solved, and Stop
+leaves the problem being solved as it was, it and those after it still picked. A solved
+row's redo mark picks it to be solved again, among others or alone, its result staying
+until then. While solving, everything but the rows and Stop is
 disabled. A loaded obf joins the sets under its file name and is chosen; its problems
 are numbered from 1, and a file with no board in it, or one over 10 MB, is said so in a
 `Toast`. Choosing a set clears the results and the picks. Each problem is solved from

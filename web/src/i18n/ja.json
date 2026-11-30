@@ -228,6 +228,7 @@
     "stop": "止める",
     "clear": "選択を解除",
     "all": "すべて選ぶ",
+    "again": "#{no} を解き直す",
     "pickAll": "{n} 問すべてを選ぶ",
     "pickRest": "残り {n} 問を選ぶ",
     "done": "{done} / {n} 問",
