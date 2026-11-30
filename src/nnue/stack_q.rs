@@ -8,7 +8,7 @@
         not(feature = "nnue-scalar")
     )
 ))]
-use super::{pa_bucket, ACC_DIMS};
+use super::ACC_DIMS;
 use super::{
     so_stage, Dims, MainDims, Nnue, NnueOf, Scratch, H, PA_DIMS, SO_L1, SO_L2, SO_OUT_IN, SO_SKIP,
     SO_STAGES,
@@ -953,7 +953,9 @@ impl StackQ<MainDims> {
         let pz = sum128(
             pa,
             PA_DIMS,
-            self.pa_bias.as_ptr().add(pa_bucket(stage) * PA_DIMS),
+            self.pa_bias
+                .as_ptr()
+                .add(MainDims::pa_bucket(stage) * PA_DIMS),
             rows,
             n,
         );
@@ -1091,7 +1093,7 @@ impl StackQ<MainDims> {
         for r in 0..16 {
             vst1_s8(x.add(r * 8), ft_bytes(lo[r], hi[r]));
         }
-        let bucket = pa_bucket(stage);
+        let bucket = MainDims::pa_bucket(stage);
         let pz = sum128(
             pa,
             PA_DIMS,
@@ -1361,7 +1363,10 @@ impl StackQ<MainDims> {
                 }
             }
         }
-        let pbias = self.pa_bias.as_ptr().add(pa_bucket(stage) * PA_DIMS);
+        let pbias = self
+            .pa_bias
+            .as_ptr()
+            .add(MainDims::pa_bucket(stage) * PA_DIMS);
         for c in 0..PA_DIMS / 64 {
             let mut za: [int16x8_t; 8] = [vdupq_n_s16(0); 8];
             for (r, z) in za.iter_mut().enumerate() {

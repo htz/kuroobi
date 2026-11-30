@@ -44,11 +44,6 @@ const PA_BUCKETS: usize = 1;
 
 const _: () = assert!(SO_STAGES.is_multiple_of(PA_BUCKETS));
 
-#[inline]
-fn pa_bucket(stage: usize) -> usize {
-    so_stage(stage) * PA_BUCKETS / SO_STAGES
-}
-
 /// True when the stages own every phase-adaptive bucket they touch, so training them alone moves no other stage.
 pub fn owns_whole_buckets(lo: usize, hi: usize) -> bool {
     let w = SO_STAGES / PA_BUCKETS;
@@ -56,25 +51,14 @@ pub fn owns_whole_buckets(lo: usize, hi: usize) -> bool {
 }
 
 const SO_SKIP: usize = H + PA_DIMS;
-const SO_L1_IN: usize = SO_SKIP + 1;
 const SO_OUT_IN: usize = SO_L2 + SO_SKIP;
 
-const SO_SIZES: (usize, usize, usize, usize, usize, usize) = (
-    SO_STAGES * SO_L1 * SO_L1_IN,
-    SO_STAGES * SO_L1,
-    SO_STAGES * SO_L2 * (SO_L1 * 2),
-    SO_STAGES * SO_L2,
-    SO_STAGES * SO_OUT_IN,
-    SO_STAGES,
-);
-const SO_LEN: usize = SO_SIZES.0 + SO_SIZES.1 + SO_SIZES.2 + SO_SIZES.3 + SO_SIZES.4 + SO_SIZES.5;
-
 /// A stack array of one of a network's widths, which a generic length cannot size.
-pub trait Scratch<T: Copy>: Copy + AsRef<[T]> + AsMut<[T]> {
+pub trait Scratch<T: Copy>: Copy + Send + Sync + AsRef<[T]> + AsMut<[T]> {
     fn splat(v: T) -> Self;
 }
 
-impl<T: Copy, const N: usize> Scratch<T> for [T; N] {
+impl<T: Copy + Send + Sync, const N: usize> Scratch<T> for [T; N] {
     #[inline(always)]
     fn splat(v: T) -> Self {
         [v; N]
@@ -86,7 +70,7 @@ mod sealed {
 }
 
 /// One network's size: its widths, and stack arrays of exactly those widths for the integer read-out.
-pub trait Dims: sealed::Sealed + Sized + 'static {
+pub trait Dims: sealed::Sealed + Sized + Send + Sync + 'static {
     /// Transformer lanes after pairing; the accumulator holds twice as many.
     const H: usize;
     const PA: usize;
@@ -95,6 +79,9 @@ pub trait Dims: sealed::Sealed + Sized + 'static {
     const L2: usize;
     /// Whether evaluations go through the cache every thread shares.
     const CACHED: bool;
+    /// Divides the transformer's and the output layer's starting weights.
+    const FT_INIT_DIV: f32;
+    const OUT_INIT_DIV: f32;
 
     const ACC: usize = 2 * Self::H;
     const SKIP: usize = Self::H + Self::PA;
@@ -116,24 +103,28 @@ pub trait Dims: sealed::Sealed + Sized + 'static {
         + Self::SO_SIZES.5;
 
     /// `[T; ACC]`.
-    type Acc<T: Copy>: Scratch<T>;
+    type Acc<T: Copy + Send + Sync>: Scratch<T>;
+    /// `[T; H]`.
+    type Half<T: Copy + Send + Sync>: Scratch<T>;
+    /// `[T; SKIP]`.
+    type Skip<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; PA]`.
-    type Pa<T: Copy>: Scratch<T>;
+    type Pa<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; SKIP + 8]`, `L1`'s input padded as the read-out lays it out.
-    type L1In<T: Copy>: Scratch<T>;
+    type L1In<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; 2 * L1]`, `L2`'s input.
-    type A1<T: Copy>: Scratch<T>;
+    type A1<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; OUT_IN]`.
-    type Out<T: Copy>: Scratch<T>;
+    type Out<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; L1]`.
-    type L1Out<T: Copy>: Scratch<T>;
+    type L1Out<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; L2]`.
-    type L2Out<T: Copy>: Scratch<T>;
+    type L2Out<T: Copy + Send + Sync>: Scratch<T>;
     /// `[T; H / 8]`, `[T; PA / 8]`, `[T; L1 / 4]` and `[T; L2 / 4]`: the same widths in SIMD vectors.
-    type H8<T: Copy>: Scratch<T>;
-    type Pa8<T: Copy>: Scratch<T>;
-    type L1Q<T: Copy>: Scratch<T>;
-    type L2Q<T: Copy>: Scratch<T>;
+    type H8<T: Copy + Send + Sync>: Scratch<T>;
+    type Pa8<T: Copy + Send + Sync>: Scratch<T>;
+    type L1Q<T: Copy + Send + Sync>: Scratch<T>;
+    type L2Q<T: Copy + Send + Sync>: Scratch<T>;
 
     #[inline]
     fn pa_bucket(stage: usize) -> usize {
@@ -162,18 +153,22 @@ impl Dims for MainDims {
     const L1: usize = SO_L1;
     const L2: usize = SO_L2;
     const CACHED: bool = true;
+    const FT_INIT_DIV: f32 = 1.0;
+    const OUT_INIT_DIV: f32 = 1.0;
 
-    type Acc<T: Copy> = [T; ACC_DIMS];
-    type Pa<T: Copy> = [T; PA_DIMS];
-    type L1In<T: Copy> = [T; SO_SKIP + 8];
-    type A1<T: Copy> = [T; SO_L1 * 2];
-    type Out<T: Copy> = [T; SO_OUT_IN];
-    type L1Out<T: Copy> = [T; SO_L1];
-    type L2Out<T: Copy> = [T; SO_L2];
-    type H8<T: Copy> = [T; H / 8];
-    type Pa8<T: Copy> = [T; PA_DIMS / 8];
-    type L1Q<T: Copy> = [T; SO_L1 / 4];
-    type L2Q<T: Copy> = [T; SO_L2 / 4];
+    type Acc<T: Copy + Send + Sync> = [T; ACC_DIMS];
+    type Half<T: Copy + Send + Sync> = [T; H];
+    type Skip<T: Copy + Send + Sync> = [T; SO_SKIP];
+    type Pa<T: Copy + Send + Sync> = [T; PA_DIMS];
+    type L1In<T: Copy + Send + Sync> = [T; SO_SKIP + 8];
+    type A1<T: Copy + Send + Sync> = [T; SO_L1 * 2];
+    type Out<T: Copy + Send + Sync> = [T; SO_OUT_IN];
+    type L1Out<T: Copy + Send + Sync> = [T; SO_L1];
+    type L2Out<T: Copy + Send + Sync> = [T; SO_L2];
+    type H8<T: Copy + Send + Sync> = [T; H / 8];
+    type Pa8<T: Copy + Send + Sync> = [T; PA_DIMS / 8];
+    type L1Q<T: Copy + Send + Sync> = [T; SO_L1 / 4];
+    type L2Q<T: Copy + Send + Sync> = [T; SO_L2 / 4];
 
     #[inline(always)]
     fn read_out(
@@ -212,18 +207,23 @@ impl Dims for OrderDims {
     const L2: usize = ORDER_L2;
     // Computing it is faster than eight threads sharing a cache line: 2-3% faster solves without the cache.
     const CACHED: bool = false;
+    // A random start over 80,919 tied rows saturates the accumulator past 1, and outputs of +-600 discs kill the activations.
+    const FT_INIT_DIV: f32 = 4.0;
+    const OUT_INIT_DIV: f32 = SO_SCORE;
 
-    type Acc<T: Copy> = [T; 2 * ORDER_H];
-    type Pa<T: Copy> = [T; ORDER_PA];
-    type L1In<T: Copy> = [T; ORDER_H + ORDER_PA + 8];
-    type A1<T: Copy> = [T; ORDER_L1 * 2];
-    type Out<T: Copy> = [T; ORDER_L2 + ORDER_H + ORDER_PA];
-    type L1Out<T: Copy> = [T; ORDER_L1];
-    type L2Out<T: Copy> = [T; ORDER_L2];
-    type H8<T: Copy> = [T; ORDER_H / 8];
-    type Pa8<T: Copy> = [T; ORDER_PA / 8];
-    type L1Q<T: Copy> = [T; ORDER_L1 / 4];
-    type L2Q<T: Copy> = [T; ORDER_L2 / 4];
+    type Acc<T: Copy + Send + Sync> = [T; 2 * ORDER_H];
+    type Half<T: Copy + Send + Sync> = [T; ORDER_H];
+    type Skip<T: Copy + Send + Sync> = [T; ORDER_H + ORDER_PA];
+    type Pa<T: Copy + Send + Sync> = [T; ORDER_PA];
+    type L1In<T: Copy + Send + Sync> = [T; ORDER_H + ORDER_PA + 8];
+    type A1<T: Copy + Send + Sync> = [T; ORDER_L1 * 2];
+    type Out<T: Copy + Send + Sync> = [T; ORDER_L2 + ORDER_H + ORDER_PA];
+    type L1Out<T: Copy + Send + Sync> = [T; ORDER_L1];
+    type L2Out<T: Copy + Send + Sync> = [T; ORDER_L2];
+    type H8<T: Copy + Send + Sync> = [T; ORDER_H / 8];
+    type Pa8<T: Copy + Send + Sync> = [T; ORDER_PA / 8];
+    type L1Q<T: Copy + Send + Sync> = [T; ORDER_L1 / 4];
+    type L2Q<T: Copy + Send + Sync> = [T; ORDER_L2 / 4];
 
     #[inline(always)]
     fn read_out(
@@ -248,14 +248,14 @@ fn mob_unit(mob: usize) -> f32 {
     (mob as f32 * (7.0 / 255.0)).min(1.0)
 }
 
-fn so_moment_shapes() -> Vec<Vec<f32>> {
+fn so_moment_shapes<D: Dims>() -> Vec<Vec<f32>> {
     vec![
-        vec![0.0; SO_SIZES.0],
-        vec![0.0; SO_SIZES.1],
-        vec![0.0; SO_SIZES.2],
-        vec![0.0; SO_SIZES.3],
-        vec![0.0; SO_SIZES.4],
-        vec![0.0; SO_SIZES.5],
+        vec![0.0; D::SO_SIZES.0],
+        vec![0.0; D::SO_SIZES.1],
+        vec![0.0; D::SO_SIZES.2],
+        vec![0.0; D::SO_SIZES.3],
+        vec![0.0; D::SO_SIZES.4],
+        vec![0.0; D::SO_SIZES.5],
     ]
 }
 
@@ -435,7 +435,7 @@ impl AdamState {
         self.la_slow.clear();
     }
 
-    pub fn new(nn: &Nnue) -> AdamState {
+    pub fn new<D: Dims>(nn: &NnueOf<D>) -> AdamState {
         AdamState {
             beta1: 0.9,
             beta2: 0.999,
@@ -443,20 +443,20 @@ impl AdamState {
             wd: 0.0,
             m_ft: vec![0.0; nn.ft.len()],
             v_ft: vec![0.0; nn.ft.len()],
-            m_ft_bias: vec![0.0; ACC_DIMS],
-            v_ft_bias: vec![0.0; ACC_DIMS],
-            m_so: so_moment_shapes(),
-            v_so: so_moment_shapes(),
+            m_ft_bias: vec![0.0; D::ACC],
+            v_ft_bias: vec![0.0; D::ACC],
+            m_so: so_moment_shapes::<D>(),
+            v_so: so_moment_shapes::<D>(),
             ft_scratch: vec![0.0; nn.ft.len()],
-            ft_stamp: vec![0; nn.ft.len() / ACC_DIMS],
-            ft_last: vec![0; nn.ft.len() / ACC_DIMS],
-            pa_last: vec![0; nn.pa.len() / PA_DIMS],
+            ft_stamp: vec![0; nn.ft.len() / D::ACC],
+            ft_last: vec![0; nn.ft.len() / D::ACC],
+            pa_last: vec![0; nn.pa.len() / D::PA],
             m_pa: vec![0.0; nn.pa.len()],
             v_pa: vec![0.0; nn.pa.len()],
-            m_pa_bias: vec![0.0; PA_DIMS * PA_BUCKETS],
-            v_pa_bias: vec![0.0; PA_DIMS * PA_BUCKETS],
+            m_pa_bias: vec![0.0; D::PA * D::PA_BUCKETS],
+            v_pa_bias: vec![0.0; D::PA * D::PA_BUCKETS],
             pa_scratch: vec![0.0; nn.pa.len()],
-            pa_stamp: vec![0; nn.pa.len() / PA_DIMS],
+            pa_stamp: vec![0; nn.pa.len() / D::PA],
             pa_touched: Vec::new(),
             t: 0,
             la_k: 0,
@@ -470,23 +470,24 @@ impl AdamState {
 }
 
 #[inline]
-fn stack_inputs(acc: &[f32; H], pa: &[f32; PA_DIMS]) -> [f32; SO_SKIP] {
-    let mut xin = [0.0f32; SO_SKIP];
-    for h in 0..H {
-        xin[h] = so_act(acc[h]);
+fn stack_inputs<D: Dims>(acc: &D::Half<f32>, pa: &D::Pa<f32>) -> D::Skip<f32> {
+    let mut xin = D::Skip::<f32>::splat(0.0);
+    let x = xin.as_mut();
+    for (xv, &a) in x.iter_mut().zip(acc.as_ref()) {
+        *xv = so_act(a);
     }
-    xin[H..].copy_from_slice(pa);
+    x[D::H..].copy_from_slice(pa.as_ref());
     xin
 }
 
 /// The stacked read-out's activations, kept for the backward pass.
-struct Stack {
+struct Stack<D: Dims> {
     m: f32,
-    xin: [f32; SO_SKIP],
-    l1: [f32; SO_L1],
-    a1: [f32; SO_L1 * 2],
-    l2: [f32; SO_L2],
-    v2: [f32; SO_L2],
+    xin: D::Skip<f32>,
+    l1: D::L1Out<f32>,
+    a1: D::A1<f32>,
+    l2: D::L2Out<f32>,
+    v2: D::L2Out<f32>,
     unit: f32,
 }
 
@@ -512,30 +513,33 @@ fn so_act_grad(a: f32) -> f32 {
 }
 
 #[inline]
-fn fold_pairs_f32(raw: &[f32; ACC_DIMS]) -> [f32; H] {
-    let mut out = [0.0f32; H];
-    for i in 0..H {
+fn fold_pairs_f32<D: Dims>(raw: &D::Acc<f32>) -> D::Half<f32> {
+    let (raw, h) = (raw.as_ref(), D::H);
+    let mut out = D::Half::<f32>::splat(0.0);
+    for (i, o) in out.as_mut().iter_mut().enumerate() {
         let a = raw[i].clamp(0.0, 1.0);
-        let b = raw[i + H].clamp(0.0, 1.0);
-        out[i] = a * b * ACT_SCALE;
+        let b = raw[i + h].clamp(0.0, 1.0);
+        *o = a * b * ACT_SCALE;
     }
     out
 }
 
 #[inline]
-fn fold_pairs_back(raw: &[f32; ACC_DIMS], dfolded: &[f32; H]) -> [f32; ACC_DIMS] {
-    let mut d = [0.0f32; ACC_DIMS];
-    for i in 0..H {
+fn fold_pairs_back<D: Dims>(raw: &D::Acc<f32>, dfolded: &D::Half<f32>) -> D::Acc<f32> {
+    let (raw, dfolded, h) = (raw.as_ref(), dfolded.as_ref(), D::H);
+    let mut out = D::Acc::<f32>::splat(0.0);
+    let d = out.as_mut();
+    for i in 0..h {
         let a = raw[i];
-        let b = raw[i + H];
+        let b = raw[i + h];
         if a > 0.0 && a < 1.0 {
             d[i] = dfolded[i] * b.clamp(0.0, 1.0) * ACT_SCALE;
         }
         if b > 0.0 && b < 1.0 {
-            d[i + H] = dfolded[i] * a.clamp(0.0, 1.0) * ACT_SCALE;
+            d[i + h] = dfolded[i] * a.clamp(0.0, 1.0) * ACT_SCALE;
         }
     }
-    d
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -550,29 +554,33 @@ struct RowCells {
 unsafe impl Send for RowCells {}
 unsafe impl Sync for RowCells {}
 
-type Grad = fn(&GradSink) -> &[f32];
-type RowBlock<const D: usize> = Vec<(u32, [f32; D])>;
+type Grad<D> = fn(&GradSinkOf<D>) -> &[f32];
+type RowBlock<A> = Vec<(u32, A)>;
 
-const DENSE_GRADS: [Grad; 8] = [
-    |s| s.ft_bias.as_slice(),
-    |s| s.pa_bias.as_slice(),
-    |s| s.so_l1_w.as_slice(),
-    |s| s.so_l1_b.as_slice(),
-    |s| s.so_l2_w.as_slice(),
-    |s| s.so_l2_b.as_slice(),
-    |s| s.so_out_w.as_slice(),
-    |s| s.so_out_b.as_slice(),
-];
+fn dense_grads<D: Dims>() -> [Grad<D>; 8] {
+    [
+        |s| s.ft_bias.as_slice(),
+        |s| s.pa_bias.as_slice(),
+        |s| s.so_l1_w.as_slice(),
+        |s| s.so_l1_b.as_slice(),
+        |s| s.so_l2_w.as_slice(),
+        |s| s.so_l2_b.as_slice(),
+        |s| s.so_out_w.as_slice(),
+        |s| s.so_out_b.as_slice(),
+    ]
+}
 
 /// (gradient, clip to int8 range, weight decay)
-const SO_GRADS: [(Grad, bool, bool); 6] = [
-    (|s| s.so_l1_w.as_slice(), true, true),
-    (|s| s.so_l1_b.as_slice(), false, false),
-    (|s| s.so_l2_w.as_slice(), true, true),
-    (|s| s.so_l2_b.as_slice(), false, false),
-    (|s| s.so_out_w.as_slice(), false, true),
-    (|s| s.so_out_b.as_slice(), false, false),
-];
+fn so_grads<D: Dims>() -> [(Grad<D>, bool, bool); 6] {
+    [
+        (|s| s.so_l1_w.as_slice(), true, true),
+        (|s| s.so_l1_b.as_slice(), false, false),
+        (|s| s.so_l2_w.as_slice(), true, true),
+        (|s| s.so_l2_b.as_slice(), false, false),
+        (|s| s.so_out_w.as_slice(), false, true),
+        (|s| s.so_out_b.as_slice(), false, false),
+    ]
+}
 
 struct Adw {
     b1: f32,
@@ -599,7 +607,7 @@ impl Adw {
         }
     }
 
-    fn grad(&self, sinks: &[GradSink], get: Grad, i: usize) -> f32 {
+    fn grad<D: Dims>(&self, sinks: &[GradSinkOf<D>], get: Grad<D>, i: usize) -> f32 {
         sinks.iter().map(|s| get(s)[i]).sum::<f32>() * self.scale
     }
 
@@ -610,13 +618,13 @@ impl Adw {
             - (self.lr / self.bc1) * *m / ((*v).sqrt() / self.bc2s + self.eps);
     }
 
-    fn dense(
+    fn dense<D: Dims>(
         &self,
         w: &mut [f32],
         m: &mut [f32],
         v: &mut [f32],
-        sinks: &[GradSink],
-        get: Grad,
+        sinks: &[GradSinkOf<D>],
+        get: Grad<D>,
         decay: f32,
     ) {
         for i in 0..w.len() {
@@ -627,14 +635,15 @@ impl Adw {
 }
 
 /// Returns the squared norm of the summed gradient.
-fn reduce_rows<const D: usize>(
+fn reduce_rows<N: Dims, A: Scratch<f32>>(
     cells: RowCells,
     cur: u32,
     touched: &mut [Vec<u32>],
-    sinks: &[GradSink],
-    rows: fn(&GradSink) -> &[RowBlock<D>],
+    sinks: &[GradSinkOf<N>],
+    rows: fn(&GradSinkOf<N>) -> &[RowBlock<A>],
     scale: f32,
 ) -> f64 {
+    let d = A::splat(0.0).as_ref().len();
     let mut sq = 0.0f64;
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
@@ -646,16 +655,17 @@ fn reduce_rows<const D: usize>(
                 let mut acc = 0.0f64;
                 unsafe {
                     for s in sinks.iter() {
-                        for &(row, vals) in rows(s)[p].iter() {
+                        for (row, vals) in rows(s)[p].iter() {
+                            let (row, vals) = (*row, vals.as_ref());
                             let r = row as usize;
-                            let base = r * D;
+                            let base = r * d;
                             if *cells.stamp.add(r) != cur {
                                 *cells.stamp.add(r) = cur;
                                 tv.push(row);
                                 std::ptr::copy_nonoverlapping(
                                     vals.as_ptr(),
                                     cells.scratch.add(base),
-                                    D,
+                                    d,
                                 );
                             } else {
                                 for (h, &g) in vals.iter().enumerate() {
@@ -665,8 +675,8 @@ fn reduce_rows<const D: usize>(
                         }
                     }
                     for &row in tv.iter() {
-                        let base = row as usize * D;
-                        for h in 0..D {
+                        let base = row as usize * d;
+                        for h in 0..d {
                             let g = *cells.scratch.add(base + h) * scale;
                             acc += (g as f64) * (g as f64);
                         }
@@ -682,7 +692,7 @@ fn reduce_rows<const D: usize>(
     sq
 }
 
-fn apply_rows<const D: usize>(cells: RowCells, touched: &[Vec<u32>], adw: &Adw, t_now: u32) {
+fn apply_rows(cells: RowCells, d: usize, touched: &[Vec<u32>], adw: &Adw, t_now: u32) {
     std::thread::scope(|scope| {
         for tv in touched.iter() {
             scope.spawn(move || {
@@ -690,19 +700,19 @@ fn apply_rows<const D: usize>(cells: RowCells, touched: &[Vec<u32>], adw: &Adw, 
                 let cells = cells;
                 unsafe {
                     for &row in tv.iter() {
-                        let base = row as usize * D;
+                        let base = row as usize * d;
                         let lp = cells.last.add(row as usize);
                         catch_up(
                             cells.m.add(base),
                             cells.v.add(base),
                             cells.w.add(base),
-                            D,
+                            d,
                             *lp,
                             t_now,
                             adw,
                         );
                         *lp = t_now;
-                        for h in 0..D {
+                        for h in 0..d {
                             let g = *cells.scratch.add(base + h) * adw.scale;
                             adw.step(
                                 &mut *cells.m.add(base + h),
@@ -773,7 +783,8 @@ unsafe fn catch_up(
     }
 }
 
-fn settle_rows<const D: usize>(
+fn settle_rows(
+    d: usize,
     m: &mut [f32],
     v: &mut [f32],
     w: &mut [f32],
@@ -782,13 +793,13 @@ fn settle_rows<const D: usize>(
     adw: &Adw,
 ) {
     for (r, l) in last.iter_mut().enumerate() {
-        let base = r * D;
+        let base = r * d;
         unsafe {
             catch_up(
                 m.as_mut_ptr().add(base),
                 v.as_mut_ptr().add(base),
                 w.as_mut_ptr().add(base),
-                D,
+                d,
                 *l,
                 t + 1,
                 adw,
@@ -799,7 +810,7 @@ fn settle_rows<const D: usize>(
 }
 
 /// One worker's gradients; sparse rows are split into `parts` by row so each part reduces on its own thread.
-pub struct GradSink {
+pub struct GradSinkOf<D: Dims> {
     so_l1_w: Vec<f32>,
     so_l1_b: Vec<f32>,
     so_l2_w: Vec<f32>,
@@ -808,35 +819,37 @@ pub struct GradSink {
     so_out_b: Vec<f32>,
     ft_bias: Vec<f32>,
     pa_bias: Vec<f32>,
-    ft_rows: Vec<RowBlock<ACC_DIMS>>,
-    pa_rows: Vec<RowBlock<PA_DIMS>>,
+    ft_rows: Vec<RowBlock<D::Acc<f32>>>,
+    pa_rows: Vec<RowBlock<D::Pa<f32>>>,
 }
 
-impl GradSink {
-    pub fn new(parts: usize) -> GradSink {
+pub type GradSink = GradSinkOf<MainDims>;
+
+impl<D: Dims> GradSinkOf<D> {
+    pub fn new(parts: usize) -> Self {
         let parts = parts.max(1);
-        GradSink {
-            so_l1_w: vec![0.0; SO_SIZES.0],
-            so_l1_b: vec![0.0; SO_SIZES.1],
-            so_l2_w: vec![0.0; SO_SIZES.2],
-            so_l2_b: vec![0.0; SO_SIZES.3],
-            so_out_w: vec![0.0; SO_SIZES.4],
-            so_out_b: vec![0.0; SO_SIZES.5],
-            ft_bias: vec![0.0; ACC_DIMS],
-            pa_bias: vec![0.0; PA_DIMS * PA_BUCKETS],
+        GradSinkOf {
+            so_l1_w: vec![0.0; D::SO_SIZES.0],
+            so_l1_b: vec![0.0; D::SO_SIZES.1],
+            so_l2_w: vec![0.0; D::SO_SIZES.2],
+            so_l2_b: vec![0.0; D::SO_SIZES.3],
+            so_out_w: vec![0.0; D::SO_SIZES.4],
+            so_out_b: vec![0.0; D::SO_SIZES.5],
+            ft_bias: vec![0.0; D::ACC],
+            pa_bias: vec![0.0; D::PA * D::PA_BUCKETS],
             ft_rows: (0..parts).map(|_| Vec::new()).collect(),
             pa_rows: (0..parts).map(|_| Vec::new()).collect(),
         }
     }
 
     #[inline]
-    fn push_ft(&mut self, row: u32, vals: &[f32; ACC_DIMS]) {
+    fn push_ft(&mut self, row: u32, vals: &D::Acc<f32>) {
         let p = row as usize % self.ft_rows.len();
         self.ft_rows[p].push((row, *vals));
     }
 
     #[inline]
-    fn push_pa(&mut self, row: u32, vals: &[f32; PA_DIMS]) {
+    fn push_pa(&mut self, row: u32, vals: &D::Pa<f32>) {
         let p = row as usize % self.pa_rows.len();
         self.pa_rows[p].push((row, *vals));
     }
@@ -1124,7 +1137,7 @@ impl<D: Dims> NnueOf<D> {
     }
 }
 
-impl Nnue {
+impl<D: Dims> NnueOf<D> {
     pub fn init_weights(&mut self) {
         let mut s: u64 = 0x1234_5678_9abc_def0;
         let mut next = || {
@@ -1134,50 +1147,50 @@ impl Nnue {
             ((s.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as i64 as f32) / (1i64 << 23) as f32
         };
         // the removed read-out drew first; skipping its draws keeps a fresh network bit-identical
-        for _ in 0..STAGE_COUNT * H {
+        for _ in 0..STAGE_COUNT * D::H {
             next();
         }
         self.ft_bias.fill(0.0);
-        let bound = (6.0 / ACC_DIMS as f32).sqrt() * 0.25;
+        let bound = (6.0 / D::ACC as f32).sqrt() * 0.25 / D::FT_INIT_DIV;
         for w in &mut self.ft {
             *w = next() * bound;
         }
-        let bound = (6.0 / (PA_DIMS * PA_BUCKETS) as f32).sqrt() * 0.25;
+        let bound = (6.0 / (D::PA * D::PA_BUCKETS) as f32).sqrt() * 0.25;
         let rows = self.n_features;
         for r in 0..rows {
-            for j in 0..PA_DIMS {
-                self.pa[r * PA_DIMS + j] = next() * bound;
+            for j in 0..D::PA {
+                self.pa[r * D::PA + j] = next() * bound;
             }
         }
-        let (first, rest) = self.pa.split_at_mut(rows * PA_DIMS);
-        for bucket in rest.chunks_mut(rows * PA_DIMS) {
+        let (first, rest) = self.pa.split_at_mut(rows * D::PA);
+        for bucket in rest.chunks_mut(rows * D::PA) {
             bucket.copy_from_slice(first);
         }
         self.pa_bias.fill(0.0);
-        let b1 = 1.0 / (SO_L1_IN as f32).sqrt();
-        for w in &mut self.so_l1_w[..SO_L1 * SO_L1_IN] {
+        let b1 = 1.0 / (D::L1_IN as f32).sqrt();
+        for w in &mut self.so_l1_w[..D::L1 * D::L1_IN] {
             *w = next() * b1;
         }
-        for w in &mut self.so_l1_b[..SO_L1] {
+        for w in &mut self.so_l1_b[..D::L1] {
             *w = next() * b1;
         }
-        let b2 = 1.0 / ((SO_L1 * 2) as f32).sqrt();
-        for w in &mut self.so_l2_w[..SO_L2 * (SO_L1 * 2)] {
+        let b2 = 1.0 / ((D::L1 * 2) as f32).sqrt();
+        for w in &mut self.so_l2_w[..D::L2 * (D::L1 * 2)] {
             *w = next() * b2;
         }
-        for w in &mut self.so_l2_b[..SO_L2] {
+        for w in &mut self.so_l2_b[..D::L2] {
             *w = next() * b2;
         }
-        let bo = 1.0 / (SO_OUT_IN as f32).sqrt();
-        for w in &mut self.so_out_w[..SO_OUT_IN] {
+        let bo = 1.0 / (D::OUT_IN as f32).sqrt() / D::OUT_INIT_DIV;
+        for w in &mut self.so_out_w[..D::OUT_IN] {
             *w = next() * bo;
         }
         self.so_out_b[0] = 0.0;
-        replicate_stage0(&mut self.so_l1_w, SO_L1 * SO_L1_IN);
-        replicate_stage0(&mut self.so_l1_b, SO_L1);
-        replicate_stage0(&mut self.so_l2_w, SO_L2 * (SO_L1 * 2));
-        replicate_stage0(&mut self.so_l2_b, SO_L2);
-        replicate_stage0(&mut self.so_out_w, SO_OUT_IN);
+        replicate_stage0(&mut self.so_l1_w, D::L1 * D::L1_IN);
+        replicate_stage0(&mut self.so_l1_b, D::L1);
+        replicate_stage0(&mut self.so_l2_w, D::L2 * (D::L1 * 2));
+        replicate_stage0(&mut self.so_l2_b, D::L2);
+        replicate_stage0(&mut self.so_out_w, D::OUT_IN);
         replicate_stage0(&mut self.so_out_b, 1);
     }
 }
@@ -1294,7 +1307,7 @@ impl<D: Dims> NnueOf<D> {
     }
 }
 
-impl Nnue {
+impl<D: Dims> NnueOf<D> {
     pub fn eval(&self, board: &Board) -> f32 {
         let ix = self.indexer.init(board.black, board.white);
         self.eval_indices(board, &ix)
@@ -1307,66 +1320,74 @@ impl Nnue {
         self.forward(&feats, Self::mob_index(board), stage)
     }
 
-    fn pa_forward(
-        &self,
-        feats: &[u32; MAX_MASKS],
-        stage: usize,
-    ) -> ([f32; PA_DIMS], [f32; PA_DIMS]) {
-        let mut z = [0.0f32; PA_DIMS];
-        let bucket = pa_bucket(stage);
-        z.copy_from_slice(&self.pa_bias[bucket * PA_DIMS..bucket * PA_DIMS + PA_DIMS]);
+    fn pa_forward(&self, feats: &[u32; MAX_MASKS], stage: usize) -> (D::Pa<f32>, D::Pa<f32>) {
+        let pd = D::PA;
+        let mut zv = D::Pa::<f32>::splat(0.0);
+        let z = zv.as_mut();
+        let bucket = D::pa_bucket(stage);
+        z.copy_from_slice(&self.pa_bias[bucket * pd..bucket * pd + pd]);
         let base_row = bucket * self.n_features;
         for &f in feats.iter().take(self.n_masks) {
-            let off = (base_row + f as usize) * PA_DIMS;
-            let row = &self.pa[off..off + PA_DIMS];
+            let off = (base_row + f as usize) * pd;
+            let row = &self.pa[off..off + pd];
             for (j, zz) in z.iter_mut().enumerate() {
                 *zz += row[j];
             }
         }
-        let mut a = [0.0f32; PA_DIMS];
-        for (j, av) in a.iter_mut().enumerate() {
-            let c = z[j].clamp(0.0, 1.0);
+        let mut a = D::Pa::<f32>::splat(0.0);
+        for (j, av) in a.as_mut().iter_mut().enumerate() {
+            let c = zv.as_ref()[j].clamp(0.0, 1.0);
             *av = c * c * ACT_SCALE;
         }
-        (a, z)
+        (a, zv)
     }
 
-    fn stack_forward(&self, acc: &[f32; H], pa: &[f32; PA_DIMS], mob: usize, st: usize) -> Stack {
+    fn stack_forward(
+        &self,
+        acc: &D::Half<f32>,
+        pa: &D::Pa<f32>,
+        mob: usize,
+        st: usize,
+    ) -> Stack<D> {
+        let (l1n, l1in, l2n, skip, outin) = (D::L1, D::L1_IN, D::L2, D::SKIP, D::OUT_IN);
         let m = mob_unit(mob);
-        let xin = stack_inputs(acc, pa);
-        let mut l1 = [0.0f32; SO_L1];
-        for (i, v) in l1.iter_mut().enumerate() {
-            let row = &self.so_l1_w[(st * SO_L1 + i) * SO_L1_IN..];
-            let mut x = self.so_l1_b[st * SO_L1 + i];
-            for (k, &xv) in xin.iter().enumerate() {
+        let xin = stack_inputs::<D>(acc, pa);
+        let mut l1 = D::L1Out::<f32>::splat(0.0);
+        for (i, v) in l1.as_mut().iter_mut().enumerate() {
+            let row = &self.so_l1_w[(st * l1n + i) * l1in..];
+            let mut x = self.so_l1_b[st * l1n + i];
+            for (k, &xv) in xin.as_ref().iter().enumerate() {
                 x += row[k] * xv;
             }
-            *v = x + row[SO_SKIP] * m;
+            *v = x + row[skip] * m;
         }
-        let mut a1 = [0.0f32; SO_L1 * 2];
-        for i in 0..SO_L1 {
-            a1[i] = (l1[i] * l1[i] * ACT_SCALE).clamp(0.0, 1.0);
-            a1[SO_L1 + i] = l1[i].clamp(0.0, 1.0);
+        let mut a1 = D::A1::<f32>::splat(0.0);
+        {
+            let (a1, l1) = (a1.as_mut(), l1.as_ref());
+            for i in 0..l1n {
+                a1[i] = (l1[i] * l1[i] * ACT_SCALE).clamp(0.0, 1.0);
+                a1[l1n + i] = l1[i].clamp(0.0, 1.0);
+            }
         }
-        let mut l2 = [0.0f32; SO_L2];
-        let mut v2 = [0.0f32; SO_L2];
-        for j in 0..SO_L2 {
-            let row = &self.so_l2_w[(st * SO_L2 + j) * (SO_L1 * 2)..];
-            let mut x = self.so_l2_b[st * SO_L2 + j];
-            for (i, a) in a1.iter().enumerate() {
+        let mut l2 = D::L2Out::<f32>::splat(0.0);
+        let mut v2 = D::L2Out::<f32>::splat(0.0);
+        for j in 0..l2n {
+            let row = &self.so_l2_w[(st * l2n + j) * (l1n * 2)..];
+            let mut x = self.so_l2_b[st * l2n + j];
+            for (i, a) in a1.as_ref().iter().enumerate() {
                 x += row[i] * a;
             }
-            l2[j] = x;
+            l2.as_mut()[j] = x;
             let c = x.clamp(0.0, 1.0);
-            v2[j] = c * c * ACT_SCALE;
+            v2.as_mut()[j] = c * c * ACT_SCALE;
         }
-        let ow = &self.so_out_w[st * SO_OUT_IN..];
+        let ow = &self.so_out_w[st * outin..];
         let mut unit = self.so_out_b[st];
-        for (j, v) in v2.iter().enumerate() {
+        for (j, v) in v2.as_ref().iter().enumerate() {
             unit += ow[j] * v;
         }
-        for (k, &xv) in xin.iter().enumerate() {
-            unit += ow[SO_L2 + k] * xv;
+        for (k, &xv) in xin.as_ref().iter().enumerate() {
+            unit += ow[l2n + k] * xv;
         }
         Stack {
             m,
@@ -1387,23 +1408,24 @@ impl<D: Dims> NnueOf<D> {
     }
 }
 
-impl Nnue {
-    fn ft_raw(&self, feats: &[u32; MAX_MASKS]) -> [f32; ACC_DIMS] {
-        let mut raw = [0.0f32; ACC_DIMS];
+impl<D: Dims> NnueOf<D> {
+    fn ft_raw(&self, feats: &[u32; MAX_MASKS]) -> D::Acc<f32> {
+        let acc = D::ACC;
+        let mut raw = D::Acc::<f32>::splat(0.0);
         for &f in feats.iter().take(self.n_masks) {
-            let row = &self.ft[f as usize * ACC_DIMS..][..ACC_DIMS];
-            for (r, &v) in raw.iter_mut().zip(row) {
+            let row = &self.ft[f as usize * acc..][..acc];
+            for (r, &v) in raw.as_mut().iter_mut().zip(row) {
                 *r += v;
             }
         }
-        for (r, &b) in raw.iter_mut().zip(&self.ft_bias) {
+        for (r, &b) in raw.as_mut().iter_mut().zip(&self.ft_bias) {
             *r += b;
         }
         raw
     }
 
     fn forward(&self, feats: &[u32; MAX_MASKS], mob: usize, stage: usize) -> f32 {
-        let acc = fold_pairs_f32(&self.ft_raw(feats));
+        let acc = fold_pairs_f32::<D>(&self.ft_raw(feats));
         let (pa, _) = self.pa_forward(feats, stage);
         self.stack_forward(&acc, &pa, mob, so_stage(stage)).unit * SO_SCORE
     }
@@ -1415,25 +1437,25 @@ impl<D: Dims> NnueOf<D> {
     }
 }
 
-impl Nnue {
+impl<D: Dims> NnueOf<D> {
     pub fn grad_black_into(
         &self,
         indices: &PatternIndices,
         stage: usize,
         mob: usize,
         target: f32,
-        sink: &mut GradSink,
+        sink: &mut GradSinkOf<D>,
     ) -> f32 {
         let feats = self.features_black(indices);
         let raw = self.ft_raw(&feats);
-        let acc = fold_pairs_f32(&raw);
+        let acc = fold_pairs_f32::<D>(&raw);
         let (pa, pa_z) = self.pa_forward(&feats, stage);
         let fwd = self.stack_forward(&acc, &pa, mob, so_stage(stage));
         let (sq, draw, dpa) = self.grad_stacked(&fwd, &raw, &pa_z, target, stage, sink);
         for &f in feats.iter().take(self.n_masks) {
             sink.push_ft(f, &draw);
         }
-        let base_row = (pa_bucket(stage) * self.n_features) as u32;
+        let base_row = (D::pa_bucket(stage) * self.n_features) as u32;
         for &f in feats.iter().take(self.n_masks) {
             sink.push_pa(base_row + f, &dpa);
         }
@@ -1442,13 +1464,15 @@ impl Nnue {
 
     fn grad_stacked(
         &self,
-        fwd: &Stack,
-        raw: &[f32; ACC_DIMS],
-        pa_z: &[f32; PA_DIMS],
+        fwd: &Stack<D>,
+        raw: &D::Acc<f32>,
+        pa_z: &D::Pa<f32>,
         target: f32,
         stage: usize,
-        sink: &mut GradSink,
-    ) -> (f32, [f32; ACC_DIMS], [f32; PA_DIMS]) {
+        sink: &mut GradSinkOf<D>,
+    ) -> (f32, D::Acc<f32>, D::Pa<f32>) {
+        let (h_n, pd, l1n, l1in, l2n, skip, outin) =
+            (D::H, D::PA, D::L1, D::L1_IN, D::L2, D::SKIP, D::OUT_IN);
         let st = so_stage(stage);
         let Stack {
             m,
@@ -1459,24 +1483,34 @@ impl Nnue {
             v2,
             unit,
         } = fwd;
-        let ow = &self.so_out_w[st * SO_OUT_IN..];
+        let (xin, l1, a1, l2, v2) = (
+            xin.as_ref(),
+            l1.as_ref(),
+            a1.as_ref(),
+            l2.as_ref(),
+            v2.as_ref(),
+        );
+        let ow = &self.so_out_w[st * outin..];
         let err_discs = unit * SO_SCORE - target;
         let err = 2.0 * err_discs / SO_SCORE;
 
         sink.so_out_b[st] += err;
-        let mut dxin = [0.0f32; SO_SKIP];
-        let so_off = st * SO_OUT_IN;
-        let mut dv2 = [0.0f32; SO_L2];
-        for j in 0..SO_L2 {
+        let mut dxin_v = D::Skip::<f32>::splat(0.0);
+        let dxin = dxin_v.as_mut();
+        let so_off = st * outin;
+        let mut dv2_v = D::L2Out::<f32>::splat(0.0);
+        let dv2 = dv2_v.as_mut();
+        for j in 0..l2n {
             sink.so_out_w[so_off + j] += err * v2[j];
             dv2[j] = err * ow[j];
         }
         for (k, &xv) in xin.iter().enumerate() {
-            sink.so_out_w[so_off + SO_L2 + k] += err * xv;
-            dxin[k] += err * ow[SO_L2 + k];
+            sink.so_out_w[so_off + l2n + k] += err * xv;
+            dxin[k] += err * ow[l2n + k];
         }
-        let mut da1 = [0.0f32; SO_L1 * 2];
-        for j in 0..SO_L2 {
+        let mut da1_v = D::A1::<f32>::splat(0.0);
+        let da1 = da1_v.as_mut();
+        for j in 0..l2n {
             let dl2 = if l2[j] > 0.0 && l2[j] < 1.0 {
                 dv2[j] * 2.0 * l2[j] * ACT_SCALE
             } else {
@@ -1485,54 +1519,54 @@ impl Nnue {
             if dl2 == 0.0 {
                 continue;
             }
-            sink.so_l2_b[st * SO_L2 + j] += dl2;
-            let woff = (st * SO_L2 + j) * (SO_L1 * 2);
-            let row = &self.so_l2_w[woff..woff + SO_L1 * 2];
-            for i in 0..SO_L1 * 2 {
+            sink.so_l2_b[st * l2n + j] += dl2;
+            let woff = (st * l2n + j) * (l1n * 2);
+            let row = &self.so_l2_w[woff..woff + l1n * 2];
+            for i in 0..l1n * 2 {
                 sink.so_l2_w[woff + i] += dl2 * a1[i];
                 da1[i] += dl2 * row[i];
             }
         }
-        for i in 0..SO_L1 {
+        for i in 0..l1n {
             let sq = l1[i] * l1[i] * ACT_SCALE;
             let mut dl1 = 0.0;
             if sq > 0.0 && sq < 1.0 {
                 dl1 += da1[i] * 2.0 * l1[i] * ACT_SCALE;
             }
             if l1[i] > 0.0 && l1[i] < 1.0 {
-                dl1 += da1[SO_L1 + i];
+                dl1 += da1[l1n + i];
             }
             if dl1 == 0.0 {
                 continue;
             }
-            sink.so_l1_b[st * SO_L1 + i] += dl1;
-            let woff = (st * SO_L1 + i) * SO_L1_IN;
-            let row = &self.so_l1_w[woff..woff + SO_L1_IN];
+            sink.so_l1_b[st * l1n + i] += dl1;
+            let woff = (st * l1n + i) * l1in;
+            let row = &self.so_l1_w[woff..woff + l1in];
             for (k, &xv) in xin.iter().enumerate() {
                 sink.so_l1_w[woff + k] += dl1 * xv;
                 dxin[k] += dl1 * row[k];
             }
-            sink.so_l1_w[woff + SO_SKIP] += dl1 * m;
+            sink.so_l1_w[woff + skip] += dl1 * m;
         }
 
-        let mut dacc = [0.0f32; H];
-        for (h, d) in dacc.iter_mut().enumerate() {
+        let mut dacc = D::Half::<f32>::splat(0.0);
+        for (h, d) in dacc.as_mut().iter_mut().enumerate() {
             *d = dxin[h] * so_act_grad(xin[h]);
         }
-        let mut dpa = [0.0f32; PA_DIMS];
-        for (j, d) in dpa.iter_mut().enumerate() {
-            let z = pa_z[j];
+        let mut dpa = D::Pa::<f32>::splat(0.0);
+        for (j, d) in dpa.as_mut().iter_mut().enumerate() {
+            let z = pa_z.as_ref()[j];
             if z > 0.0 && z < 1.0 {
-                *d = dxin[H + j] * 2.0 * z * ACT_SCALE;
+                *d = dxin[h_n + j] * 2.0 * z * ACT_SCALE;
             }
         }
 
-        let draw = fold_pairs_back(raw, &dacc);
-        for (g, &d) in sink.ft_bias.iter_mut().zip(&draw) {
+        let draw = fold_pairs_back::<D>(raw, &dacc);
+        for (g, &d) in sink.ft_bias.iter_mut().zip(draw.as_ref()) {
             *g += d;
         }
-        let off = pa_bucket(stage) * PA_DIMS;
-        for (g, &d) in sink.pa_bias[off..off + PA_DIMS].iter_mut().zip(&dpa) {
+        let off = D::pa_bucket(stage) * pd;
+        for (g, &d) in sink.pa_bias[off..off + pd].iter_mut().zip(dpa.as_ref()) {
             *g += d;
         }
         (err_discs * err_discs, draw, dpa)
@@ -1540,7 +1574,7 @@ impl Nnue {
 
     pub fn apply_adamw_batch(
         &mut self,
-        sinks: &mut [GradSink],
+        sinks: &mut [GradSinkOf<D>],
         adam: &mut AdamState,
         lr: f32,
         wd: f32,
@@ -1594,7 +1628,7 @@ impl Nnue {
             |s| s.pa_rows.as_slice(),
             scale,
         );
-        for get in DENSE_GRADS {
+        for get in dense_grads::<D>() {
             for i in 0..sinks.first().map_or(0, |s| get(s).len()) {
                 let g = adw.grad(sinks, get, i);
                 sq += (g as f64) * (g as f64);
@@ -1616,7 +1650,7 @@ impl Nnue {
             &mut self.so_out_b,
         ];
         for (t, w) in so.iter_mut().enumerate() {
-            let (get, clip, decay) = SO_GRADS[t];
+            let (get, clip, decay) = so_grads::<D>()[t];
             adw.dense(
                 w,
                 &mut adam.m_so[t],
@@ -1641,8 +1675,8 @@ impl Nnue {
             0.0,
         );
 
-        apply_rows::<ACC_DIMS>(ft_cells, &adam.ft_touched[..parts], &adw, t_now);
-        apply_rows::<PA_DIMS>(pa_cells, &adam.pa_touched[..parts], &adw, t_now);
+        apply_rows(ft_cells, D::ACC, &adam.ft_touched[..parts], &adw, t_now);
+        apply_rows(pa_cells, D::PA, &adam.pa_touched[..parts], &adw, t_now);
         adw.dense(
             &mut self.pa_bias,
             &mut adam.m_pa_bias,
@@ -1666,7 +1700,8 @@ impl Nnue {
     pub fn settle_adam(&mut self, adam: &mut AdamState, lr: f32, wd: f32) {
         let adw = Adw::new(adam, lr, wd, 1.0);
         let t = adam.t;
-        settle_rows::<ACC_DIMS>(
+        settle_rows(
+            D::ACC,
             &mut adam.m_ft,
             &mut adam.v_ft,
             &mut self.ft,
@@ -1674,7 +1709,8 @@ impl Nnue {
             t,
             &adw,
         );
-        settle_rows::<PA_DIMS>(
+        settle_rows(
+            D::PA,
             &mut adam.m_pa,
             &mut adam.v_pa,
             &mut self.pa,
@@ -1734,7 +1770,7 @@ impl<D: Dims> NnueOf<D> {
     }
 }
 
-impl Nnue {
+impl<D: Dims> NnueOf<D> {
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
         {
@@ -1747,11 +1783,11 @@ impl Nnue {
 
     pub fn write_to(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         w.write_all(b"BBRVNN11")?;
-        w.write_all(&(ACC_DIMS as u32).to_le_bytes())?;
+        w.write_all(&(D::ACC as u32).to_le_bytes())?;
         w.write_all(&(self.n_features as u32).to_le_bytes())?;
         w.write_all(&(STAGE_COUNT as u32).to_le_bytes())?;
         w.write_all(&(self.pa.len() as u32).to_le_bytes())?;
-        w.write_all(&(SO_LEN as u32).to_le_bytes())?;
+        w.write_all(&(D::SO_LEN as u32).to_le_bytes())?;
         w.write_all(&u32::from(self.mpc_sigma.is_some()).to_le_bytes())?;
         for &v in &self
             .mpc_sigma
@@ -1905,6 +1941,100 @@ impl<D: Dims> NnueOf<D> {
         if let Some(a) = &self.mpc_alpha {
             a.write_to(w)?;
         }
+        Ok(())
+    }
+
+    /// Starts both feature tables and their biases from a web model written for `web_patterns`, which must
+    /// have this network's masks in the same order, each in its own table: a row is the mean of its masks'
+    /// rows over this network's leading lanes, and a bias the web model's leading lanes.
+    pub fn init_from_web(
+        &mut self,
+        web_patterns: &'static [Pattern],
+        r: &mut impl std::io::Read,
+    ) -> std::io::Result<()> {
+        use std::io::Read;
+        let bad =
+            |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
+        let web_ix = PatternIndexer::new(web_patterns);
+        if web_ix.n_masks() != self.n_masks || D::PA_BUCKETS != 1 {
+            return Err(bad("the web model's masks do not match this network's"));
+        }
+        let web_off = web_ix.mask_offsets();
+        let mut magic = [0u8; 8];
+        r.read_exact(&mut magic)?;
+        if &magic != WEB_MAGIC {
+            return Err(bad("not a web model"));
+        }
+        let mut u = [0u8; 4];
+        let mut head = [0usize; 5];
+        for h in head.iter_mut() {
+            r.read_exact(&mut u)?;
+            *h = u32::from_le_bytes(u) as usize;
+        }
+        let [acc, nf, buckets, pad, so_len] = head;
+        let wh = acc / 2;
+        let web_nf: usize = web_patterns.iter().map(|p| p.table_size()).sum();
+        if nf != web_nf || buckets != 1 || wh < D::H || pad < D::PA {
+            return Err(bad(
+                "the web model is not an untied, wider network on these masks",
+            ));
+        }
+        let f32s = |r: &mut dyn Read, n: usize| -> std::io::Result<Vec<f32>> {
+            let mut b = vec![0u8; n * 4];
+            r.read_exact(&mut b)?;
+            Ok(b.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&c| f32::from_le_bytes(c))
+                .collect())
+        };
+        r.read_exact(&mut u)?;
+        f32s(r, MpcSigma::LEN)?;
+        let ft_steps = f32s(r, acc)?;
+        let pa_steps = f32s(r, pad)?;
+        let mut ft_q = vec![0u8; nf * acc];
+        r.read_exact(&mut ft_q)?;
+        let mut pa_q = vec![0u8; nf * pad];
+        r.read_exact(&mut pa_q)?;
+        let ft_bias = f32s(r, acc)?;
+        f32s(r, so_len)?;
+        let pa_bias = f32s(r, pad)?;
+
+        let web_ft = |row: usize, lane: usize| ft_q[row * acc + lane] as i8 as f32 * ft_steps[lane];
+        let web_pa = |row: usize, lane: usize| pa_q[row * pad + lane] as i8 as f32 * pa_steps[lane];
+        let (h, pd) = (D::H, D::PA);
+        let rows_per_mask = web_patterns
+            .iter()
+            .flat_map(|p| p.masks.iter().map(move |_| p.table_size()));
+        let mut count = vec![0u32; self.n_features];
+        self.ft.fill(0.0);
+        self.pa.fill(0.0);
+        for (m, n_rows) in rows_per_mask.enumerate() {
+            let (own, web) = (self.mask_off[m] as usize, web_off[m] as usize);
+            for idx in 0..n_rows {
+                let (row, w) = (own + idx, web + idx);
+                count[row] += 1;
+                for j in 0..h {
+                    self.ft[row * 2 * h + j] += web_ft(w, j);
+                    self.ft[row * 2 * h + h + j] += web_ft(w, wh + j);
+                }
+                for j in 0..pd {
+                    self.pa[row * pd + j] += web_pa(w, j);
+                }
+            }
+        }
+        for (row, &n) in count.iter().enumerate() {
+            let n = n as f32;
+            for v in &mut self.ft[row * 2 * h..(row + 1) * 2 * h] {
+                *v /= n;
+            }
+            for v in &mut self.pa[row * pd..(row + 1) * pd] {
+                *v /= n;
+            }
+        }
+        self.ft_bias[..h].copy_from_slice(&ft_bias[..h]);
+        self.ft_bias[h..].copy_from_slice(&ft_bias[wh..wh + h]);
+        self.pa_bias.copy_from_slice(&pa_bias[..pd]);
         Ok(())
     }
 
@@ -2388,13 +2518,13 @@ mod tests {
         };
 
         let row = feats[0] as usize;
-        let pa_row = pa_bucket(stage) * nn.n_features + row;
+        let pa_row = MainDims::pa_bucket(stage) * nn.n_features + row;
         let mut cases: Vec<(&str, usize, f32)> = Vec::new();
         for i in [0usize, 1, 7] {
             cases.push((
                 "so_l1_w",
                 i,
-                sink.so_l1_w[so_stage(stage) * SO_L1 * SO_L1_IN + i],
+                sink.so_l1_w[so_stage(stage) * SO_L1 * MainDims::L1_IN + i],
             ));
             cases.push((
                 "so_l2_w",
@@ -2480,7 +2610,7 @@ mod tests {
                 _ => 6,
             };
             let idx = match name {
-                "so_l1_w" => so_stage(stage) * SO_L1 * SO_L1_IN + i,
+                "so_l1_w" => so_stage(stage) * SO_L1 * MainDims::L1_IN + i,
                 "so_l2_w" => so_stage(stage) * SO_L2 * SO_L1 * 2 + i,
                 "so_out_w" => so_stage(stage) * SO_OUT_IN + i,
                 _ => i,

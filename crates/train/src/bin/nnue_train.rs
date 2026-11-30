@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use kuroobi::linear::{Linear, STAGE_COUNT};
-use kuroobi::nnue::{AdamState, Nnue};
-use kuroobi::pattern;
+use kuroobi::nnue::{AdamState, Dims, GradSinkOf, MainDims, NnueOf};
+use kuroobi::pattern::{self, Pattern};
 use kuroobi::record::{self, Filter, TeacherPolicy};
 use kuroobi::trainer::{
     load_examples_filtered_into, load_examples_range_into, Example, SelectBy, SymPlan, ValError,
@@ -25,7 +25,7 @@ struct StageVal {
     grid: f64,
 }
 
-fn val_by_stage(nn: &mut Nnue, val: &[Example]) -> Vec<StageVal> {
+fn val_by_stage<D: Dims>(nn: &mut NnueOf<D>, val: &[Example]) -> Vec<StageVal> {
     nn.quantize();
     let mut acc = vec![StageVal::default(); STAGE_COUNT];
     for ex in val {
@@ -46,6 +46,16 @@ fn pooled(acc: &[StageVal]) -> StageVal {
         t.grid += a.grid;
     }
     t
+}
+
+/// The score selection runs on: the pooled error, or with `stages` the mean of those stages' errors.
+fn select_score(acc: &[StageVal], by: SelectBy, stages: Option<(usize, usize)>) -> f64 {
+    match stages {
+        None => pooled(acc).err.score(by),
+        Some((lo, hi)) => {
+            acc[lo..=hi].iter().map(|a| a.err.score(by)).sum::<f64>() / (hi - lo + 1) as f64
+        }
+    }
 }
 
 fn print_stage_table(acc: &[StageVal]) {
@@ -132,10 +142,10 @@ fn interleaved_shards(counts: &[usize], rot: &[usize], max: usize) -> Vec<Shard>
 }
 
 #[allow(clippy::too_many_arguments)]
-fn train_pass_minibatch(
-    nn: &mut Nnue,
+fn train_pass_minibatch<D: Dims>(
+    nn: &mut NnueOf<D>,
     adam: &mut AdamState,
-    sinks: &mut Vec<kuroobi::nnue::GradSink>,
+    sinks: &mut Vec<GradSinkOf<D>>,
     examples: &[Example],
     threads: usize,
     batch: usize,
@@ -146,7 +156,7 @@ fn train_pass_minibatch(
 ) -> f64 {
     let threads = threads.max(1);
     while sinks.len() < threads {
-        sinks.push(kuroobi::nnue::GradSink::new(threads));
+        sinks.push(GradSinkOf::<D>::new(threads));
     }
     let mut sq_total = 0.0f64;
     for (bno, chunk) in examples.chunks(batch.max(1)).enumerate() {
@@ -174,7 +184,7 @@ fn train_pass_minibatch(
                             let ex = sym.apply(ex, &mut rs);
                             let board = ex.board();
                             let stage = Linear::stage(&board);
-                            let mob = kuroobi::nnue::Nnue::mob_index(&board);
+                            let mob = NnueOf::<D>::mob_index(&board);
                             let ix = nn_ref.indices(ex.black, ex.white);
                             s += nn_ref.grad_black_into(&ix, stage, mob, ex.score, sink) as f64;
                         }
@@ -218,9 +228,9 @@ struct CkptHeader {
 const CKPT_MAGIC: &[u8; 8] = b"BBRVCK02";
 const CKPT_HEADER_LEN: usize = 512;
 
-fn write_checkpoint(
+fn write_checkpoint<D: Dims>(
     path: &std::path::Path,
-    nn: &Nnue,
+    nn: &NnueOf<D>,
     adam: &AdamState,
     h: &CkptHeader,
 ) -> std::io::Result<()> {
@@ -262,9 +272,9 @@ fn write_checkpoint(
     std::fs::rename(&tmp, path)
 }
 
-fn read_checkpoint(
+fn read_checkpoint<D: Dims>(
     path: &std::path::Path,
-    nn: &mut Nnue,
+    nn: &mut NnueOf<D>,
     adam: &mut AdamState,
 ) -> std::io::Result<CkptHeader> {
     use std::io::Read;
@@ -336,12 +346,15 @@ struct Args {
     interleave: bool,
     val_cap: Option<usize>,
     init: Option<PathBuf>,
+    init_from_web: Option<PathBuf>,
     checkpoint: Option<PathBuf>,
     resume: Option<PathBuf>,
     start_epoch: usize,
     keep_every: usize,
     train_stages: Option<(usize, usize)>,
+    select_stages: Option<(usize, usize)>,
     factor_heads: bool,
+    order: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -373,12 +386,15 @@ fn parse_args() -> Result<Args, String> {
         interleave: false,
         val_cap: None,
         init: None,
+        init_from_web: None,
         checkpoint: None,
         resume: None,
         start_epoch: 1,
         keep_every: 0,
         train_stages: None,
+        select_stages: None,
         factor_heads: false,
+        order: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -413,6 +429,19 @@ fn parse_args() -> Result<Args, String> {
                     }
                 }
             }
+            "--select-stages" => {
+                let v = value()?;
+                let r = v
+                    .split_once('-')
+                    .and_then(|(lo, hi)| Some((lo.parse().ok()?, hi.parse().ok()?)));
+                match r {
+                    Some((lo, hi)) if lo <= hi && hi < STAGE_COUNT => {
+                        a.select_stages = Some((lo, hi))
+                    }
+                    _ => return Err(format!("--select-stages {v}: needs LO-HI, e.g. 38-46")),
+                }
+            }
+            "--order" if cfg!(feature = "order-nnue") => a.order = true,
             "--plateau-factor" => a.plateau_factor = num(&flag, value()?)?,
             "--plateau-min" => a.plateau_min = num(&flag, value()?)?,
             "--wd" => a.wd = num(&flag, value()?)?,
@@ -434,6 +463,7 @@ fn parse_args() -> Result<Args, String> {
             "--interleave" => a.interleave = true,
             "--val-cap" => a.val_cap = Some(num(&flag, value()?)?),
             "--init" => a.init = Some(PathBuf::from(value()?)),
+            "--init-from-web" => a.init_from_web = Some(PathBuf::from(value()?)),
             "--checkpoint" => a.checkpoint = Some(PathBuf::from(value()?)),
             "--resume" => a.resume = Some(PathBuf::from(value()?)),
             "--start-epoch" => a.start_epoch = num(&flag, value()?)?,
@@ -446,6 +476,23 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if args.order {
+        // `--order` is only accepted with the feature.
+        #[cfg(feature = "order-nnue")]
+        return run::<kuroobi::nnue::OrderDims>(args, pattern::NNUE_TIED_PATTERNS);
+    }
+    run::<MainDims>(args, pattern::NNUE_PATTERNS)
+}
+
+/// Trains the network of size `D` on `patterns`: the engine's, or with `--order` the one that orders the web's solve.
+fn run<D: Dims>(args: Args, patterns: &'static [Pattern]) -> ExitCode {
     let Args {
         epochs,
         lr,
@@ -474,19 +521,16 @@ fn main() -> ExitCode {
         interleave,
         val_cap,
         init,
+        init_from_web,
         mut checkpoint,
         resume,
         start_epoch,
         keep_every,
         train_stages,
+        select_stages,
         factor_heads,
-    } = match parse_args() {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::FAILURE;
-        }
-    };
+        order: _,
+    } = args;
     if data_files.is_empty() {
         eprintln!(
             "usage: nnue_train [--epochs n] [--lr f] [--plateau n] [--limit n] [--val f]... [--out p] <file.rec>..."
@@ -542,15 +586,19 @@ fn main() -> ExitCode {
         policy.describe()
     );
 
-    let patterns = pattern::NNUE_PATTERNS;
     if checkpoint.is_none() {
         checkpoint.clone_from(&resume);
     }
-    if resume.is_some() && init.is_some() {
-        eprintln!("--resume and --init both restore weights; pass one");
+    if [resume.is_some(), init.is_some(), init_from_web.is_some()]
+        .iter()
+        .filter(|&&b| b)
+        .count()
+        > 1
+    {
+        eprintln!("--resume, --init and --init-from-web all set the weights; pass one");
         return ExitCode::FAILURE;
     }
-    let mut nn = Nnue::new(patterns);
+    let mut nn = NnueOf::<D>::new(patterns);
     match &init {
         Some(p) => match nn.load(p) {
             Ok(()) => println!("resumed from {}", p.display()),
@@ -559,17 +607,31 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        None => nn.init_weights(),
+        None => {
+            nn.init_weights();
+            if let Some(p) = &init_from_web {
+                let read = std::fs::File::open(p).and_then(|f| {
+                    nn.init_from_web(pattern::NNUE_PATTERNS, &mut std::io::BufReader::new(f))
+                });
+                match read {
+                    Ok(()) => println!("tables from {}", p.display()),
+                    Err(e) => {
+                        eprintln!("init from {} failed: {e}", p.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+        }
     }
     nn.set_mpc_sigma(None);
     println!(
         "nnue: masks={} H={} features={}",
         patterns.iter().map(|p| p.masks.len()).sum::<usize>(),
-        kuroobi::nnue::H,
+        D::H,
         nn.n_features()
     );
 
-    let mut sinks: Vec<kuroobi::nnue::GradSink> = Vec::new();
+    let mut sinks: Vec<GradSinkOf<D>> = Vec::new();
     let mut mb_step: u64 = 0;
     let mut mb_step_done: u64 = 0;
     let base_lr = lr;
@@ -600,11 +662,11 @@ fn main() -> ExitCode {
     let mut best = if val.is_empty() {
         f64::INFINITY
     } else {
-        pooled(&val_by_stage(&mut nn, &val)).err.score(select_by)
+        select_score(&val_by_stage(&mut nn, &val), select_by, select_stages)
     };
     let mut best_train = f64::INFINITY;
     if best.is_finite() {
-        report_start_val(&mut nn, &val, select_by, val_by_stage_report);
+        report_start_val(&mut nn, &val, select_by, select_stages, val_by_stage_report);
     }
     let mut sched = Sched {
         plateau_lr: lr,
@@ -793,7 +855,7 @@ fn main() -> ExitCode {
         let (vm, is_best) = report_epoch(
             &mut nn,
             &val,
-            select_by,
+            (select_by, select_stages),
             val_by_stage_report,
             EpochLine {
                 epoch,
@@ -874,10 +936,10 @@ fn beats(vm: f64, train: f64, best: f64, best_train: f64) -> bool {
 }
 
 /// Validates, prints the epoch's line, and returns the score selection runs on and whether it is the best so far.
-fn report_epoch(
-    nn: &mut Nnue,
+fn report_epoch<D: Dims>(
+    nn: &mut NnueOf<D>,
     val: &[Example],
-    select_by: SelectBy,
+    (select_by, stages): (SelectBy, Option<(usize, usize)>),
     table: bool,
     line: EpochLine,
     prof: Option<(f64, f64, f64)>,
@@ -893,7 +955,7 @@ fn report_epoch(
     let tot = pooled(&acc);
     let (vmse, vmae, vbias, vsd) = tot.err.stats();
     let vgrid = tot.grid / tot.err.n.max(1.0);
-    let vm = tot.err.score(select_by);
+    let vm = select_score(&acc, select_by, stages);
     let is_best = beats(vm, line.train_mse, line.best, line.best_train);
     let marker = if is_best { " *best" } else { "" };
     let EpochLine {
@@ -936,12 +998,19 @@ fn size_files(files: &[PathBuf], limit: Option<usize>) -> Result<Vec<usize>, ()>
     Ok(c)
 }
 
-fn report_start_val(nn: &mut Nnue, val: &[Example], select_by: SelectBy, table: bool) {
+fn report_start_val<D: Dims>(
+    nn: &mut NnueOf<D>,
+    val: &[Example],
+    select_by: SelectBy,
+    stages: Option<(usize, usize)>,
+    table: bool,
+) {
     let acc = val_by_stage(nn, val);
     let (m, a, b, sd) = pooled(&acc).err.stats();
+    let over = stages.map_or(String::new(), |(lo, hi)| format!(" over stages {lo}-{hi}"));
     println!(
         "starting val mse {m:.4} mae {a:.4} bias {b:+.4} spread {sd:.4}  \
-         (selecting on {select_by})"
+         (selecting on {select_by}{over})"
     );
     if table {
         print_stage_table(&acc);
@@ -975,9 +1044,9 @@ fn enter_schedule(
     Ok(Some((start_epoch, done)))
 }
 
-fn apply_resume(
+fn apply_resume<D: Dims>(
     path: &Path,
-    nn: &mut Nnue,
+    nn: &mut NnueOf<D>,
     ad: &mut AdamState,
     sched: &mut Sched,
     rng: &std::cell::Cell<u64>,
@@ -1022,8 +1091,8 @@ fn epoch_plan(
     shards(counts, &order, max_examples)
 }
 
-fn save_epoch(
-    nn: &Nnue,
+fn save_epoch<D: Dims>(
+    nn: &NnueOf<D>,
     out: &Path,
     checkpoint: Option<&Path>,
     ad: &AdamState,
