@@ -1,3 +1,4 @@
+import { navigate } from 'astro:transitions/client';
 import React from 'react';
 import { useEngine } from '../engine/useEngine';
 import { href, t, type Lang } from '../i18n';
@@ -15,6 +16,8 @@ type Got = NonNullable<BenchRow['got']>;
 /** The file is read whole in the page; past this a phone's browser would struggle. */
 const OBF_MAX_BYTES = 10 << 20;
 
+// Kept for the visit, so leaving for study (another page) and coming back finds the results and the loaded obfs again.
+let kept: { sets: ProblemSet[]; which: number; got: (Got | undefined)[]; picked: number[]; selected: number } | null = null;
 
 export default function BenchApp({ lang }: { lang: Lang }) {
   const L = (key: string, vars?: Record<string, string | number>) => t(lang, 'play.' + key, vars);
@@ -29,6 +32,21 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   const [running, setRunning] = React.useState<{ at: number; done: number; total: number } | null>(null);
   const [selected, setSelected] = React.useState(0);
   const gen = React.useRef(0);
+  // After hydration, which has to match the server's render; before paint, so the defaults never show.
+  React.useLayoutEffect(() => {
+    if (!kept) return;
+    setSets(kept.sets);
+    setWhich(kept.which);
+    setGot(kept.got);
+    setPicked(kept.picked);
+    setSelected(kept.selected);
+  }, []);
+  const first = React.useRef(true);
+  React.useEffect(() => {
+    // The first render's defaults must not take the place of what is being restored.
+    if (first.current) first.current = false;
+    else kept = { sets, which, got, picked, selected };
+  }, [sets, which, got, picked, selected]);
   const set = sets[which];
   const problem = set.problems[selected];
 
@@ -91,8 +109,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   const unsolved = everyOne.filter((i) => !got[i]);
   // Those left once some are solved; all of them before that, and again when none is left.
   const rest = unsolved.length ? unsolved : everyOne;
-  const study = () => window.open(
-    href(lang, '/play/study/') + '?' + new URLSearchParams({ start: boardText(problem.pos) }), '_blank', 'noopener');
+  const study = () => void navigate(href(lang, '/play/study/') + '?' + new URLSearchParams({ start: boardText(problem.pos) }));
   // The obf's values on the board, the best in bold; no mark, as nothing says how they were found.
   const evals: Record<number, EvalInfo> = Object.fromEntries((problem.values ?? []).map((v) =>
     [v.sq, { score: v.score, best: v.score === problem.score }]));
@@ -163,7 +180,6 @@ export default function BenchApp({ lang }: { lang: Lang }) {
               <figcaption className="pa-meta">
                 {B('caption', { set: set.name, no: problem.no, e: problem.empties, side: L(problem.pos.turn === 1 ? 'black' : 'white') })}
               </figcaption>
-              {/* A window of its own: what has been solved is lost when the page is left. */}
               <Button disabled={busy} onClick={study}>{t(lang, 'notes.openInStudy')}</Button>
             </figure>
           </div>
