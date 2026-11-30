@@ -166,9 +166,10 @@ export default function BenchApp({ lang }: { lang: Lang }) {
               <Button icon="file" disabled={busy} onClick={() => picker.current?.click()}>{B('loadObf')}</Button>
               <input ref={picker} type="file" hidden
                 onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} />
-              {/* With problems picked, the bar is what solves. */}
-              <Button kind="primary" disabled={!ready || busy || picked.length > 0} onClick={() => void run(rest)}>
-                {B(!unsolved.length ? 'solveAgain' : rest.length < everyOne.length ? 'solveRest' : 'solveAll', { n: rest.length })}
+              <Button kind="primary" disabled={!ready || busy} onClick={() => void run(picked.length ? picked : rest)}>
+                {picked.length
+                  ? B(picked.length === 1 ? 'runOne' : 'run', { n: picked.length })
+                  : B(!unsolved.length ? 'solveAgain' : rest.length < everyOne.length ? 'solveRest' : 'solveAll', { n: rest.length })}
               </Button>
             </Panel>
           </div>

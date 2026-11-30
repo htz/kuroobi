@@ -176,9 +176,8 @@ four sets (`problems/fforum-*.obf`) built in, and any obf one loads. The results
 (its note how many are solved, 8 / 19) with the `BenchTable` is the left column; the
 right holds the `Panel` of the set (Benchmark, the threads the engine searches on as its
 note, the set as a `Select`, Load an obf, then a primary that
-solves at once, with nothing picked: Solve all 19, Solve the 11 left once some are, or
-Solve all 19 again once all are; disabled while any is picked, the bar being what solves
-then) and under it the board of the
+solves at once: Solve all 19, Solve the 11 left once some are, or Solve all 19 again once
+all are; with any picked it is the `SolveBar`'s own, Solve 3 problems) and under it the board of the
 current problem, with each move's value from the obf on it where the obf gives them
 (the best bold, no mark: nothing says whether they were solved), its set, number,
 empties and side to move, and Open this position in Study. The set, its results, the
