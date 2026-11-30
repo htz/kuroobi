@@ -138,6 +138,7 @@ impl Record {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Filter {
     pub min_ply: u8,
+    pub max_ply: Option<u8>,
     pub max_score_diff: Option<f32>,
     pub drop_random: bool,
     pub keep_above_ply: Option<u8>,
@@ -146,6 +147,7 @@ pub struct Filter {
 impl Filter {
     pub const NONE: Filter = Filter {
         min_ply: 0,
+        max_ply: None,
         max_score_diff: None,
         drop_random: false,
         keep_above_ply: None,
@@ -153,6 +155,7 @@ impl Filter {
 
     pub const TRAINING: Filter = Filter {
         min_ply: 8,
+        max_ply: None,
         max_score_diff: Some(12.0),
         drop_random: true,
         keep_above_ply: Some(50),
@@ -173,6 +176,7 @@ impl Filter {
         }
         match flag {
             "--min-ply" => self.min_ply = value(flag, args)?,
+            "--max-ply" => self.max_ply = Some(value(flag, args)?),
             "--max-score-diff" => self.max_score_diff = Some(value(flag, args)?),
             "--drop-random" => self.drop_random = true,
             "--keep-above-ply" => self.keep_above_ply = Some(value(flag, args)?),
@@ -183,6 +187,9 @@ impl Filter {
 
     pub fn describe(&self) -> String {
         let mut s = format!("--min-ply {}", self.min_ply);
+        if let Some(p) = self.max_ply {
+            s.push_str(&format!(" --max-ply {p}"));
+        }
         if let Some(d) = self.max_score_diff {
             s.push_str(&format!(" --max-score-diff {d}"));
         }
@@ -196,7 +203,7 @@ impl Filter {
     }
 
     pub fn keeps(&self, r: &Record) -> bool {
-        if r.ply < self.min_ply {
+        if r.ply < self.min_ply || self.max_ply.is_some_and(|p| r.ply > p) {
             return false;
         }
         if self.keep_above_ply.is_some_and(|p| r.ply >= p) {
@@ -442,6 +449,25 @@ mod tests {
         r.ply = 7;
         assert!(!f.keeps(&r));
         assert!(Filter::NONE.keeps(&r));
+    }
+
+    #[test]
+    fn ply_range_filter_wins_over_keep_above_ply() {
+        let f = Filter {
+            min_ply: 38,
+            max_ply: Some(46),
+            keep_above_ply: Some(40),
+            ..Filter::NONE
+        };
+        let mut r = sample();
+        let mut kept = Vec::new();
+        for ply in 36..50 {
+            r.ply = ply;
+            if f.keeps(&r) {
+                kept.push(ply);
+            }
+        }
+        assert_eq!(kept, (38..=46).collect::<Vec<_>>());
     }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
