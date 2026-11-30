@@ -15,4 +15,4 @@ name = "kuroobi_ai"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kuroobi = { path = "../..", default-features = false, features = ["nnue-web", "nnue-order"] }
+kuroobi = { path = "../..", default-features = false, features = ["nnue-web", "nnue-order", "order-nnue"] }

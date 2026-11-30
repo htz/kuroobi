@@ -45,6 +45,8 @@ nnue-order = []
 # Kuroobi for web's smaller network. The NEON and AVX2 read-outs are written
 # for the full width, so it runs the scalar one.
 nnue-web = ["nnue-scalar"]
+# The web build orders the solve at 20 empties and below with a far smaller network (`nnue::OrderNnue`, `order.bin`).
+order-nnue = ["nnue-order", "nnue-web"]
 
 [[bench]]
 name = "core"

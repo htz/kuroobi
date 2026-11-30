@@ -1,41 +1,54 @@
 /// <reference lib="webworker" />
 import { KuroobiAI } from '../../../crates/web/kuroobi_ai.js';
 import { bits } from '../lib/othello';
-import { MODEL_INDEX, WASM_MT_URL, WASM_URL, type ModelIndex, type Reply, type Request } from './protocol';
+import { MODEL_INDEX, WASM_MT_URL, WASM_URL, type ModelFile, type ModelIndex, type Reply, type Request } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 const post = (r: Reply) => self.postMessage(r);
 
-/** The model from the browser's cache, or fetched with progress and then kept there. */
-async function model(): Promise<Uint8Array> {
+type Model = { model: Uint8Array; order: Uint8Array };
+
+/** The network and the order network from the browser's cache, or fetched with progress and then kept there. */
+async function model(): Promise<Model> {
   const index = await fetch(MODEL_INDEX, { cache: 'no-cache' });
   if (!index.ok) throw new Error(`${MODEL_INDEX}: ${index.status}`);
-  const { url: MODEL_URL, bytes: total } = (await index.json()) as ModelIndex;
+  const { order, ...net } = (await index.json()) as ModelIndex;
+  const files: ModelFile[] = [net, order];
+  const total = files.reduce((n, f) => n + f.bytes, 0);
   const cache = 'caches' in self ? await caches.open('kuroobi-model').catch(() => null) : null;
-  const hit = await cache?.match(MODEL_URL);
-  if (hit) return new Uint8Array(await hit.arrayBuffer());
-  // Only one model is kept: an older version goes once this one is fetched.
-  for (const old of (await cache?.keys()) ?? []) await cache?.delete(old);
-  const res = await fetch(MODEL_URL);
-  if (!res.ok || !res.body) throw new Error(`${MODEL_URL}: ${res.status}`);
-  const parts: Uint8Array[] = [];
+  // Only the current files are kept: older versions go.
+  for (const old of (await cache?.keys()) ?? []) {
+    if (!files.some((f) => old.url.endsWith(f.url))) await cache?.delete(old);
+  }
   let loaded = 0;
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    loaded += value.length;
-    post({ kind: 'progress', loaded, total });
-  }
-  const bytes = new Uint8Array(loaded);
-  let at = 0;
-  for (const p of parts) {
-    bytes.set(p, at);
-    at += p.length;
-  }
-  await cache?.put(MODEL_URL, new Response(bytes)).catch(() => undefined);
-  return bytes;
+  const one = async ({ url }: ModelFile): Promise<Uint8Array> => {
+    const hit = await cache?.match(url);
+    if (hit) {
+      const bytes = new Uint8Array(await hit.arrayBuffer());
+      loaded += bytes.length;
+      return bytes;
+    }
+    const res = await fetch(url);
+    if (!res.ok || !res.body) throw new Error(`${url}: ${res.status}`);
+    const parts: Uint8Array[] = [];
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      loaded += value.length;
+      post({ kind: 'progress', loaded, total });
+    }
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      bytes.set(p, at);
+      at += p.length;
+    }
+    await cache?.put(url, new Response(bytes)).catch(() => undefined);
+    return bytes;
+  };
+  return { model: await one(net), order: await one(order) };
 }
 
 /**
@@ -52,10 +65,11 @@ function threads(): number {
 const THREADS = self.crossOriginIsolated ? threads() : 1;
 
 /** The threaded engine where the page can share memory with workers, else the single-threaded one. */
-function load(m: Uint8Array): Promise<KuroobiAI> {
-  if (THREADS < 2) return KuroobiAI.load(WASM_URL, m);
+function load({ model: m, order }: Model): Promise<KuroobiAI> {
+  if (THREADS < 2) return KuroobiAI.load(WASM_URL, m, { orderBytes: order });
   return KuroobiAI.load(WASM_MT_URL, m, {
     threads: THREADS,
+    orderBytes: order,
     spawnWorker: () => new Worker(new URL('../../../crates/web/kuroobi_ai_thread.js', import.meta.url), { type: 'module' }),
   });
 }

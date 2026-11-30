@@ -193,7 +193,7 @@ impl EngineAssets {
         nn.quantize();
         let nnue = std::sync::Arc::new(nn);
         #[cfg(feature = "nnue-order")]
-        let linear = Linear(nnue.clone());
+        let linear = Linear::new(nnue.clone());
         #[cfg(not(feature = "nnue-order"))]
         let linear = {
             let mut linear = Linear::new(LINEAR_PATTERNS);
@@ -212,7 +212,19 @@ impl EngineAssets {
     #[cfg(feature = "nnue-order")]
     pub fn from_nnue(nnue: std::sync::Arc<Nnue>) -> EngineAssets {
         EngineAssets {
-            linear: std::sync::Arc::new(Linear(nnue.clone())),
+            linear: std::sync::Arc::new(Linear::new(nnue.clone())),
+            nnue,
+        }
+    }
+
+    /// Assets that order the solve's last plies with the order network and the rest with `nnue` (the web's).
+    #[cfg(feature = "order-nnue")]
+    pub fn from_nnue_and_order(
+        nnue: std::sync::Arc<Nnue>,
+        order: std::sync::Arc<crate::nnue::OrderNnue>,
+    ) -> EngineAssets {
+        EngineAssets {
+            linear: std::sync::Arc::new(Linear::with_order_nnue(nnue.clone(), order)),
             nnue,
         }
     }

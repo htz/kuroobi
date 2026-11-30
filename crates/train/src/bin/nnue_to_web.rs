@@ -1,28 +1,51 @@
 //! Writes a trained NNUE as the web model the browser loads: `nnue_to_web IN.bin OUT.bin`.
+//! `nnue_to_web --order IN.bin OUT.bin` (built with `--features order-nnue`) writes the order network, `order.bin`.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use kuroobi::nnue::Nnue;
-use kuroobi::pattern::NNUE_PATTERNS;
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [input, output] = args.as_slice() else {
-        eprintln!("usage: nnue_to_web IN.bin OUT.bin");
-        return ExitCode::FAILURE;
+    let (order, input, output) = match args.as_slice() {
+        [i, o] => (false, i, o),
+        [flag, i, o] if flag == "--order" && cfg!(feature = "order-nnue") => (true, i, o),
+        _ => {
+            eprintln!("usage: nnue_to_web [--order] IN.bin OUT.bin");
+            return ExitCode::FAILURE;
+        }
     };
-    let mut nn = Nnue::new(NNUE_PATTERNS);
-    if let Err(e) = nn.load(Path::new(input)) {
+    let mut bytes = Vec::new();
+    let written = if order {
+        order_web(input, &mut bytes)
+    } else {
+        web(input, &mut bytes)
+    };
+    if let Err(e) = written {
         eprintln!("{input}: {e}");
         return ExitCode::FAILURE;
     }
-    let mut bytes = Vec::new();
-    nn.write_web(&mut bytes).expect("writing to memory");
     if let Err(e) = std::fs::write(output, &bytes) {
         eprintln!("{output}: {e}");
         return ExitCode::FAILURE;
     }
     println!("{output}: {} bytes", bytes.len());
     ExitCode::SUCCESS
+}
+
+fn web(input: &str, bytes: &mut Vec<u8>) -> std::io::Result<()> {
+    let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::NNUE_PATTERNS);
+    nn.load(Path::new(input))?;
+    nn.write_web(bytes)
+}
+
+#[cfg(feature = "order-nnue")]
+fn order_web(input: &str, bytes: &mut Vec<u8>) -> std::io::Result<()> {
+    let mut nn = kuroobi::nnue::OrderNnue::new(kuroobi::pattern::NNUE_TIED_PATTERNS);
+    nn.load(Path::new(input))?;
+    nn.write_web(bytes)
+}
+
+#[cfg(not(feature = "order-nnue"))]
+fn order_web(_: &str, _: &mut Vec<u8>) -> std::io::Result<()> {
+    unreachable!("--order is only accepted with --features order-nnue")
 }

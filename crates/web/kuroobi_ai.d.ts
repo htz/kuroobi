@@ -15,11 +15,14 @@ export interface Valued {
 }
 
 export class KuroobiAI {
-  /** `spawnWorker` (starting kuroobi_ai_thread.js) takes the wasm32-wasip1-threads build on shared memory, searching on `threads` threads. */
+  /**
+   * `orderBytes` (order.bin) orders the solve's last plies; without it the model orders the whole solve.
+   * `spawnWorker` (starting kuroobi_ai_thread.js) takes the wasm32-wasip1-threads build on shared memory, searching on `threads` threads.
+   */
   static load(
     wasmUrl: string | URL | ArrayBuffer | Uint8Array,
     modelBytes: ArrayBuffer | Uint8Array,
-    options?: { threads?: number; spawnWorker?: () => Worker },
+    options?: { threads?: number; spawnWorker?: () => Worker; orderBytes?: ArrayBuffer | Uint8Array },
   ): Promise<KuroobiAI>;
   newGame(): void;
   setPosition(black: bigint, white: bigint, blackToMove: boolean): void;
