@@ -179,8 +179,9 @@ note, the set as a `Select`, Load an obf, then Select the 11 left, which picks t
 not solved yet, or all of them while none or all are) and under it the board of the
 current problem, with each move's value from the obf on it where the obf gives them
 (the best bold, no mark: nothing says whether they were solved), its set, number,
-empties and side to move, and Open this position in Study, in a window of its own as
-the results go with the page. The `SolveBar` solves what is picked, one or many, in
+empties and side to move, and Open this position in Study. The set, its results, the
+picks and the problem looked at last the visit, so coming back from Study finds them.
+The `SolveBar` solves what is picked, one or many, in
 order; only the rows solved change, the picks stay for another go, and Stop leaves the
 problem being solved as it was. While solving, everything but the rows and Stop is
 disabled. A loaded obf joins the sets under its file name and is chosen; its problems
