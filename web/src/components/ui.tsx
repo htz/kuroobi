@@ -716,8 +716,9 @@ export function BenchTable({ lang, rows, current, onSelect }: {
   const nodes = solved.reduce((a, r) => a + r.got!.nodes, 0);
   const checked = solved.filter((r) => r.got!.right !== undefined);
   const cell: React.CSSProperties = { font: `var(--t-small) ${CODE}`, fontVariantNumeric: 'tabular-nums' };
+  // relative: the running row's absolute .w-sr label would otherwise escape the scroll and widen the page
   return (
-    <div style={{ overflowX: 'auto', overscrollBehaviorX: 'contain' }}>
+    <div style={{ position: 'relative', overflowX: 'auto', overscrollBehaviorX: 'contain' }}>
       <div role="table" aria-label={B('results')}>
         <div role="row" style={{ ...grid, minHeight: 32, borderBottom: '1px solid var(--border)', font: `var(--t-meta) ${FONT}`, color: 'var(--sub)' }}>
           {(['no', 'empties', 'time', 'nodes', 'nps', 'answer', 'got'] as const).map((k, i) => (
