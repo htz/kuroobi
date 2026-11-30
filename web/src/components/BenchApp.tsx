@@ -78,10 +78,10 @@ export default function BenchApp({ lang }: { lang: Lang }) {
     pick(sets.length);
   };
 
-  const run = async () => {
+  const run = async (problems: number[]) => {
     if (!engine) return;
     const g = ++gen.current;
-    const todo = [...picked].sort((a, b) => a - b);
+    const todo = [...problems].sort((a, b) => a - b);
     for (const [done, i] of todo.entries()) {
       const p = set.problems[i];
       setRunning({ at: i, done, total: todo.length });
@@ -103,12 +103,11 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   };
 
   const rows: BenchRow[] = set.problems.map((p, i) => ({
-    no: p.no, empties: p.empties, got: running?.at === i ? undefined : got[i], running: running?.at === i,
+    no: p.no, empties: p.empties, got: got[i], running: running?.at === i,
     answer: p.best && p.score !== undefined ? { moves: p.best, score: p.score } : undefined,
   }));
   const everyOne = set.problems.map((_, i) => i);
   const unsolved = everyOne.filter((i) => !got[i]);
-  // Those left once some are solved; all of them before that, and again when none is left.
   const rest = unsolved.length ? unsolved : everyOne;
   const study = () => void navigate(href(lang, '/play/study/') + '?' + new URLSearchParams({ start: boardText(problem.pos) }));
   // The obf's values on the board, the best in bold; no mark, as nothing says how they were found.
@@ -153,7 +152,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
             <Panel id="bench-results" title={B('results')} note={B('done', { done: rows.filter((r) => r.got).length, n: rows.length })}>
               <BenchTable lang={lang} rows={rows} current={selected} onSelect={setSelected} locked={busy} picked={picked}
                 onPick={(i) => setPicked((all) => (all.includes(i) ? all.filter((x) => x !== i) : [...all, i]))}
-                onPickAll={(on) => setPicked((all) => [...all.filter((i) => got[i]), ...(on ? unsolved : [])])} />
+                onPickAll={(on) => setPicked((all) => [...all.filter((i) => !rest.includes(i)), ...(on ? rest : [])])} />
             </Panel>
           </div>
         </div>
@@ -167,8 +166,9 @@ export default function BenchApp({ lang }: { lang: Lang }) {
               <Button icon="file" disabled={busy} onClick={() => picker.current?.click()}>{B('loadObf')}</Button>
               <input ref={picker} type="file" hidden
                 onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} />
-              <Button disabled={busy} onClick={() => setPicked((all) => [...new Set([...all, ...rest])])}>
-                {B(rest.length < everyOne.length ? 'pickRest' : 'pickAll', { n: rest.length })}
+              {/* With problems picked, the bar is what solves. */}
+              <Button kind="primary" disabled={!ready || busy || picked.length > 0} onClick={() => void run(rest)}>
+                {B(!unsolved.length ? 'solveAgain' : rest.length < everyOne.length ? 'solveRest' : 'solveAll', { n: rest.length })}
               </Button>
             </Panel>
           </div>
@@ -189,7 +189,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
 
       {(picked.length > 0 || busy) && (
         <SolveBar lang={lang} count={picked.length} running={running ?? undefined} disabled={!ready}
-          onClear={() => setPicked([])} onSolve={() => void run()} onStop={stop} />
+          onClear={() => setPicked([])} onSolve={() => void run(picked)} onStop={stop} />
       )}
     </div>
   );

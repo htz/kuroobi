@@ -721,12 +721,14 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
       {' '}{wholeEval(a.score)}
     </>
   );
-  const solved = rows.filter((r) => r.got);
+  // A problem being solved again shows no result until it has the new one.
+  const solved = rows.filter((r) => r.got && !r.running);
   const ms = solved.reduce((a, r) => a + r.got!.ms, 0);
   const nodes = solved.reduce((a, r) => a + r.got!.nodes, 0);
   const checked = solved.filter((r) => r.got!.right !== undefined);
-  // The heading's box is for those not solved yet; with none left there is nothing for it to pick.
-  const left = rows.flatMap((r, i) => (r.got || r.running ? [] : [i]));
+  // The heading's box is for those not solved yet; with none left, for all of them.
+  const unsolved = rows.flatMap((r, i) => (r.got ? [] : [i]));
+  const left = unsolved.length ? unsolved : rows.map((_, i) => i);
   const all = left.length > 0 && left.every((i) => picked.includes(i));
   const cell: React.CSSProperties = { font: `var(--t-small) ${CODE}`, fontVariantNumeric: 'tabular-nums' };
   // relative: the running row's absolute .w-sr label would otherwise escape the scroll and widen the page
@@ -736,11 +738,9 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
         <div role="row" style={{ ...grid, background: 'var(--panel)', borderBottom: '1px solid var(--border)', font: `var(--t-meta) ${FONT}`, color: 'var(--sub)' }}>
           <span role="columnheader" style={held}>
             <label style={pick}>
-              {left.length > 0
-                ? <input type="checkbox" aria-label={B('all')} checked={all} disabled={locked}
-                    ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !all; }}
-                    onChange={() => onPickAll(!all)} style={box} />
-                : <span style={{ width: 18 }} />}
+              <input type="checkbox" aria-label={B('all')} checked={all} disabled={locked || !rows.length}
+                ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !all; }}
+                onChange={() => onPickAll(!all)} style={box} />
               <span aria-hidden="true">{B('no')}</span>
             </label>
           </span>
@@ -751,8 +751,8 @@ export function BenchTable({ lang, rows, current, onSelect, picked, onPick, onPi
         {!rows.length && <div style={{ padding: '10px 8px', font: `var(--t-small) ${FONT}`, color: 'var(--sub)' }}>{B('empty')}</div>}
         {rows.map((r, i) => {
           const on = i === current;
-          const g = r.got;
-          const redo = !!g && !picked.includes(i);
+          const g = r.running ? undefined : r.got;
+          const redo = !!r.got && !picked.includes(i);
           return (
             <div role="row" key={r.no} onClick={onSelect ? () => onSelect(i) : undefined}
               aria-current={on || undefined} className={onSelect ? 'k-row' : undefined}
