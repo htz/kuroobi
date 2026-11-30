@@ -784,6 +784,33 @@
       "w": 390,
       "x": 16860,
       "y": 5600
+    },
+    "BenchAgain.dc.html": {
+      "h": 1400,
+      "is_interactive": true,
+      "page": "web",
+      "title": "ベンチマーク · 解き直す問題を選んだとき",
+      "w": 1280,
+      "x": 17330,
+      "y": 5600
+    },
+    "BenchAll.dc.html": {
+      "h": 1400,
+      "is_interactive": true,
+      "page": "web",
+      "title": "ベンチマーク · 全部解いたとき",
+      "w": 1280,
+      "x": 18690,
+      "y": 5600
+    },
+    "BenchPhoneAgain.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "page": "web",
+      "title": "ベンチマーク · スマートフォン · 解き直す問題を選んだとき",
+      "w": 390,
+      "x": 20050,
+      "y": 5600
     }
   },
   "createdOnFiles": {
@@ -890,7 +917,10 @@
     "OgpEn.dc.html",
     "BenchPicked.dc.html",
     "BenchOne.dc.html",
-    "BenchPhonePicked.dc.html"
+    "BenchPhonePicked.dc.html",
+    "BenchAgain.dc.html",
+    "BenchAll.dc.html",
+    "BenchPhoneAgain.dc.html"
   ],
   "pages": [
     {

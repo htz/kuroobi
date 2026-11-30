@@ -77,7 +77,7 @@ body{margin:0}
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"state":{"editor":"enum","options":["idle","picked","one","running","done","loading"],"default":"idle"},"file":{"editor":"boolean","default":false},"toast":{"editor":"enum","options":["","bad","big"],"default":""},"set":{"editor":"enum","options":["1","20"],"default":"1"},"$preview":{"width":1280,"height":1400}}'>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"state":{"editor":"enum","options":["idle","picked","one","running","done","again","all","loading"],"default":"idle"},"file":{"editor":"boolean","default":false},"toast":{"editor":"enum","options":["","bad","big"],"default":""},"set":{"editor":"enum","options":["1","20"],"default":"1"},"$preview":{"width":1280,"height":1400}}'>
 class Component extends DCLogic {
   renderVals() {
     const lang = this.props.lang ?? 'ja';
@@ -111,11 +111,12 @@ class Component extends DCLogic {
     const GOT = [['g8', 18, 10, 38600], ['a4', 10, 8, 21500], ['d1', 2, 8, 67800], ['h8', 0, 8, 22300], ['g8', 32, 10, 11300], ['h3', 14, 8, 63100],
       ['a6', 8, 8, 19200], ['e1', 8, 14, 176600], ['a4', -8, 6, 33100], ['b2', 10, 15, 73800], ['b3', 30, 8, 60700], ['b7', -8, 7, 76400],
       ['b7', 14, 8, 66900], ['a3', 18, 8, 63600], ['b8', 4, 13, 133600], ['f8', 24, 12, 154300], ['f8', 8, 6, 17700], ['g2', -2, 14, 198100], ['b6', 8, 15, 194100]];
-    // Eight solved before; #9, #13 and #19 picked, the first of them solved when running, all three when done; one: #13 alone
-    const picked = state === 'one' ? [12] : ['picked', 'running', 'done'].includes(state) ? [8, 12, 18] : [];
-    const solvedAt = new Set([...(['idle', 'loading'].includes(state) ? [] : [0, 1, 2, 3, 4, 5, 6, 7]), ...(running ? [8] : state === 'done' ? [8, 12, 18] : [])]);
+    // Eight solved before; #9, #13 and #19 picked, the first of them solved when running, all three when done; one: #13
+    // alone; again: as done, with #5 picked to be solved again and #10 for the first time; all: every one solved
+    const picked = state === 'one' ? [12] : state === 'picked' ? [8, 12, 18] : running ? [12, 18] : state === 'again' ? [4, 9] : [];
+    const solvedAt = new Set([...(['idle', 'loading'].includes(state) ? [] : [0, 1, 2, 3, 4, 5, 6, 7]), ...(running ? [8] : ['done', 'again'].includes(state) ? [8, 12, 18] : state === 'all' ? Array.from({ length: 19 }, (_, i) => i) : [])]);
     // FFO #20-39 opens on #39, its nine best moves on the board
-    const selected = this.props.set === '20' && !(this.props.file ?? false) ? 19 : state === 'done' ? 18 : picked.length ? 12 : 0;
+    const selected = this.props.set === '20' && !(this.props.file ?? false) ? 19 : ['done', 'all'].includes(state) ? 18 : state === 'again' ? 4 : picked.length ? 12 : 0;
     const D = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
     const flips = (c, sq, me) => {
       if (c[sq]) return [];

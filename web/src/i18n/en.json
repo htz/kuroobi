@@ -228,6 +228,7 @@
     "stop": "Stop",
     "clear": "Clear selection",
     "all": "Select all",
+    "again": "Solve #{no} again",
     "pickAll": "Select all {n}",
     "pickRest": "Select the {n} left",
     "done": "{done} / {n}",
