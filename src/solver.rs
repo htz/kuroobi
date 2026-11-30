@@ -1809,8 +1809,9 @@ impl Worker<'_> {
 
     /// Enhanced transposition cutoff: a child the table already proves good enough.
     #[inline(always)]
-    fn etc_cut(&self, board: &Board, moves: &MoveBuf, upper: i32) -> Option<i32> {
+    fn etc_cut(&mut self, board: &Board, moves: &MoveBuf, upper: i32) -> Option<i32> {
         for m in moves.iter() {
+            self.nodes += 1;
             let child = m.child(board);
             if let Some(e) = self.tt.get(&child, child_hash_of(&child)) {
                 if !e.is_seed(self.tt.date()) && -e.upper() >= upper {
@@ -2341,7 +2342,7 @@ impl Worker<'_> {
                 i32::MIN / 2,
             );
         } else {
-            score_moves_static(player, opponent, moves.tail_mut(scored_from), None);
+            self.nodes += score_moves_static(player, opponent, moves.tail_mut(scored_from), None);
         }
 
         for i in scored_from..moves.len() {
@@ -3119,7 +3120,7 @@ impl Worker<'_> {
     }
 
     fn score_moves(
-        &self,
+        &mut self,
         board: &Board,
         moves: &mut [ScoredMove],
         tt_best: Option<Position>,
@@ -3128,11 +3129,13 @@ impl Worker<'_> {
     ) {
         let (player, opponent) = (board.player_bb(), board.opponent_bb());
         let Some(e) = ev.filter(|_| board.empty_count() >= EVAL_ORDER_EMPTIES) else {
-            return score_moves_static(player, opponent, moves, tt_best);
+            self.nodes += score_moves_static(player, opponent, moves, tt_best);
+            return;
         };
         let ix = e.indexer();
         let mut indices = self.order_ix;
         let mover = board.player();
+        let mut scored = 0u64;
         let sort_hi = if alpha <= i32::MIN / 4 {
             f32::INFINITY
         } else {
@@ -3153,8 +3156,9 @@ impl Worker<'_> {
                 let v = if sort_depth > 0 {
                     let child = sm.child(board);
                     let (lo, hi) = (f32::NEG_INFINITY, sort_hi);
-                    shallow_search(&child, e, ix, &mut indices, sort_depth, lo, hi)
+                    shallow_search(&child, e, ix, &mut indices, sort_depth, lo, hi, &mut scored)
                 } else {
+                    scored += 1;
                     e.eval_order_bb(cp, co, mover.opponent(), &indices)
                 };
                 indices = saved;
@@ -3167,6 +3171,7 @@ impl Worker<'_> {
                     - edge * EDGE_STABILITY_ORDER_WEIGHT
             };
         }
+        self.nodes += scored;
     }
 
     #[inline]
@@ -3296,7 +3301,9 @@ fn shallow_search(
     depth: u8,
     alpha: f32,
     beta: f32,
+    nodes: &mut u64,
 ) -> f32 {
+    *nodes += 1;
     if depth == 0 {
         let v = ev.eval_order_bb(
             board.player_bb(),
@@ -3314,7 +3321,7 @@ fn shallow_search(
         if p.movable() == 0 {
             return final_score(board) as f32 * 1000.0;
         }
-        return -shallow_search(&p, ev, ix, indices, depth, -beta, -alpha);
+        return -shallow_search(&p, ev, ix, indices, depth, -beta, -alpha, nodes);
     }
     let mut alpha = alpha;
     let mut best = f32::NEG_INFINITY;
@@ -3330,7 +3337,7 @@ fn shallow_search(
             let flipped = child.make_move_bits(pos);
             let saved = *indices;
             ix.apply(indices, pos, flipped, mover);
-            let v = -shallow_search(&child, ev, ix, indices, depth - 1, -beta, -alpha);
+            let v = -shallow_search(&child, ev, ix, indices, depth - 1, -beta, -alpha, nodes);
             *indices = saved;
             if v > best {
                 best = v;
@@ -3361,12 +3368,14 @@ fn potential_mobility(cp: u64, co: u64) -> i32 {
     ((row | (row << 8) | (row >> 8)) & !(cp | co)).count_ones() as i32
 }
 
+/// Returns how many children it scored, for the node count.
 fn score_moves_static(
     player: u64,
     opponent: u64,
     moves: &mut [ScoredMove],
     tt_best: Option<Position>,
-) {
+) -> u64 {
+    let mut scored = 0u64;
     let parity = parity_of(player | opponent);
     for sm in moves.iter_mut() {
         let cp = opponent ^ sm.flipped;
@@ -3374,6 +3383,7 @@ fn score_moves_static(
         sm.value = if cp == 0 {
             i32::MIN
         } else {
+            scored += 1;
             let (v, legal) = move_ordering_value(sm.pos, cp, co, parity);
             sm.legal = legal;
             v
@@ -3387,6 +3397,7 @@ fn score_moves_static(
             sm.value = i32::MIN + 1;
         }
     }
+    scored
 }
 
 fn move_ordering_value(pos: Position, cp: u64, co: u64, parity: u8) -> (i32, u64) {
