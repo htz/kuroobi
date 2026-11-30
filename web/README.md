@@ -9,12 +9,14 @@ elsewhere the single-threaded one.
 
 ```sh
 npm ci
-scripts/engine.sh   # builds both kuroobi_ai.wasm; puts them and model/nnue.bin in public/engine/
+scripts/engine.sh   # builds both kuroobi_ai.wasm; puts them and model/*.bin in public/engine/
 npm run dev
 ```
 
-`model/nnue.bin` is the model the site serves, `nnue_to_web`'s output
-(`cargo run -p train --release --features nnue-web --bin nnue_to_web IN.bin OUT.bin`), kept in git.
+The model the site serves is two files kept in git, both `nnue_to_web`'s output: `model/nnue.bin`, the network
+(`cargo run -p train --release --features nnue-web --bin nnue_to_web IN.bin OUT.bin`), and `model/order.bin`,
+the far smaller network that orders the solve at 20 empties and below, trained apart
+(`cargo run -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web -- --order IN.bin OUT.bin`).
 `public/engine/` is generated and stays out of git.
 
 ## Notes
@@ -30,7 +32,7 @@ deploys from `main` and `web-model`, and only from there, the site and the model
 
 - `deploy-site.yml` (pages, scripts, the wasm; `web/` other than `model/`, `crates/web`, the engine's `src/`)
   builds the site and uploads it.
-- `deploy-model.yml` (`model/nnue.bin`) uploads the model and points `engine/model.json` at it.
+- `deploy-model.yml` (`model/`) uploads `nnue.bin` and `order.bin` and points `engine/model.json` at them.
 
 Both assume a role through GitHub's OIDC and read the repository variables `AWS_REGION`,
 `AWS_DEPLOY_ROLE_ARN`, `KUROOBI_WEB_BUCKET` and `KUROOBI_WEB_DISTRIBUTION_ID`.

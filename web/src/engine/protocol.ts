@@ -31,8 +31,10 @@ export const WASM_URL = `/engine/kuroobi_ai-${__WASM_HASH__}.wasm`;
 /** The threaded build, for a cross-origin isolated page. */
 export const WASM_MT_URL = `/engine/kuroobi_ai-mt-${__WASM_MT_HASH__}.wasm`;
 /**
- * The model is deployed apart from the site: this small file, never cached, names the current one
- * (a path carrying its hash, so a browser fetches the model again only when it changed) and its size.
+ * The model is deployed apart from the site: this small file, never cached, names the current network and
+ * the order network that orders the solve's last plies (paths carrying their hashes, so a browser fetches
+ * one again only when it changed) and their sizes.
  */
 export const MODEL_INDEX = '/engine/model.json';
-export type ModelIndex = { url: string; bytes: number };
+export type ModelFile = { url: string; bytes: number };
+export type ModelIndex = ModelFile & { order: ModelFile };

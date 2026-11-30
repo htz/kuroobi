@@ -32,18 +32,26 @@ const poolSize = (threads) => 3 * (threads - 1) + 1 + 4;
 export class KuroobiAI {
   /**
    * @param {string | URL | ArrayBuffer | Uint8Array} wasmUrl where kuroobi_ai.wasm is, or its bytes
-   * @param {ArrayBuffer | Uint8Array} modelBytes a web model (nnue_to_web's output)
-   * @param {{ threads?: number, spawnWorker?: () => Worker }} [options] `spawnWorker`, which starts a pool worker
-   *   (kuroobi_ai_thread.js), takes the wasm32-wasip1-threads build: it needs shared memory (a cross-origin isolated
-   *   page) and searches on `threads` threads
+   * @param {ArrayBuffer | Uint8Array} modelBytes a web model, nnue.bin (nnue_to_web's output)
+   * @param {{ threads?: number, spawnWorker?: () => Worker, orderBytes?: ArrayBuffer | Uint8Array }} [options]
+   *   `orderBytes`, order.bin (`nnue_to_web --order`'s output), orders the solve's last plies; without it the model
+   *   orders the whole solve. `spawnWorker`, which starts a pool worker (kuroobi_ai_thread.js), takes the
+   *   wasm32-wasip1-threads build: it needs shared memory (a cross-origin isolated page) and searches on `threads`
+   *   threads
    */
-  static async load(wasmUrl, modelBytes, { threads = 1, spawnWorker } = {}) {
+  static async load(wasmUrl, modelBytes, { threads = 1, spawnWorker, orderBytes } = {}) {
     const x = spawnWorker ? await KuroobiAI.instantiateThreaded(wasmUrl, threads, spawnWorker) : await KuroobiAI.instantiate(wasmUrl);
-    const model = modelBytes instanceof Uint8Array ? modelBytes : new Uint8Array(modelBytes);
-    const ptr = x.alloc(model.length);
-    new Uint8Array(x.memory.buffer, ptr, model.length).set(model);
-    const failed = x.load_model(ptr, model.length, threads);
-    x.dealloc(ptr, model.length);
+    const copy = (b) => {
+      const bytes = b instanceof Uint8Array ? b : new Uint8Array(b ?? 0);
+      const ptr = x.alloc(bytes.length);
+      new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
+      return [ptr, bytes.length];
+    };
+    const [ptr, len] = copy(modelBytes);
+    const [orderPtr, orderLen] = copy(orderBytes);
+    const failed = x.load_model(ptr, len, orderPtr, orderLen, threads);
+    x.dealloc(ptr, len);
+    x.dealloc(orderPtr, orderLen);
     if (failed) throw new Error('kuroobi_ai: not a web model for this build');
     return new KuroobiAI(x);
   }

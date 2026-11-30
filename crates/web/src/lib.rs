@@ -14,7 +14,7 @@ use kuroobi::board::Board;
 use kuroobi::color::Color;
 use kuroobi::engine::{Engine, EngineAssets, EngineConfig, MoveEval};
 use kuroobi::nnue::Nnue;
-use kuroobi::pattern::NNUE_PATTERNS;
+use kuroobi::pattern::{NNUE_PATTERNS, NNUE_TIED_PATTERNS};
 
 /// 16 MB each; with the model's integer tables an instance stays near 250 MB.
 const MIDGAME_TABLE_BITS: u32 = 20;
@@ -63,15 +63,21 @@ pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
     drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
 }
 
-/// Reads a web model (`nnue_to_web`'s output) and makes the engine ready to search on `threads`
-/// threads (1 without wasm threads); 0 when it worked.
+/// Reads the web model (`nnue.bin`) and the order network (`order.bin`, both `nnue_to_web`'s output;
+/// `order_len` 0 orders the whole solve with the model) and makes the engine ready to search on
+/// `threads` threads (1 without wasm threads); 0 when it worked.
 ///
 /// # Safety
-/// `ptr` must point at `len` readable bytes.
+/// `ptr` must point at `len` readable bytes, and `order_ptr` at `order_len`.
 #[no_mangle]
-pub unsafe extern "C" fn load_model(ptr: *const u8, len: usize, threads: u32) -> i32 {
-    let mut bytes = std::slice::from_raw_parts(ptr, len);
-    let Ok(nn) = Nnue::read_web(NNUE_PATTERNS, &mut bytes) else {
+pub unsafe extern "C" fn load_model(
+    ptr: *const u8,
+    len: usize,
+    order_ptr: *const u8,
+    order_len: usize,
+    threads: u32,
+) -> i32 {
+    let Ok(nn) = Nnue::read_web(NNUE_PATTERNS, &mut std::slice::from_raw_parts(ptr, len)) else {
         return 1;
     };
     let config = EngineConfig {
@@ -81,7 +87,17 @@ pub unsafe extern "C" fn load_model(ptr: *const u8, len: usize, threads: u32) ->
         use_book: false,
         ..EngineConfig::default()
     };
-    let Ok(engine) = Engine::with_assets(EngineAssets::from_nnue(Arc::new(nn)), config) else {
+    let nn = Arc::new(nn);
+    let assets = if order_len == 0 {
+        EngineAssets::from_nnue(nn)
+    } else {
+        let mut order = std::slice::from_raw_parts(order_ptr, order_len);
+        let Ok(order) = kuroobi::nnue::OrderNnue::read_web(NNUE_TIED_PATTERNS, &mut order) else {
+            return 1;
+        };
+        EngineAssets::from_nnue_and_order(nn, Arc::new(order))
+    };
+    let Ok(engine) = Engine::with_assets(assets, config) else {
         return 1;
     };
     let ai = Ai {
@@ -235,6 +251,9 @@ mod tests {
         AI.with(|slot| *slot.borrow_mut() = None);
         assert_eq!(choose(1000), -1);
         assert_eq!(analyze(4), 0);
-        assert_eq!(unsafe { load_model([0u8; 4].as_ptr(), 4, 1) }, 1);
+        assert_eq!(
+            unsafe { load_model([0u8; 4].as_ptr(), 4, std::ptr::null(), 0, 1) },
+            1
+        );
     }
 }

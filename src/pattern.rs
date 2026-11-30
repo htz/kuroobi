@@ -407,6 +407,93 @@ pub const NNUE_PATTERNS: &[Pattern] = &[
     },
 ];
 
+/// `NNUE_PATTERNS`' masks in the same order, symmetric ones sharing a table: the order network's input,
+/// which reads the search's own indices (80,919 features against 297,432).
+pub const NNUE_TIED_PATTERNS: &[Pattern] = &[
+    Pattern {
+        name: "InnerTop",
+        size: 8,
+        masks: &[
+            &[C2, D2, E2, F2, C3, D3, E3, F3],
+            &[C7, D7, E7, F7, C6, D6, E6, F6],
+            &[B3, B4, B5, B6, C3, C4, C5, C6],
+            &[G3, G4, G5, G6, F3, F4, F5, F6],
+        ],
+    },
+    Pattern {
+        name: "DiagA1H8",
+        size: 8,
+        masks: &[
+            &[A1, B2, C3, D4, E5, F6, G7, H8],
+            &[H1, G2, F3, E4, D5, C6, B7, A8],
+        ],
+    },
+    Pattern {
+        name: "Center2x4H",
+        size: 8,
+        masks: &[&[C4, D4, E4, F4, C5, D5, E5, F5]],
+    },
+    Pattern {
+        name: "Center2x4V",
+        size: 8,
+        masks: &[&[D3, E3, D4, E4, D5, E5, D6, E6]],
+    },
+    Pattern {
+        name: "Row1",
+        size: 8,
+        masks: &[
+            &[A1, B1, C1, D1, E1, F1, G1, H1],
+            &[A8, B8, C8, D8, E8, F8, G8, H8],
+            &[A1, A2, A3, A4, A5, A6, A7, A8],
+            &[H1, H2, H3, H4, H5, H6, H7, H8],
+        ],
+    },
+    Pattern {
+        name: "EdgeTop",
+        size: 8,
+        masks: &[
+            &[B1, C1, D1, E1, B2, C2, D2, E2],
+            &[G1, F1, E1, D1, G2, F2, E2, D2],
+            &[B8, C8, D8, E8, B7, C7, D7, E7],
+            &[G8, F8, E8, D8, G7, F7, E7, D7],
+            &[A2, A3, A4, A5, B2, B3, B4, B5],
+            &[A7, A6, A5, A4, B7, B6, B5, B4],
+            &[H2, H3, H4, H5, G2, G3, G4, G5],
+            &[H7, H6, H5, H4, G7, G6, G5, G4],
+        ],
+    },
+    Pattern {
+        name: "CornerA1",
+        size: 9,
+        masks: &[
+            &[A1, B1, C1, A2, B2, C2, A3, B3, C3],
+            &[H1, G1, F1, H2, G2, F2, H3, G3, F3],
+            &[A8, B8, C8, A7, B7, C7, A6, B6, C6],
+            &[H8, G8, F8, H7, G7, F7, H6, G6, F6],
+        ],
+    },
+    Pattern {
+        name: "Center3x3NW",
+        size: 9,
+        masks: &[
+            &[B2, C2, D2, B3, C3, D3, B4, C4, D4],
+            &[G2, F2, E2, G3, F3, E3, G4, F4, E4],
+            &[B7, C7, D7, B6, C6, D6, B5, C5, D5],
+            &[G7, F7, E7, G6, F6, E6, G5, F5, E5],
+        ],
+    },
+    Pattern {
+        name: "DiagB1H7",
+        size: 7,
+        masks: &[
+            &[B1, C2, D3, E4, F5, G6, H7],
+            &[A2, B3, C4, D5, E6, F7, G8],
+            &[G1, F2, E3, D4, C5, B6, A7],
+            &[H2, G3, F4, E5, D6, C7, B8],
+        ],
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,6 +503,19 @@ mod tests {
     fn test_pattern_counts() {
         assert_eq!(LINEAR_PATTERNS.len(), 17, "the linear set has 17 patterns");
         assert_eq!(NNUE_PATTERNS.len(), 32, "the unshared set has 32 patterns");
+    }
+
+    #[test]
+    fn test_tied_set_keeps_the_unshared_mask_order() {
+        let flat = |ps: &[Pattern]| {
+            ps.iter()
+                .flat_map(|p| p.masks.iter().map(|m| m.to_vec()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flat(NNUE_TIED_PATTERNS), flat(NNUE_PATTERNS));
+        for p in NNUE_TIED_PATTERNS {
+            assert!(p.masks.iter().all(|m| m.len() == p.size), "{}", p.name);
+        }
     }
 
     #[test]

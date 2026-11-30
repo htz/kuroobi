@@ -69,6 +69,180 @@ const SO_SIZES: (usize, usize, usize, usize, usize, usize) = (
 );
 const SO_LEN: usize = SO_SIZES.0 + SO_SIZES.1 + SO_SIZES.2 + SO_SIZES.3 + SO_SIZES.4 + SO_SIZES.5;
 
+/// A stack array of one of a network's widths, which a generic length cannot size.
+pub trait Scratch<T: Copy>: Copy + AsRef<[T]> + AsMut<[T]> {
+    fn splat(v: T) -> Self;
+}
+
+impl<T: Copy, const N: usize> Scratch<T> for [T; N] {
+    #[inline(always)]
+    fn splat(v: T) -> Self {
+        [v; N]
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// One network's size: its widths, and stack arrays of exactly those widths for the integer read-out.
+pub trait Dims: sealed::Sealed + Sized + 'static {
+    /// Transformer lanes after pairing; the accumulator holds twice as many.
+    const H: usize;
+    const PA: usize;
+    const PA_BUCKETS: usize;
+    const L1: usize;
+    const L2: usize;
+    /// Whether evaluations go through the cache every thread shares.
+    const CACHED: bool;
+
+    const ACC: usize = 2 * Self::H;
+    const SKIP: usize = Self::H + Self::PA;
+    const L1_IN: usize = Self::SKIP + 1;
+    const OUT_IN: usize = Self::L2 + Self::SKIP;
+    const SO_SIZES: (usize, usize, usize, usize, usize, usize) = (
+        SO_STAGES * Self::L1 * Self::L1_IN,
+        SO_STAGES * Self::L1,
+        SO_STAGES * Self::L2 * (Self::L1 * 2),
+        SO_STAGES * Self::L2,
+        SO_STAGES * Self::OUT_IN,
+        SO_STAGES,
+    );
+    const SO_LEN: usize = Self::SO_SIZES.0
+        + Self::SO_SIZES.1
+        + Self::SO_SIZES.2
+        + Self::SO_SIZES.3
+        + Self::SO_SIZES.4
+        + Self::SO_SIZES.5;
+
+    /// `[T; ACC]`.
+    type Acc<T: Copy>: Scratch<T>;
+    /// `[T; PA]`.
+    type Pa<T: Copy>: Scratch<T>;
+    /// `[T; SKIP + 8]`, `L1`'s input padded as the read-out lays it out.
+    type L1In<T: Copy>: Scratch<T>;
+    /// `[T; 2 * L1]`, `L2`'s input.
+    type A1<T: Copy>: Scratch<T>;
+    /// `[T; OUT_IN]`.
+    type Out<T: Copy>: Scratch<T>;
+    /// `[T; L1]`.
+    type L1Out<T: Copy>: Scratch<T>;
+    /// `[T; L2]`.
+    type L2Out<T: Copy>: Scratch<T>;
+    /// `[T; H / 8]`, `[T; PA / 8]`, `[T; L1 / 4]` and `[T; L2 / 4]`: the same widths in SIMD vectors.
+    type H8<T: Copy>: Scratch<T>;
+    type Pa8<T: Copy>: Scratch<T>;
+    type L1Q<T: Copy>: Scratch<T>;
+    type L2Q<T: Copy>: Scratch<T>;
+
+    #[inline]
+    fn pa_bucket(stage: usize) -> usize {
+        so_stage(stage) * Self::PA_BUCKETS / SO_STAGES
+    }
+
+    /// The integer read-out's sum for `rows`, Black's feature rows of the position `player` is to move in.
+    fn read_out(
+        net: &NnueOf<Self>,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32;
+}
+
+/// The network the engine evaluates with ([`Nnue`]).
+pub struct MainDims;
+
+impl sealed::Sealed for MainDims {}
+
+impl Dims for MainDims {
+    const H: usize = H;
+    const PA: usize = PA_DIMS;
+    const PA_BUCKETS: usize = PA_BUCKETS;
+    const L1: usize = SO_L1;
+    const L2: usize = SO_L2;
+    const CACHED: bool = true;
+
+    type Acc<T: Copy> = [T; ACC_DIMS];
+    type Pa<T: Copy> = [T; PA_DIMS];
+    type L1In<T: Copy> = [T; SO_SKIP + 8];
+    type A1<T: Copy> = [T; SO_L1 * 2];
+    type Out<T: Copy> = [T; SO_OUT_IN];
+    type L1Out<T: Copy> = [T; SO_L1];
+    type L2Out<T: Copy> = [T; SO_L2];
+    type H8<T: Copy> = [T; H / 8];
+    type Pa8<T: Copy> = [T; PA_DIMS / 8];
+    type L1Q<T: Copy> = [T; SO_L1 / 4];
+    type L2Q<T: Copy> = [T; SO_L2 / 4];
+
+    #[inline(always)]
+    fn read_out(
+        net: &Nnue,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        net.sq.read_out(net, rows, player, stage, mob)
+    }
+}
+
+/// The network the web build orders the solve with at 20 empties and below ([`OrderNnue`]): 2.0 MB as i8 tables.
+#[cfg(feature = "order-nnue")]
+pub struct OrderDims;
+
+#[cfg(feature = "order-nnue")]
+const ORDER_H: usize = 8;
+#[cfg(feature = "order-nnue")]
+const ORDER_PA: usize = 8;
+#[cfg(feature = "order-nnue")]
+const ORDER_L1: usize = 4;
+#[cfg(feature = "order-nnue")]
+const ORDER_L2: usize = 16;
+
+#[cfg(feature = "order-nnue")]
+impl sealed::Sealed for OrderDims {}
+
+#[cfg(feature = "order-nnue")]
+impl Dims for OrderDims {
+    const H: usize = ORDER_H;
+    const PA: usize = ORDER_PA;
+    const PA_BUCKETS: usize = 1;
+    const L1: usize = ORDER_L1;
+    const L2: usize = ORDER_L2;
+    // Computing it is faster than eight threads sharing a cache line: 2-3% faster solves without the cache.
+    const CACHED: bool = false;
+
+    type Acc<T: Copy> = [T; 2 * ORDER_H];
+    type Pa<T: Copy> = [T; ORDER_PA];
+    type L1In<T: Copy> = [T; ORDER_H + ORDER_PA + 8];
+    type A1<T: Copy> = [T; ORDER_L1 * 2];
+    type Out<T: Copy> = [T; ORDER_L2 + ORDER_H + ORDER_PA];
+    type L1Out<T: Copy> = [T; ORDER_L1];
+    type L2Out<T: Copy> = [T; ORDER_L2];
+    type H8<T: Copy> = [T; ORDER_H / 8];
+    type Pa8<T: Copy> = [T; ORDER_PA / 8];
+    type L1Q<T: Copy> = [T; ORDER_L1 / 4];
+    type L2Q<T: Copy> = [T; ORDER_L2 / 4];
+
+    #[inline(always)]
+    fn read_out(
+        net: &OrderNnue,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        net.sq.read_out_portable(net, rows, player, stage, mob)
+    }
+}
+
+/// The engine's network.
+pub type Nnue = NnueOf<MainDims>;
+/// The network the web build orders the solve's last plies with (`order.bin`).
+#[cfg(feature = "order-nnue")]
+pub type OrderNnue = NnueOf<OrderDims>;
+
 #[inline]
 fn mob_unit(mob: usize) -> f32 {
     (mob as f32 * (7.0 / 255.0)).min(1.0)
@@ -834,7 +1008,7 @@ impl MpcSigma {
     }
 }
 
-pub struct Nnue {
+pub struct NnueOf<D: Dims> {
     indexer: PatternIndexer,
     n_masks: usize,
     mask_off: Vec<u32>,
@@ -851,7 +1025,7 @@ pub struct Nnue {
     so_out_w: Vec<f32>,
     so_out_b: Vec<f32>,
 
-    sq: stack_q::StackQ,
+    sq: stack_q::StackQ<D>,
 
     mpc_sigma: Option<MpcSigma>,
     mpc_alpha: Option<MpcAlpha>,
@@ -887,34 +1061,34 @@ impl EvalSlot {
     }
 }
 
-impl Nnue {
-    pub fn new(patterns: &'static [Pattern]) -> Nnue {
-        Nnue::with_tables(patterns, true)
+impl<D: Dims> NnueOf<D> {
+    pub fn new(patterns: &'static [Pattern]) -> Self {
+        Self::with_tables(patterns, true)
     }
 
     /// Without `tables` the two feature tables stay empty, for a network that only ever holds integer ones.
-    fn with_tables(patterns: &'static [Pattern], tables: bool) -> Nnue {
+    fn with_tables(patterns: &'static [Pattern], tables: bool) -> Self {
         let indexer = PatternIndexer::new(patterns);
         let n_masks = indexer.n_masks();
         let n_features = patterns.iter().map(|p| p.table_size()).sum();
         let mask_off = indexer.mask_offsets();
         let len = |n: usize| if tables { n } else { 0 };
 
-        Nnue {
+        NnueOf {
             indexer,
             n_masks,
             mask_off,
             n_features,
-            ft: vec![0.0; len(n_features * ACC_DIMS)],
-            ft_bias: vec![0.0; ACC_DIMS],
-            pa: vec![0.0; len(n_features * PA_BUCKETS * PA_DIMS)],
-            pa_bias: vec![0.0; PA_DIMS * PA_BUCKETS],
-            so_l1_w: vec![0.0; SO_SIZES.0],
-            so_l1_b: vec![0.0; SO_SIZES.1],
-            so_l2_w: vec![0.0; SO_SIZES.2],
-            so_l2_b: vec![0.0; SO_SIZES.3],
-            so_out_w: vec![0.0; SO_SIZES.4],
-            so_out_b: vec![0.0; SO_SIZES.5],
+            ft: vec![0.0; len(n_features * D::ACC)],
+            ft_bias: vec![0.0; D::ACC],
+            pa: vec![0.0; len(n_features * D::PA_BUCKETS * D::PA)],
+            pa_bias: vec![0.0; D::PA * D::PA_BUCKETS],
+            so_l1_w: vec![0.0; D::SO_SIZES.0],
+            so_l1_b: vec![0.0; D::SO_SIZES.1],
+            so_l2_w: vec![0.0; D::SO_SIZES.2],
+            so_l2_b: vec![0.0; D::SO_SIZES.3],
+            so_out_w: vec![0.0; D::SO_SIZES.4],
+            so_out_b: vec![0.0; D::SO_SIZES.5],
             sq: stack_q::StackQ::default(),
             mpc_sigma: None,
             mpc_alpha: None,
@@ -948,7 +1122,9 @@ impl Nnue {
     pub fn n_features(&self) -> usize {
         self.n_features
     }
+}
 
+impl Nnue {
     pub fn init_weights(&mut self) {
         let mut s: u64 = 0x1234_5678_9abc_def0;
         let mut next = || {
@@ -1004,7 +1180,9 @@ impl Nnue {
         replicate_stage0(&mut self.so_out_w, SO_OUT_IN);
         replicate_stage0(&mut self.so_out_b, 1);
     }
+}
 
+impl<D: Dims> NnueOf<D> {
     #[inline]
     fn features_black(&self, indices: &PatternIndices) -> [u32; MAX_MASKS] {
         let mut f = [0u32; MAX_MASKS];
@@ -1044,7 +1222,9 @@ impl Nnue {
     pub fn prefetch_eval(&self, board: &Board) {
         crate::prefetch::l1(self.cache_slot(board).0);
     }
+}
 
+impl Nnue {
     /// Two siblings' values, the same as two `eval_from_indices` calls.
     pub fn eval_pair_from_indices(
         &self,
@@ -1077,7 +1257,9 @@ impl Nnue {
         sb.put(b.1.black, b.1.white, tb, vb);
         (va, vb)
     }
+}
 
+impl<D: Dims> NnueOf<D> {
     pub fn indexer(&self) -> &PatternIndexer {
         &self.indexer
     }
@@ -1086,6 +1268,13 @@ impl Nnue {
     /// `indices` must be `board`'s: the value is cached under the board alone.
     #[inline]
     pub fn eval_from_indices(&self, indices: &PatternIndices, board: &Board) -> f32 {
+        // The order network computes faster than eight threads share a cache line: 2-3% faster solves without it.
+        if !D::CACHED {
+            let stage = crate::linear::Linear::stage(board);
+            return self
+                .sq
+                .eval(self, indices, board.player(), stage, Self::mob_index(board));
+        }
         let (slot, tag) = self.cache_slot(board);
         if let Some(v) = slot.get(board.black, board.white, tag) {
             return v;
@@ -1103,7 +1292,9 @@ impl Nnue {
         slot.put(board.black, board.white, tag, v);
         v
     }
+}
 
+impl Nnue {
     pub fn eval(&self, board: &Board) -> f32 {
         let ix = self.indexer.init(board.black, board.white);
         self.eval_indices(board, &ix)
@@ -1187,12 +1378,16 @@ impl Nnue {
             unit,
         }
     }
+}
 
+impl<D: Dims> NnueOf<D> {
     #[inline]
     pub fn mob_index(board: &Board) -> usize {
         board.movable_count() as usize
     }
+}
 
+impl Nnue {
     fn ft_raw(&self, feats: &[u32; MAX_MASKS]) -> [f32; ACC_DIMS] {
         let mut raw = [0.0f32; ACC_DIMS];
         for &f in feats.iter().take(self.n_masks) {
@@ -1212,11 +1407,15 @@ impl Nnue {
         let (pa, _) = self.pa_forward(feats, stage);
         self.stack_forward(&acc, &pa, mob, so_stage(stage)).unit * SO_SCORE
     }
+}
 
+impl<D: Dims> NnueOf<D> {
     pub fn indices(&self, black: u64, white: u64) -> PatternIndices {
         self.indexer.init(black, white)
     }
+}
 
+impl Nnue {
     pub fn grad_black_into(
         &self,
         indices: &PatternIndices,
@@ -1521,7 +1720,9 @@ impl Nnue {
             }
         }
     }
+}
 
+impl<D: Dims> NnueOf<D> {
     #[inline]
     pub fn ix_apply(&self, ix: &mut PatternIndices, pos: Position, flipped: u64, mover: Color) {
         self.indexer.apply(ix, pos, flipped, mover);
@@ -1531,7 +1732,9 @@ impl Nnue {
     pub fn table_len(&self) -> usize {
         self.ft.len() + self.pa.len()
     }
+}
 
+impl Nnue {
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
         {
@@ -1577,7 +1780,9 @@ impl Nnue {
         }
         Ok(())
     }
+}
 
+impl<D: Dims> NnueOf<D> {
     pub fn load(&mut self, path: &std::path::Path) -> std::io::Result<()> {
         let mut r = std::io::BufReader::new(std::fs::File::open(path)?);
         self.read_from(&mut r)
@@ -1601,7 +1806,7 @@ impl Nnue {
         }
         let mut u = [0u8; 4];
         r.read_exact(&mut u)?;
-        if u32::from_le_bytes(u) as usize != ACC_DIMS {
+        if u32::from_le_bytes(u) as usize != D::ACC {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "accumulator width mismatch",
@@ -1633,7 +1838,7 @@ impl Nnue {
             *c = f32::from_le_bytes(u);
         }
         self.mpc_sigma = present.then(|| MpcSigma::from_array(coef));
-        if so_len != SO_LEN {
+        if so_len != D::SO_LEN {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "stacked read-out size mismatch",
@@ -1664,7 +1869,7 @@ impl Nnue {
     /// The network as the browser loads it: both feature tables on the web grid as i8, everything else as [`Nnue::write_to`] writes it.
     pub fn write_web(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         w.write_all(WEB_MAGIC)?;
-        for n in [ACC_DIMS, self.n_features, PA_BUCKETS, PA_DIMS, SO_LEN] {
+        for n in [D::ACC, self.n_features, D::PA_BUCKETS, D::PA, D::SO_LEN] {
             w.write_all(&(n as u32).to_le_bytes())?;
         }
         w.write_all(&u32::from(self.mpc_sigma.is_some()).to_le_bytes())?;
@@ -1672,10 +1877,10 @@ impl Nnue {
         for v in sigma.to_array() {
             w.write_all(&v.to_le_bytes())?;
         }
-        let (ft_steps, ft_q) = web_grid(&self.ft, ACC_DIMS);
+        let (ft_steps, ft_q) = web_grid(&self.ft, D::ACC);
         let (mut pa_steps, mut pa_q) = (Vec::new(), Vec::new());
-        for bucket in self.pa.chunks(self.n_features * PA_DIMS) {
-            let (s, q) = web_grid(bucket, PA_DIMS);
+        for bucket in self.pa.chunks(self.n_features * D::PA) {
+            let (s, q) = web_grid(bucket, D::PA);
             pa_steps.extend(s);
             pa_q.extend(q);
         }
@@ -1707,8 +1912,8 @@ impl Nnue {
     pub fn read_web(
         patterns: &'static [Pattern],
         r: &mut impl std::io::Read,
-    ) -> std::io::Result<Nnue> {
-        let mut nn = Nnue::with_tables(patterns, false);
+    ) -> std::io::Result<Self> {
+        let mut nn = Self::with_tables(patterns, false);
         let mut magic = [0u8; 8];
         r.read_exact(&mut magic)?;
         if &magic != WEB_MAGIC {
@@ -1728,11 +1933,11 @@ impl Nnue {
             |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
         let mut u = [0u8; 4];
         for (n, what) in [
-            (ACC_DIMS, "accumulator width mismatch"),
+            (D::ACC, "accumulator width mismatch"),
             (self.n_features, "n_features mismatch"),
-            (PA_BUCKETS, "phase bucket count mismatch"),
-            (PA_DIMS, "phase width mismatch"),
-            (SO_LEN, "stacked read-out size mismatch"),
+            (D::PA_BUCKETS, "phase bucket count mismatch"),
+            (D::PA, "phase width mismatch"),
+            (D::SO_LEN, "stacked read-out size mismatch"),
         ] {
             r.read_exact(&mut u)?;
             if u32::from_le_bytes(u) as usize != n {
@@ -1752,8 +1957,8 @@ impl Nnue {
         let present = u32::from_le_bytes(u) != 0;
         let coef = f32s(r, MpcSigma::LEN)?;
         self.mpc_sigma = present.then(|| MpcSigma::from_array(coef.try_into().unwrap()));
-        let ft_steps = f32s(r, ACC_DIMS)?;
-        let pa_steps = f32s(r, PA_BUCKETS * PA_DIMS)?;
+        let ft_steps = f32s(r, D::ACC)?;
+        let pa_steps = f32s(r, D::PA_BUCKETS * D::PA)?;
         // One row at a time, so the i8 tables never sit in memory beside the integer ones.
         let rows = |r: &mut dyn Read, steps: &[f32], n_rows: usize| -> std::io::Result<Vec<i16>> {
             let width = steps.len();
@@ -1770,8 +1975,8 @@ impl Nnue {
             Ok(out)
         };
         let ft_b = rows(r, &ft_steps, self.n_features)?;
-        let mut pa_b = Vec::with_capacity(PA_BUCKETS * self.n_features * PA_DIMS);
-        for steps in pa_steps.chunks(PA_DIMS) {
+        let mut pa_b = Vec::with_capacity(D::PA_BUCKETS * self.n_features * D::PA);
+        for steps in pa_steps.chunks(D::PA) {
             pa_b.extend(rows(r, steps, self.n_features)?);
         }
         for t in [

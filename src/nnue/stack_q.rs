@@ -1,7 +1,17 @@
 //! The stacked read-out in integers, the form the search runs.
 
+#[cfg(any(
+    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+    all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    )
+))]
+use super::{pa_bucket, ACC_DIMS};
 use super::{
-    pa_bucket, so_stage, Nnue, ACC_DIMS, H, PA_DIMS, SO_L1, SO_L2, SO_OUT_IN, SO_SKIP, SO_STAGES,
+    so_stage, Dims, MainDims, Nnue, NnueOf, Scratch, H, PA_DIMS, SO_L1, SO_L2, SO_OUT_IN, SO_SKIP,
+    SO_STAGES,
 };
 use crate::color::Color;
 use crate::pattern_index::{PatternIndices, MAX_MASKS};
@@ -13,10 +23,42 @@ const ROW_ONE: i32 = 512;
 /// A row lane is clamped at this before the product, one step short of `ROW_ONE` so the product of two clamped lanes fits a byte.
 const ROW_CLAMP: i16 = 510;
 /// `L1`'s input, padded to whole 16-byte groups plus one extra chunk of four so the mobility lane (index 256) has a home.
+#[cfg(any(
+    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+    all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    )
+))]
 const L1_IN: usize = SO_SKIP + 8;
+#[cfg(any(
+    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+    all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    )
+))]
 const L1_CHUNKS: usize = L1_IN / 4;
 /// `L2`'s input is `L1`'s output twice: squared and plain.
+#[cfg(any(
+    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+    all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    )
+))]
 const L2_IN: usize = SO_L1 * 2;
+#[cfg(any(
+    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+    all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    )
+))]
 const L2_CHUNKS: usize = L2_IN / 4;
 /// The stacked output's input: `L2` then the stack's own inputs.
 const OUT_IN: usize = SO_OUT_IN;
@@ -78,7 +120,7 @@ unsafe fn prefetch_row_x86(ft: *const i16, pa: *const i16, r: u32) {
     all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[repr(align(32))]
-struct Lanes<const N: usize>([i16; N]);
+struct Lanes<A>(A);
 
 /// Weights packed for `_mm256_madd_epi16` and `i32x4_dot_i16x8`: for input pair `p` and output `o`, `w[o][2p]` and `w[o][2p + 1]` sit at `(p * n_out + o) * 2`.
 #[cfg(any(
@@ -201,8 +243,7 @@ fn packed_index(out: usize, inp: usize, n_out: usize) -> usize {
     (inp / 4 * n_out + out) * 4 + inp % 4
 }
 
-#[derive(Default)]
-pub(super) struct StackQ {
+pub(super) struct StackQ<D: Dims> {
     /// Transformer rows per perspective, `[feature][ACC_DIMS]`, the White copy pre-swapped.
     ft_b: Vec<i16>,
     ft_w: Vec<i16>,
@@ -240,6 +281,46 @@ pub(super) struct StackQ {
     l2_pairs: Vec<i16>,
     /// Evaluations by board, shared by every thread; rebuilt with the weights.
     pub(super) cache: Vec<super::EvalSlot>,
+    dims: std::marker::PhantomData<D>,
+}
+
+impl<D: Dims> Default for StackQ<D> {
+    fn default() -> Self {
+        StackQ {
+            ft_b: Vec::new(),
+            ft_w: Vec::new(),
+            ft_bias: Vec::new(),
+            pa_b: Vec::new(),
+            pa_w: Vec::new(),
+            pa_bias: Vec::new(),
+            l1_w: Vec::new(),
+            l1_b: Vec::new(),
+            l2_w: Vec::new(),
+            l2_b: Vec::new(),
+            out_w: Vec::new(),
+            out_b: Vec::new(),
+            #[cfg(any(
+                all(
+                    target_arch = "x86_64",
+                    target_feature = "avx2",
+                    not(feature = "nnue-scalar")
+                ),
+                all(target_arch = "wasm32", target_feature = "simd128")
+            ))]
+            l1_pairs: Vec::new(),
+            #[cfg(any(
+                all(
+                    target_arch = "x86_64",
+                    target_feature = "avx2",
+                    not(feature = "nnue-scalar")
+                ),
+                all(target_arch = "wasm32", target_feature = "simd128")
+            ))]
+            l2_pairs: Vec::new(),
+            cache: Vec::new(),
+            dims: std::marker::PhantomData,
+        }
+    }
 }
 
 /// A transformer or phase weight as the integer rows hold it.
@@ -248,65 +329,78 @@ pub(super) fn row(v: f32) -> i16 {
     (v * ROW_ONE as f32).round().clamp(-32768.0, 32767.0) as i16
 }
 
-impl StackQ {
-    pub(super) fn build(net: &Nnue) -> StackQ {
+impl<D: Dims> StackQ<D> {
+    pub(super) fn build(net: &NnueOf<D>) -> Self {
         let rows = |t: &[f32]| -> Vec<i16> { t.iter().map(|&v| row(v)).collect() };
         StackQ::build_from_rows(net, rows(&net.ft), rows(&net.pa))
     }
 
     /// `ft_b` and `pa_b` are Black's transformer and phase rows already in [`row`] units; the rest comes from `net`.
-    pub(super) fn build_from_rows(net: &Nnue, ft_b: Vec<i16>, pa_b: Vec<i16>) -> StackQ {
+    pub(super) fn build_from_rows(net: &NnueOf<D>, ft_b: Vec<i16>, pa_b: Vec<i16>) -> Self {
+        const {
+            assert!(D::SKIP.is_multiple_of(16) && D::OUT_IN.is_multiple_of(16));
+            assert!(D::H.is_multiple_of(8) && D::PA.is_multiple_of(8));
+            assert!(D::L1.is_multiple_of(4) && D::L2.is_multiple_of(4));
+            assert!(size_of::<D::Acc<u8>>() == D::ACC && size_of::<D::Pa<u8>>() == D::PA);
+            assert!(size_of::<D::L1In<u8>>() == D::SKIP + 8 && size_of::<D::A1<u8>>() == 2 * D::L1);
+            assert!(size_of::<D::Out<u8>>() == D::OUT_IN);
+            assert!(size_of::<D::L1Out<u8>>() == D::L1 && size_of::<D::L2Out<u8>>() == D::L2);
+            assert!(size_of::<D::H8<u8>>() == D::H / 8 && size_of::<D::Pa8<u8>>() == D::PA / 8);
+            assert!(size_of::<D::L1Q<u8>>() == D::L1 / 4 && size_of::<D::L2Q<u8>>() == D::L2 / 4);
+        }
+        let (l1_in, l2_in, out_in) = (D::SKIP + 8, D::L1 * 2, D::OUT_IN);
+        let (l1_chunks, l2_chunks) = (l1_in / 4, l2_in / 4);
         let qi16 =
             |v: f32, scale: f32| -> i16 { (v * scale).round().clamp(-32768.0, 32767.0) as i16 };
 
         let ft_bias = net.ft_bias.iter().map(|&v| row(v)).collect();
         let pa_bias = net.pa_bias.iter().map(|&v| row(v)).collect();
 
-        let ft_w = net.indexer.swap_colors(&ft_b, &net.mask_off, ACC_DIMS);
+        let ft_w = net.indexer.swap_colors(&ft_b, &net.mask_off, D::ACC);
         let pa_w = pa_b
-            .chunks(net.n_features * PA_DIMS)
-            .flat_map(|bucket| net.indexer.swap_colors(bucket, &net.mask_off, PA_DIMS))
+            .chunks(net.n_features * D::PA)
+            .flat_map(|bucket| net.indexer.swap_colors(bucket, &net.mask_off, D::PA))
             .collect();
 
         let qi8 = |v: f32| -> i8 { (v * 64.0).round().clamp(-127.0, 127.0) as i8 };
-        let mut l1_w = vec![0i8; SO_STAGES * L1_CHUNKS * 4 * SO_L1];
-        let mut l1_b = vec![0i32; SO_STAGES * SO_L1];
-        let mut l2_w = vec![0i8; SO_STAGES * L2_CHUNKS * 4 * SO_L2];
-        let mut l2_b = vec![0i32; SO_STAGES * SO_L2];
+        let mut l1_w = vec![0i8; SO_STAGES * l1_chunks * 4 * D::L1];
+        let mut l1_b = vec![0i32; SO_STAGES * D::L1];
+        let mut l2_w = vec![0i8; SO_STAGES * l2_chunks * 4 * D::L2];
+        let mut l2_b = vec![0i32; SO_STAGES * D::L2];
         for st in 0..SO_STAGES {
-            let l1 = &mut l1_w[st * L1_CHUNKS * 4 * SO_L1..(st + 1) * L1_CHUNKS * 4 * SO_L1];
-            for o in 0..SO_L1 {
-                let row = &net.so_l1_w[(st * SO_L1 + o) * super::SO_L1_IN..];
+            let l1 = &mut l1_w[st * l1_chunks * 4 * D::L1..(st + 1) * l1_chunks * 4 * D::L1];
+            for o in 0..D::L1 {
+                let row = &net.so_l1_w[(st * D::L1 + o) * D::L1_IN..];
                 let mut sum = 0i32;
-                for k in 0..super::SO_L1_IN {
+                for k in 0..D::L1_IN {
                     let w = qi8(row[k]);
                     sum += w as i32;
-                    l1[packed_index(o, k, SO_L1)] = w;
+                    l1[packed_index(o, k, D::L1)] = w;
                 }
-                let b = (net.so_l1_b[st * SO_L1 + o] * (1 << 14) as f32).round() as i32;
-                l1_b[st * SO_L1 + o] = b + 128 * sum;
+                let b = (net.so_l1_b[st * D::L1 + o] * (1 << 14) as f32).round() as i32;
+                l1_b[st * D::L1 + o] = b + 128 * sum;
             }
-            let l2 = &mut l2_w[st * L2_CHUNKS * 4 * SO_L2..(st + 1) * L2_CHUNKS * 4 * SO_L2];
-            for o in 0..SO_L2 {
-                let row = &net.so_l2_w[(st * SO_L2 + o) * L2_IN..];
+            let l2 = &mut l2_w[st * l2_chunks * 4 * D::L2..(st + 1) * l2_chunks * 4 * D::L2];
+            for o in 0..D::L2 {
+                let row = &net.so_l2_w[(st * D::L2 + o) * l2_in..];
                 let mut sum = 0i32;
-                for k in 0..L2_IN {
+                for k in 0..l2_in {
                     let w = qi8(row[k]);
                     sum += w as i32;
-                    l2[packed_index(o, k, SO_L2)] = w;
+                    l2[packed_index(o, k, D::L2)] = w;
                 }
-                let b = (net.so_l2_b[st * SO_L2 + o] * (1 << 14) as f32).round() as i32;
-                l2_b[st * SO_L2 + o] = b + 128 * sum;
+                let b = (net.so_l2_b[st * D::L2 + o] * (1 << 14) as f32).round() as i32;
+                l2_b[st * D::L2 + o] = b + 128 * sum;
             }
         }
-        let mut out_w = vec![0i16; SO_STAGES * OUT_IN];
+        let mut out_w = vec![0i16; SO_STAGES * out_in];
         let mut out_b = vec![0i32; SO_STAGES];
         for st in 0..SO_STAGES {
             let mut sum = 0i32;
-            for k in 0..OUT_IN {
-                let w = qi16(net.so_out_w[st * OUT_IN + k], 4096.0);
+            for k in 0..out_in {
+                let w = qi16(net.so_out_w[st * out_in + k], 4096.0);
                 sum += w as i32;
-                out_w[st * OUT_IN + k] = w;
+                out_w[st * out_in + k] = w;
             }
             let b = (net.so_out_b[st] * (1u32 << 20) as f32).round() as i32;
             out_b[st] = b + 128 * sum;
@@ -321,12 +415,12 @@ impl StackQ {
             all(target_arch = "wasm32", target_feature = "simd128")
         ))]
         let (l1_pairs, l2_pairs) = {
-            let (n1, n2) = (L1_CHUNKS * 4 * SO_L1, L2_CHUNKS * 4 * SO_L2);
+            let (n1, n2) = (l1_chunks * 4 * D::L1, l2_chunks * 4 * D::L2);
             let mut a = Vec::with_capacity(SO_STAGES * n1);
             let mut b = Vec::with_capacity(SO_STAGES * n2);
             for st in 0..SO_STAGES {
-                a.extend(pair_pack(&l1_w[st * n1..(st + 1) * n1], SO_L1, L1_IN));
-                b.extend(pair_pack(&l2_w[st * n2..(st + 1) * n2], SO_L2, L2_IN));
+                a.extend(pair_pack(&l1_w[st * n1..(st + 1) * n1], D::L1, l1_in));
+                b.extend(pair_pack(&l2_w[st * n2..(st + 1) * n2], D::L2, l2_in));
             }
             (a, b)
         };
@@ -362,21 +456,26 @@ impl StackQ {
                 all(target_arch = "wasm32", target_feature = "simd128")
             ))]
             l2_pairs,
-            cache: (0..1usize << super::EVAL_CACHE_BITS)
-                .map(|_| super::EvalSlot::default())
-                .collect(),
+            cache: if D::CACHED {
+                (0..1usize << super::EVAL_CACHE_BITS)
+                    .map(|_| super::EvalSlot::default())
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            dims: std::marker::PhantomData,
         }
     }
 
     /// The rows for `player` to move: the transformer's, and the phase rows of `stage`'s bucket.
     #[inline(always)]
-    fn tables(&self, net: &Nnue, player: Color, stage: usize) -> (&[i16], &[i16]) {
+    fn tables(&self, net: &NnueOf<D>, player: Color, stage: usize) -> (&[i16], &[i16]) {
         let (ft, pa) = if player == Color::Black {
             (&self.ft_b, &self.pa_b)
         } else {
             (&self.ft_w, &self.pa_w)
         };
-        let base = pa_bucket(stage) * net.n_features * PA_DIMS;
+        let base = D::pa_bucket(stage) * net.n_features * D::PA;
         // `pa` holds every bucket's rows, so the start is inside it.
         (ft, unsafe { pa.get_unchecked(base..) })
     }
@@ -385,30 +484,60 @@ impl StackQ {
     #[inline]
     pub(super) fn eval(
         &self,
-        net: &Nnue,
+        net: &NnueOf<D>,
         indices: &PatternIndices,
         player: Color,
         stage: usize,
         mob: usize,
     ) -> f32 {
         let rows = net.features_black(indices);
+        D::read_out(net, &rows, player, stage, mob) as f32 / OUT_PER_DISC
+    }
+
+    /// [`Dims::read_out`] in the kernel that takes any width.
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[inline(always)]
+    pub(super) fn read_out_portable(
+        &self,
+        net: &NnueOf<D>,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
         let (ft, pa) = self.tables(net, player, stage);
         let st = so_stage(stage);
-        #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
-        let sum =
-            unsafe { self.eval_neon(ft.as_ptr(), pa.as_ptr(), &rows, net.n_masks, st, stage, mob) };
-        #[cfg(all(
-            target_arch = "x86_64",
-            target_feature = "avx2",
-            not(feature = "nnue-scalar")
-        ))]
-        let sum =
-            unsafe { self.eval_avx2(ft.as_ptr(), pa.as_ptr(), &rows, net.n_masks, st, stage, mob) };
-        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-        let sum = unsafe {
-            self.eval_simd128(ft.as_ptr(), pa.as_ptr(), &rows, net.n_masks, st, stage, mob)
-        };
-        #[cfg(not(any(
+        unsafe { self.eval_simd128(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
+    }
+
+    /// [`Dims::read_out`] in the kernel that takes any width.
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    #[cfg_attr(
+        any(
+            all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+            all(
+                target_arch = "x86_64",
+                target_feature = "avx2",
+                not(feature = "nnue-scalar")
+            )
+        ),
+        allow(dead_code)
+    )]
+    #[inline(always)]
+    pub(super) fn read_out_portable(
+        &self,
+        net: &NnueOf<D>,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        let (ft, pa) = self.tables(net, player, stage);
+        self.eval_scalar(ft, pa, rows, net.n_masks, so_stage(stage), stage, mob)
+    }
+
+    #[cfg_attr(
+        any(
             all(target_arch = "aarch64", not(feature = "nnue-scalar")),
             all(
                 target_arch = "x86_64",
@@ -416,9 +545,308 @@ impl StackQ {
                 not(feature = "nnue-scalar")
             ),
             all(target_arch = "wasm32", target_feature = "simd128")
-        )))]
-        let sum = self.eval_scalar(ft, pa, &rows, net.n_masks, st, stage, mob);
-        sum as f32 / OUT_PER_DISC
+        ),
+        allow(dead_code)
+    )]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn eval_scalar(
+        &self,
+        ft: &[i16],
+        pa: &[i16],
+        rows: &[u32; MAX_MASKS],
+        n: usize,
+        st: usize,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        let (acc_dims, l1_in, l2_in, out_in) = (D::ACC, D::SKIP + 8, D::L1 * 2, D::OUT_IN);
+        let mut acc: D::Acc<i32> = Scratch::splat(0);
+        let acc = acc.as_mut();
+        for (a, &b) in acc.iter_mut().zip(self.ft_bias.iter()) {
+            *a = b as i32;
+        }
+        for &r in rows.iter().take(n) {
+            let row = &ft[r as usize * acc_dims..(r as usize + 1) * acc_dims];
+            for (a, &v) in acc.iter_mut().zip(row) {
+                *a += v as i32;
+            }
+        }
+        let mut xin: D::L1In<i8> = Scratch::splat(0);
+        let xin = xin.as_mut();
+        for i in 0..D::H {
+            let lo = (acc[i] as i16).clamp(0, ROW_CLAMP) as i32;
+            let hi = (acc[i + D::H] as i16).min(ROW_CLAMP) as i32;
+            let p = ((lo << 5) * hi) >> 15;
+            xin[i] = (p.clamp(0, 255) - 128) as i8;
+        }
+        let bucket = D::pa_bucket(stage);
+        let mut pacc: D::Pa<i32> = Scratch::splat(0);
+        let pacc = pacc.as_mut();
+        for (a, &b) in pacc.iter_mut().zip(self.pa_bias[bucket * D::PA..].iter()) {
+            *a = b as i32;
+        }
+        for &r in rows.iter().take(n) {
+            let row = &pa[r as usize * D::PA..(r as usize + 1) * D::PA];
+            for (a, &v) in pacc.iter_mut().zip(row) {
+                *a += v as i32;
+            }
+        }
+        for j in 0..D::PA {
+            let v = (pacc[j] as i16).min(ROW_CLAMP) as i32;
+            let p = ((v.max(0) << 5) * v) >> 15;
+            xin[D::H + j] = (p.clamp(0, 255) - 128) as i8;
+        }
+        xin[D::SKIP] = mob_byte(mob);
+
+        let l1w = &self.l1_w[st * l1_in * D::L1..];
+        let mut a1: D::A1<i8> = Scratch::splat(0);
+        let a1 = a1.as_mut();
+        for o in 0..D::L1 {
+            let mut s = self.l1_b[st * D::L1 + o];
+            for k in 0..l1_in {
+                s += l1w[packed_index(o, k, D::L1)] as i32 * xin[k] as i32;
+            }
+            let s = s.clamp(-32768, 32767);
+            let sq = ((s * s) >> 15).min(32767) >> 5;
+            a1[o] = (sq.min(255) - 128) as i8;
+            a1[D::L1 + o] = ((s >> 6).clamp(0, 255) - 128) as i8;
+        }
+        let l2w = &self.l2_w[st * l2_in * D::L2..];
+        let mut xout: D::Out<i8> = Scratch::splat(0);
+        let xout = xout.as_mut();
+        for o in 0..D::L2 {
+            let mut s = self.l2_b[st * D::L2 + o];
+            for k in 0..l2_in {
+                s += l2w[packed_index(o, k, D::L2)] as i32 * a1[k] as i32;
+            }
+            let v = s.clamp(0, 255 << 6);
+            let sq = ((v * v) >> 15) >> 5;
+            xout[o] = (sq.min(255) - 128) as i8;
+        }
+        xout[D::L2..].copy_from_slice(&xin[..D::SKIP]);
+        let ow = &self.out_w[st * out_in..(st + 1) * out_in];
+        let mut sum = self.out_b[st];
+        for k in 0..out_in {
+            sum += ow[k] as i32 * xout[k] as i32;
+        }
+        sum
+    }
+
+    /// [`StackQ::eval_scalar`] in wasm SIMD: the same integers, eight lanes at a time, as the AVX2 kernel lays them out.
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    unsafe fn eval_simd128(
+        &self,
+        ft: *const i16,
+        pa: *const i16,
+        rows: &[u32; MAX_MASKS],
+        n: usize,
+        st: usize,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        use std::arch::wasm32::*;
+
+        /// Vectors of eight lanes from `n` rows onto `bias`, wrapping like the 16-bit lanes of the scalar sum.
+        #[inline(always)]
+        unsafe fn sum<A: Scratch<v128>>(
+            table: *const i16,
+            stride: usize,
+            bias: *const i16,
+            rows: &[u32; MAX_MASKS],
+            n: usize,
+        ) -> A {
+            let mut acc = A::splat(i16x8_splat(0));
+            for (r, a) in acc.as_mut().iter_mut().enumerate() {
+                *a = v128_load(bias.add(r * 8) as *const v128);
+            }
+            for m in 0..n {
+                let row = table.add(*rows.get_unchecked(m) as usize * stride);
+                for (r, a) in acc.as_mut().iter_mut().enumerate() {
+                    *a = i16x8_add(*a, v128_load(row.add(r * 8) as *const v128));
+                }
+            }
+            acc
+        }
+
+        let (l1_in, l2_in, out_in) = (D::SKIP + 8, D::L1 * 2, D::OUT_IN);
+        let clamp = i16x8_splat(ROW_CLAMP);
+        let (zero, top, shift) = (i16x8_splat(0), i16x8_splat(255), i16x8_splat(128));
+        // `((a << 5) * b) >> 15` widened to 32 bits (there is no high-half multiply), clamped to a byte and shifted by 128.
+        let byte = |a: v128, b: v128| {
+            let a = i16x8_shl(a, 5);
+            let p = i16x8_narrow_i32x4(
+                i32x4_shr(i32x4_extmul_low_i16x8(a, b), 15),
+                i32x4_shr(i32x4_extmul_high_i16x8(a, b), 15),
+            );
+            i16x8_sub(i16x8_min(i16x8_max(p, zero), top), shift)
+        };
+
+        let mut x = Lanes::<D::L1In<i16>>(Scratch::splat(0));
+        let x = x.0.as_mut();
+        let xp = x.as_mut_ptr() as *mut v128;
+        let lo: D::H8<v128> = sum(ft, D::ACC, self.ft_bias.as_ptr(), rows, n);
+        let hi: D::H8<v128> = sum(
+            ft.add(D::H),
+            D::ACC,
+            self.ft_bias.as_ptr().add(D::H),
+            rows,
+            n,
+        );
+        let (lo, hi) = (lo.as_ref(), hi.as_ref());
+        for r in 0..D::H / 8 {
+            let a = i16x8_min(i16x8_max(lo[r], zero), clamp);
+            v128_store(xp.add(r), byte(a, i16x8_min(hi[r], clamp)));
+        }
+        let pz: D::Pa8<v128> = sum(
+            pa,
+            D::PA,
+            self.pa_bias.as_ptr().add(D::pa_bucket(stage) * D::PA),
+            rows,
+            n,
+        );
+        for (r, &z) in pz.as_ref().iter().enumerate() {
+            let v = i16x8_min(z, clamp);
+            v128_store(xp.add(D::H / 8 + r), byte(i16x8_max(v, zero), v));
+        }
+        x[D::SKIP] = mob_byte(mob) as i16;
+
+        // `L1`: one input pair against four outputs per dot product.
+        let w1 = self.l1_pairs.as_ptr().add(st * l1_in * D::L1) as *const v128;
+        let b1 = self.l1_b.as_ptr().add(st * D::L1) as *const v128;
+        let mut acc1: D::L1Q<v128> = Scratch::splat(i32x4_splat(0));
+        let acc1 = acc1.as_mut();
+        for (g, a) in acc1.iter_mut().enumerate() {
+            *a = v128_load(b1.add(g));
+        }
+        let xi = x.as_ptr() as *const i32;
+        for p in 0..l1_in / 2 {
+            let xv = i32x4_splat(xi.add(p).read());
+            for (g, a) in acc1.iter_mut().enumerate() {
+                *a = i32x4_add(
+                    *a,
+                    i32x4_dot_i16x8(v128_load(w1.add(p * D::L1 / 4 + g)), xv),
+                );
+            }
+        }
+        let mut s1: D::L1Out<i32> = Scratch::splat(0);
+        let s1 = s1.as_mut();
+        for (g, a) in acc1.iter().enumerate() {
+            v128_store(s1.as_mut_ptr().add(g * 4) as *mut v128, *a);
+        }
+        let mut a1 = Lanes::<D::A1<i16>>(Scratch::splat(0));
+        let a1 = a1.0.as_mut();
+        for (o, &s) in s1.iter().enumerate() {
+            let s = s.clamp(-32768, 32767);
+            let sq = ((s * s) >> 15).min(32767) >> 5;
+            a1[o] = (sq.min(255) - 128) as i16;
+            a1[D::L1 + o] = ((s >> 6).clamp(0, 255) - 128) as i16;
+        }
+
+        // `L2`: four outputs per register.
+        let w2 = self.l2_pairs.as_ptr().add(st * l2_in * D::L2) as *const v128;
+        let b2 = self.l2_b.as_ptr().add(st * D::L2) as *const v128;
+        let mut acc2: D::L2Q<v128> = Scratch::splat(i32x4_splat(0));
+        let acc2 = acc2.as_mut();
+        for (j, a) in acc2.iter_mut().enumerate() {
+            *a = v128_load(b2.add(j));
+        }
+        let ai = a1.as_ptr() as *const i32;
+        for p in 0..l2_in / 2 {
+            let xv = i32x4_splat(ai.add(p).read());
+            for (j, a) in acc2.iter_mut().enumerate() {
+                *a = i32x4_add(
+                    *a,
+                    i32x4_dot_i16x8(v128_load(w2.add(p * D::L2 / 4 + j)), xv),
+                );
+            }
+        }
+        let mut s2: D::L2Out<i32> = Scratch::splat(0);
+        let s2 = s2.as_mut();
+        for (j, a) in acc2.iter().enumerate() {
+            v128_store(s2.as_mut_ptr().add(j * 4) as *mut v128, *a);
+        }
+        let mut xo = Lanes::<D::Out<i16>>(Scratch::splat(0));
+        let xo = xo.0.as_mut();
+        for (o, &s) in s2.iter().enumerate() {
+            let v = s.clamp(0, 255 << 6);
+            xo[o] = ((((v * v) >> 15) >> 5).min(255) - 128) as i16;
+        }
+        xo[D::L2..].copy_from_slice(&x[..D::SKIP]);
+
+        let ow = self.out_w.as_ptr().add(st * out_in) as *const v128;
+        let xq = xo.as_ptr() as *const v128;
+        let mut o = i32x4_splat(0);
+        for g in 0..out_in / 8 {
+            o = i32x4_add(
+                o,
+                i32x4_dot_i16x8(v128_load(ow.add(g)), v128_load(xq.add(g))),
+            );
+        }
+        i32x4_extract_lane::<0>(o)
+            + i32x4_extract_lane::<1>(o)
+            + i32x4_extract_lane::<2>(o)
+            + i32x4_extract_lane::<3>(o)
+            + self.out_b[st]
+    }
+}
+
+impl StackQ<MainDims> {
+    /// [`Dims::read_out`] in the target's own kernel, written for this width.
+    #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
+    #[inline(always)]
+    pub(super) fn read_out(
+        &self,
+        net: &Nnue,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        let (ft, pa) = self.tables(net, player, stage);
+        let st = so_stage(stage);
+        unsafe { self.eval_neon(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
+    }
+
+    /// [`Dims::read_out`] in the target's own kernel, written for this width.
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    ))]
+    #[inline(always)]
+    pub(super) fn read_out(
+        &self,
+        net: &Nnue,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        let (ft, pa) = self.tables(net, player, stage);
+        let st = so_stage(stage);
+        unsafe { self.eval_avx2(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
+    }
+
+    #[cfg(not(any(
+        all(target_arch = "aarch64", not(feature = "nnue-scalar")),
+        all(
+            target_arch = "x86_64",
+            target_feature = "avx2",
+            not(feature = "nnue-scalar")
+        )
+    )))]
+    #[inline(always)]
+    pub(super) fn read_out(
+        &self,
+        net: &Nnue,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        self.read_out_portable(net, rows, player, stage, mob)
     }
 
     /// Two siblings' scores: the same values as two [`StackQ::eval`] calls.
@@ -454,96 +882,6 @@ impl StackQ {
             self.eval(net, indices.0, player, stage, mob.0),
             self.eval(net, indices.1, player, stage, mob.1),
         )
-    }
-
-    #[cfg_attr(
-        any(
-            all(target_arch = "aarch64", not(feature = "nnue-scalar")),
-            all(
-                target_arch = "x86_64",
-                target_feature = "avx2",
-                not(feature = "nnue-scalar")
-            ),
-            all(target_arch = "wasm32", target_feature = "simd128")
-        ),
-        allow(dead_code)
-    )]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn eval_scalar(
-        &self,
-        ft: &[i16],
-        pa: &[i16],
-        rows: &[u32; MAX_MASKS],
-        n: usize,
-        st: usize,
-        stage: usize,
-        mob: usize,
-    ) -> i32 {
-        let mut acc = [0i32; ACC_DIMS];
-        for (a, &b) in acc.iter_mut().zip(self.ft_bias.iter()) {
-            *a = b as i32;
-        }
-        for &r in rows.iter().take(n) {
-            let row = &ft[r as usize * ACC_DIMS..(r as usize + 1) * ACC_DIMS];
-            for (a, &v) in acc.iter_mut().zip(row) {
-                *a += v as i32;
-            }
-        }
-        let mut xin = [0i8; L1_IN];
-        for i in 0..H {
-            let lo = (acc[i] as i16).clamp(0, ROW_CLAMP) as i32;
-            let hi = (acc[i + H] as i16).min(ROW_CLAMP) as i32;
-            let p = ((lo << 5) * hi) >> 15;
-            xin[i] = (p.clamp(0, 255) - 128) as i8;
-        }
-        let bucket = pa_bucket(stage);
-        let mut pacc = [0i32; PA_DIMS];
-        for (a, &b) in pacc.iter_mut().zip(self.pa_bias[bucket * PA_DIMS..].iter()) {
-            *a = b as i32;
-        }
-        for &r in rows.iter().take(n) {
-            let row = &pa[r as usize * PA_DIMS..(r as usize + 1) * PA_DIMS];
-            for (a, &v) in pacc.iter_mut().zip(row) {
-                *a += v as i32;
-            }
-        }
-        for j in 0..PA_DIMS {
-            let v = (pacc[j] as i16).min(ROW_CLAMP) as i32;
-            let p = ((v.max(0) << 5) * v) >> 15;
-            xin[H + j] = (p.clamp(0, 255) - 128) as i8;
-        }
-        xin[SO_SKIP] = mob_byte(mob);
-
-        let l1w = &self.l1_w[st * L1_CHUNKS * 4 * SO_L1..];
-        let mut a1 = [0i8; L2_IN];
-        for o in 0..SO_L1 {
-            let mut s = self.l1_b[st * SO_L1 + o];
-            for k in 0..L1_IN {
-                s += l1w[packed_index(o, k, SO_L1)] as i32 * xin[k] as i32;
-            }
-            let s = s.clamp(-32768, 32767);
-            let sq = ((s * s) >> 15).min(32767) >> 5;
-            a1[o] = (sq.min(255) - 128) as i8;
-            a1[SO_L1 + o] = ((s >> 6).clamp(0, 255) - 128) as i8;
-        }
-        let l2w = &self.l2_w[st * L2_CHUNKS * 4 * SO_L2..];
-        let mut xout = [0i8; OUT_IN];
-        for o in 0..SO_L2 {
-            let mut s = self.l2_b[st * SO_L2 + o];
-            for k in 0..L2_IN {
-                s += l2w[packed_index(o, k, SO_L2)] as i32 * a1[k] as i32;
-            }
-            let v = s.clamp(0, 255 << 6);
-            let sq = ((v * v) >> 15) >> 5;
-            xout[o] = (sq.min(255) - 128) as i8;
-        }
-        xout[SO_L2..].copy_from_slice(&xin[..SO_SKIP]);
-        let ow = &self.out_w[st * OUT_IN..(st + 1) * OUT_IN];
-        let mut sum = self.out_b[st];
-        for k in 0..OUT_IN {
-            sum += ow[k] as i32 * xout[k] as i32;
-        }
-        sum
     }
 
     /// [`StackQ::eval_scalar`] in AVX2: the same integers, sixteen lanes at a time.
@@ -604,7 +942,7 @@ impl StackQ {
             _mm256_sub_epi16(_mm256_min_epi16(_mm256_max_epi16(p, zero), top), shift)
         };
 
-        let mut x = Lanes::<L1_IN>([0; L1_IN]);
+        let mut x = Lanes([0i16; L1_IN]);
         let xp = x.0.as_mut_ptr() as *mut __m256i;
         let lo = sum128(ft, ACC_DIMS, self.ft_bias.as_ptr(), rows, n);
         let hi = sum128(ft.add(H), ACC_DIMS, self.ft_bias.as_ptr().add(H), rows, n);
@@ -655,7 +993,7 @@ impl StackQ {
             s1.as_mut_ptr().add(8) as *mut __m256i,
             _mm256_add_epi32(acc1[1], acc1[3]),
         );
-        let mut a1 = Lanes::<L2_IN>([0; L2_IN]);
+        let mut a1 = Lanes([0i16; L2_IN]);
         for (o, &s) in s1.iter().enumerate() {
             let s = s.clamp(-32768, 32767);
             let sq = ((s * s) >> 15).min(32767) >> 5;
@@ -684,7 +1022,7 @@ impl StackQ {
         for (j, a) in acc2.iter().enumerate() {
             _mm256_storeu_si256(s2.as_mut_ptr().add(j * 8) as *mut __m256i, *a);
         }
-        let mut xo = Lanes::<OUT_IN>([0; OUT_IN]);
+        let mut xo = Lanes([0i16; OUT_IN]);
         for (o, &s) in s2.iter().enumerate() {
             let v = s.clamp(0, 255 << 6);
             xo.0[o] = ((((v * v) >> 15) >> 5).min(255) - 128) as i16;
@@ -703,150 +1041,6 @@ impl StackQ {
         let h = _mm_add_epi32(h, _mm_shuffle_epi32::<0b01_00_11_10>(h));
         let h = _mm_add_epi32(h, _mm_shuffle_epi32::<0b10_11_00_01>(h));
         _mm_cvtsi128_si32(h) + self.out_b[st]
-    }
-
-    /// [`StackQ::eval_scalar`] in wasm SIMD: the same integers, eight lanes at a time, as the AVX2 kernel lays them out.
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    unsafe fn eval_simd128(
-        &self,
-        ft: *const i16,
-        pa: *const i16,
-        rows: &[u32; MAX_MASKS],
-        n: usize,
-        st: usize,
-        stage: usize,
-        mob: usize,
-    ) -> i32 {
-        use std::arch::wasm32::*;
-
-        /// `V` vectors of eight lanes from `n` rows onto `bias`, wrapping like the 16-bit lanes of the scalar sum.
-        #[inline(always)]
-        unsafe fn sum<const V: usize>(
-            table: *const i16,
-            stride: usize,
-            bias: *const i16,
-            rows: &[u32; MAX_MASKS],
-            n: usize,
-        ) -> [v128; V] {
-            let mut acc = [i16x8_splat(0); V];
-            for (r, a) in acc.iter_mut().enumerate() {
-                *a = v128_load(bias.add(r * 8) as *const v128);
-            }
-            for m in 0..n {
-                let row = table.add(*rows.get_unchecked(m) as usize * stride);
-                for (r, a) in acc.iter_mut().enumerate() {
-                    *a = i16x8_add(*a, v128_load(row.add(r * 8) as *const v128));
-                }
-            }
-            acc
-        }
-
-        let clamp = i16x8_splat(ROW_CLAMP);
-        let (zero, top, shift) = (i16x8_splat(0), i16x8_splat(255), i16x8_splat(128));
-        // `((a << 5) * b) >> 15` widened to 32 bits (there is no high-half multiply), clamped to a byte and shifted by 128.
-        let byte = |a: v128, b: v128| {
-            let a = i16x8_shl(a, 5);
-            let p = i16x8_narrow_i32x4(
-                i32x4_shr(i32x4_extmul_low_i16x8(a, b), 15),
-                i32x4_shr(i32x4_extmul_high_i16x8(a, b), 15),
-            );
-            i16x8_sub(i16x8_min(i16x8_max(p, zero), top), shift)
-        };
-
-        let mut x = Lanes::<L1_IN>([0; L1_IN]);
-        let xp = x.0.as_mut_ptr() as *mut v128;
-        let lo = sum::<{ H / 8 }>(ft, ACC_DIMS, self.ft_bias.as_ptr(), rows, n);
-        let hi = sum::<{ H / 8 }>(ft.add(H), ACC_DIMS, self.ft_bias.as_ptr().add(H), rows, n);
-        for r in 0..H / 8 {
-            let a = i16x8_min(i16x8_max(lo[r], zero), clamp);
-            v128_store(xp.add(r), byte(a, i16x8_min(hi[r], clamp)));
-        }
-        let pz = sum::<{ PA_DIMS / 8 }>(
-            pa,
-            PA_DIMS,
-            self.pa_bias.as_ptr().add(pa_bucket(stage) * PA_DIMS),
-            rows,
-            n,
-        );
-        for (r, &z) in pz.iter().enumerate() {
-            let v = i16x8_min(z, clamp);
-            v128_store(xp.add(H / 8 + r), byte(i16x8_max(v, zero), v));
-        }
-        x.0[SO_SKIP] = mob_byte(mob) as i16;
-
-        // `L1`: one input pair against four outputs per dot product.
-        let w1 = self.l1_pairs.as_ptr().add(st * L1_IN * SO_L1) as *const v128;
-        let b1 = self.l1_b.as_ptr().add(st * SO_L1) as *const v128;
-        let mut acc1 = [i32x4_splat(0); SO_L1 / 4];
-        for (g, a) in acc1.iter_mut().enumerate() {
-            *a = v128_load(b1.add(g));
-        }
-        let xi = x.0.as_ptr() as *const i32;
-        for p in 0..L1_IN / 2 {
-            let xv = i32x4_splat(xi.add(p).read());
-            for (g, a) in acc1.iter_mut().enumerate() {
-                *a = i32x4_add(
-                    *a,
-                    i32x4_dot_i16x8(v128_load(w1.add(p * SO_L1 / 4 + g)), xv),
-                );
-            }
-        }
-        let mut s1 = [0i32; SO_L1];
-        for (g, a) in acc1.iter().enumerate() {
-            v128_store(s1.as_mut_ptr().add(g * 4) as *mut v128, *a);
-        }
-        let mut a1 = Lanes::<L2_IN>([0; L2_IN]);
-        for (o, &s) in s1.iter().enumerate() {
-            let s = s.clamp(-32768, 32767);
-            let sq = ((s * s) >> 15).min(32767) >> 5;
-            a1.0[o] = (sq.min(255) - 128) as i16;
-            a1.0[SO_L1 + o] = ((s >> 6).clamp(0, 255) - 128) as i16;
-        }
-
-        // `L2`: sixteen registers of four outputs each.
-        let w2 = self.l2_pairs.as_ptr().add(st * L2_IN * SO_L2) as *const v128;
-        let b2 = self.l2_b.as_ptr().add(st * SO_L2) as *const v128;
-        let mut acc2 = [i32x4_splat(0); SO_L2 / 4];
-        for (j, a) in acc2.iter_mut().enumerate() {
-            *a = v128_load(b2.add(j));
-        }
-        let ai = a1.0.as_ptr() as *const i32;
-        for p in 0..L2_IN / 2 {
-            let xv = i32x4_splat(ai.add(p).read());
-            for (j, a) in acc2.iter_mut().enumerate() {
-                *a = i32x4_add(
-                    *a,
-                    i32x4_dot_i16x8(v128_load(w2.add(p * SO_L2 / 4 + j)), xv),
-                );
-            }
-        }
-        let mut s2 = [0i32; SO_L2];
-        for (j, a) in acc2.iter().enumerate() {
-            v128_store(s2.as_mut_ptr().add(j * 4) as *mut v128, *a);
-        }
-        let mut xo = Lanes::<OUT_IN>([0; OUT_IN]);
-        for (o, &s) in s2.iter().enumerate() {
-            let v = s.clamp(0, 255 << 6);
-            xo.0[o] = ((((v * v) >> 15) >> 5).min(255) - 128) as i16;
-        }
-        xo.0[SO_L2..].copy_from_slice(&x.0[..SO_SKIP]);
-
-        let ow = self.out_w.as_ptr().add(st * OUT_IN) as *const v128;
-        let xq = xo.0.as_ptr() as *const v128;
-        let mut o = i32x4_splat(0);
-        for g in 0..OUT_IN / 8 {
-            o = i32x4_add(
-                o,
-                i32x4_dot_i16x8(v128_load(ow.add(g)), v128_load(xq.add(g))),
-            );
-        }
-        i32x4_extract_lane::<0>(o)
-            + i32x4_extract_lane::<1>(o)
-            + i32x4_extract_lane::<2>(o)
-            + i32x4_extract_lane::<3>(o)
-            + self.out_b[st]
     }
 
     #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
