@@ -698,11 +698,10 @@ const PARITY_ODD_MASK: [u64; 16] = {
 
 /// The bytes the solver's table takes at `bits`.
 pub fn table_bytes(bits: u32) -> usize {
-    (1usize << bits) * std::mem::size_of::<HashEntry>()
+    (1usize << bits) * std::mem::size_of::<HashSlot>()
 }
 
 #[derive(Clone, Copy)]
-#[repr(C, align(32))]
 struct HashEntry {
     black: u64,
     white: u64,
@@ -712,22 +711,9 @@ struct HashEntry {
     best8: u8,
     flags: u8,
     date: u8,
-    _pad: [u8; 2],
 }
 
 impl HashEntry {
-    const EMPTY: HashEntry = HashEntry {
-        black: 0,
-        white: 0,
-        lower8: 0,
-        upper8: 0,
-        depth: 0,
-        best8: 0,
-        flags: 0,
-        date: 0,
-        _pad: [0; 2],
-    };
-
     #[inline]
     fn used(&self) -> bool {
         self.flags & 1 != 0
@@ -774,61 +760,62 @@ impl HashEntry {
     }
 }
 
-struct SpinLock(std::sync::atomic::AtomicBool);
+/// A `HashEntry` in three words, the boards mixed with the data word: a read that caught two writes matches no board.
+#[repr(align(32))]
+struct HashSlot([std::sync::atomic::AtomicU64; 3]);
 
-impl SpinLock {
-    const fn new() -> SpinLock {
-        SpinLock(std::sync::atomic::AtomicBool::new(false))
-    }
-
-    #[inline]
-    fn lock(&self) -> SpinGuard<'_> {
-        use std::sync::atomic::Ordering;
-        while self
-            .0
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            while self.0.load(Ordering::Relaxed) {
-                std::hint::spin_loop();
-            }
+impl HashSlot {
+    #[inline(always)]
+    fn load(&self) -> HashEntry {
+        use std::sync::atomic::Ordering::Relaxed;
+        let [a, b, d] = &self.0;
+        let d = d.load(Relaxed);
+        let [lower8, upper8, depth, best8, flags, date, ..] = d.to_le_bytes();
+        HashEntry {
+            black: a.load(Relaxed) ^ d,
+            white: b.load(Relaxed) ^ d.rotate_left(32),
+            lower8: lower8 as i8,
+            upper8: upper8 as i8,
+            depth,
+            best8,
+            flags,
+            date,
         }
-        SpinGuard(self)
+    }
+
+    #[inline(always)]
+    fn store(&self, e: HashEntry) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let d = u64::from_le_bytes([
+            e.lower8 as u8,
+            e.upper8 as u8,
+            e.depth,
+            e.best8,
+            e.flags,
+            e.date,
+            0,
+            0,
+        ]);
+        let [a, b, w] = &self.0;
+        a.store(e.black ^ d, Relaxed);
+        b.store(e.white ^ d.rotate_left(32), Relaxed);
+        w.store(d, Relaxed);
     }
 }
-
-struct SpinGuard<'a>(&'a SpinLock);
-
-impl Drop for SpinGuard<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        self.0 .0.store(false, std::sync::atomic::Ordering::Release);
-    }
-}
-
-const HASH_LOCK_STRIPES: usize = 4096;
 
 struct HashTable {
     mask: u64,
     date: std::sync::atomic::AtomicU8,
-    shared: std::sync::atomic::AtomicBool,
-    entries: std::cell::UnsafeCell<Vec<HashEntry>>,
-    locks: Vec<SpinLock>,
+    slots: Vec<HashSlot>,
 }
-
-unsafe impl Sync for HashTable {}
 
 impl HashTable {
     fn new(bit_size: u32) -> HashTable {
         let size = 1usize << bit_size;
-        let mut locks = Vec::with_capacity(HASH_LOCK_STRIPES);
-        locks.resize_with(HASH_LOCK_STRIPES, SpinLock::new);
         HashTable {
             mask: ((size >> 1) - 1) as u64,
             date: std::sync::atomic::AtomicU8::new(1),
-            shared: std::sync::atomic::AtomicBool::new(false),
-            entries: std::cell::UnsafeCell::new(zeroed_vec::<HashEntry>(size)),
-            locks,
+            slots: zeroed_vec::<HashSlot>(size),
         }
     }
 
@@ -837,71 +824,50 @@ impl HashTable {
         self.date.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn set_shared(&self, shared: bool) {
-        self.shared
-            .store(shared, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    #[inline]
-    fn is_shared(&self) -> bool {
-        self.shared.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    #[inline]
-    fn stripe(&self, hash: u64) -> &SpinLock {
-        &self.locks[(hash as usize) & (HASH_LOCK_STRIPES - 1)]
-    }
-
-    #[inline]
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn slots(&self) -> &mut Vec<HashEntry> {
-        &mut *self.entries.get()
+    #[inline(always)]
+    fn pair(&self, hash: u64) -> (&HashSlot, &HashSlot) {
+        let base = ((hash & self.mask) as usize) << 1;
+        debug_assert!(base + 1 < self.slots.len());
+        unsafe {
+            (
+                self.slots.get_unchecked(base),
+                self.slots.get_unchecked(base + 1),
+            )
+        }
     }
 
     #[inline(always)]
     fn prefetch(&self, hash: u64) {
-        let base = ((hash & self.mask) as usize) << 1;
-        prefetch(unsafe { (*self.entries.get()).as_ptr().add(base) });
+        prefetch(self.pair(hash).0);
     }
 
     fn wipe(&mut self, threads: usize) {
-        let entries = self.entries.get_mut();
+        let clear = |slots: &mut [HashSlot]| {
+            for w in slots.iter_mut().flat_map(|s| s.0.iter_mut()) {
+                *w.get_mut() = 0;
+            }
+        };
         if threads <= 1 {
-            entries.fill(HashEntry::EMPTY);
+            clear(&mut self.slots);
             return;
         }
-        let chunk = entries.len().div_ceil(threads);
+        let chunk = self.slots.len().div_ceil(threads);
         std::thread::scope(|scope| {
-            for slice in entries.chunks_mut(chunk) {
-                scope.spawn(|| slice.fill(HashEntry::EMPTY));
+            for slots in self.slots.chunks_mut(chunk) {
+                scope.spawn(move || clear(slots));
             }
         });
     }
 
     #[inline]
     fn get(&self, board: &Board, hash: u64) -> Option<HashEntry> {
-        let base = ((hash & self.mask) as usize) << 1;
-        let e = unsafe { self.slots() };
-        let (e0, e1) = unsafe { (*e.get_unchecked(base), *e.get_unchecked(base + 1)) };
-        let hit = if e0.matches(board) {
-            e0
-        } else if e1.matches(board) {
-            e1
-        } else {
-            return None;
-        };
-        if !self.is_shared() {
-            return Some(hit);
+        let (s0, s1) = self.pair(hash);
+        let e0 = s0.load();
+        if e0.matches(board) {
+            return Some(e0);
         }
-        let _guard = self.stripe(hash).lock();
-        let e = unsafe { self.slots() };
-        if e[base].matches(board) {
-            return Some(e[base]);
-        }
-        if e[base + 1].matches(board) {
-            return Some(e[base + 1]);
-        }
-        None
+        let e1 = s1.load();
+        e1.matches(board).then_some(e1)
     }
 
     fn update(
@@ -915,55 +881,48 @@ impl HashTable {
     ) {
         let best8 = best.map_or(255, |p| p.index());
         let now = self.date();
-        let base = ((hash & self.mask) as usize) << 1;
-        let _guard = self.is_shared().then(|| self.stripe(hash).lock());
-        let entries = unsafe { self.slots() };
-        let slot = if entries[base].matches(board) {
-            base
-        } else if entries[base + 1].matches(board) {
-            base + 1
+        let (s0, s1) = self.pair(hash);
+        let (e0, e1) = (s0.load(), s1.load());
+        let fresh = HashEntry {
+            black: board.black,
+            white: board.white,
+            lower8: if value > alpha { value as i8 } else { i8::MIN },
+            upper8: if value < beta { value as i8 } else { i8::MAX },
+            depth: board.empty_count(),
+            best8,
+            flags: 1 | ((board.player as u8) << 1),
+            date: now,
+        };
+        let (slot, mut e) = if e0.matches(board) {
+            (s0, e0)
+        } else if e1.matches(board) {
+            (s1, e1)
         } else {
-            let victim = if entries[base].depth <= entries[base + 1].depth {
-                base
+            let (victim, old) = if e0.depth <= e1.depth {
+                (s0, e0)
             } else {
-                base + 1
+                (s1, e1)
             };
-            let entry = &mut entries[victim];
-            if !entry.used() || entry.depth <= board.empty_count() {
-                *entry = HashEntry {
-                    black: board.black,
-                    white: board.white,
-                    lower8: if value > alpha { value as i8 } else { i8::MIN },
-                    upper8: if value < beta { value as i8 } else { i8::MAX },
-                    depth: board.empty_count(),
-                    best8,
-                    flags: 1 | ((board.player as u8) << 1),
-                    date: self.date(),
-                    _pad: [0; 2],
-                };
+            if !old.used() || old.depth <= board.empty_count() {
+                victim.store(fresh);
             }
             return;
         };
-        let entry = &mut entries[slot];
-        if entry.is_seed(now) {
-            entry.lower8 = if value > alpha { value as i8 } else { i8::MIN };
-            entry.upper8 = if value < beta { value as i8 } else { i8::MAX };
-            entry.depth = board.empty_count();
-            entry.flags = 1 | ((board.player as u8) << 1);
-            entry.best8 = best8;
-            entry.date = now;
+        if e.is_seed(now) {
+            slot.store(fresh);
             return;
         }
-        if value < beta && (value as i8) < entry.upper8 {
-            entry.upper8 = value as i8;
+        if value < beta && (value as i8) < e.upper8 {
+            e.upper8 = value as i8;
         }
-        if value > alpha && (value as i8) > entry.lower8 {
-            entry.lower8 = value as i8;
+        if value > alpha && (value as i8) > e.lower8 {
+            e.lower8 = value as i8;
         }
         if best8 != 255 {
-            entry.best8 = best8;
+            e.best8 = best8;
         }
-        entry.date = now;
+        e.date = now;
+        slot.store(e);
     }
 
     fn demote_to_seed_shared(&self) {
@@ -990,30 +949,28 @@ impl HashTable {
         upper8: i8,
         best: Option<Position>,
     ) {
-        let base = ((hash & self.mask) as usize) << 1;
         let now = self.date();
-        let _guard = self.stripe(hash).lock();
-        let entries = unsafe { self.slots() };
-        let slot = if entries[base].matches(board) {
-            base
-        } else if entries[base + 1].matches(board) {
-            base + 1
-        } else if !entries[base].used() {
-            base
-        } else if !entries[base + 1].used() {
-            base + 1
-        } else if entries[base].is_seed(now) && entries[base].depth <= depth {
-            base
-        } else if entries[base + 1].is_seed(now) && entries[base + 1].depth <= depth {
-            base + 1
+        let (s0, s1) = self.pair(hash);
+        let (e0, e1) = (s0.load(), s1.load());
+        let (slot, old) = if e0.matches(board) {
+            (s0, e0)
+        } else if e1.matches(board) {
+            (s1, e1)
+        } else if !e0.used() {
+            (s0, e0)
+        } else if !e1.used() {
+            (s1, e1)
+        } else if e0.is_seed(now) && e0.depth <= depth {
+            (s0, e0)
+        } else if e1.is_seed(now) && e1.depth <= depth {
+            (s1, e1)
         } else {
             return; // never evict a real entry for a seed
         };
-        let entry = &mut entries[slot];
-        if entry.used() && !entry.is_seed(now) {
+        if old.used() && !old.is_seed(now) {
             return;
         }
-        *entry = HashEntry {
+        slot.store(HashEntry {
             black: board.black,
             white: board.white,
             lower8,
@@ -1021,9 +978,8 @@ impl HashTable {
             depth,
             best8: best.map_or(255, |p| p.index()),
             flags: 1 | ((board.player as u8) << 1) | 4,
-            date: self.date(),
-            _pad: [0; 2],
-        };
+            date: now,
+        });
     }
 }
 
@@ -1127,7 +1083,8 @@ fn cache_store(
     }
 }
 
-fn zeroed_vec<T: Copy>(len: usize) -> Vec<T> {
+/// `T` must be valid as all zeros.
+fn zeroed_vec<T>(len: usize) -> Vec<T> {
     let layout = std::alloc::Layout::array::<T>(len).expect("table size overflow");
     unsafe {
         let p = std::alloc::alloc_zeroed(layout) as *mut T;
@@ -1399,8 +1356,6 @@ impl Solver {
                 nodes: r.nodes,
             };
         }
-
-        self.hash_table.set_shared(self.threads > 1);
 
         let t_clear = crate::time::Instant::now();
         let budget_arc = self.ensure_budget(self.threads - 1);
@@ -3895,6 +3850,33 @@ fn corner_stability_bb(bb: u64) -> i32 {
 mod tests {
     use super::*;
     use crate::board::Board;
+
+    #[test]
+    fn concurrent_table_writes_never_give_a_board_another_boards_bounds() {
+        let table = HashTable::new(1);
+        let boards: Vec<(Board, i32)> = (0..4u64)
+            .map(|k| {
+                let mut b = Board::new();
+                b.black = 0x8_1000_0000 ^ (k << 40);
+                (b, 2 * k as i32 - 3)
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            for t in 0..4 {
+                let (table, boards) = (&table, &boards);
+                scope.spawn(move || {
+                    for n in 0..200_000usize {
+                        let (b, v) = &boards[(n * 7 + t) % boards.len()];
+                        table.update(b, 0, -64, 64, *v, None);
+                        let (b, v) = &boards[(n + t) % boards.len()];
+                        if let Some(e) = table.get(b, 0) {
+                            assert_eq!((e.lower(), e.upper()), (*v, *v));
+                        }
+                    }
+                });
+            }
+        });
+    }
 
     #[test]
     fn the_solved_move_reaches_the_solved_value() {
