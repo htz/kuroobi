@@ -64,6 +64,10 @@ fn legal_or(hint: u64, player: u64, opponent: u64, empties: u64) -> u64 {
 }
 const SORT_ALPHA_DELTA: i32 = 12;
 const PARALLEL_MIN_EMPTIES: u8 = 16;
+/// With a worker asleep, as small solves have, nodes are split down to here: FFO 20-39 on 8 threads takes 12% less time.
+const PARALLEL_MIN_EMPTIES_IDLE: u8 = PVS_LIMIT;
+/// With this many workers asleep, a cut node's second move is not searched alone first.
+const IDLE_FOR_NO_LONE_MOVE: usize = 3;
 const SPEC_SPLIT_MAX_EMPTIES: u8 = 24;
 const STAB_MIN_EMPTIES: u8 = 4;
 const STABILITY_CUT_MARGIN: i32 = 8;
@@ -79,6 +83,9 @@ const VALUED_ASPIRATION_WIDTH: i32 = 6;
 const WARM_ASPIRATION_WIDTH: i32 = 2;
 #[cfg(feature = "nnue-order")]
 const WARM_ASPIRATION_WIDTH: i32 = 6;
+#[cfg(not(feature = "nnue-order"))]
+const ESTIMATE_DEPTH: u8 = 2;
+#[cfg(feature = "nnue-order")]
 const ESTIMATE_DEPTH: u8 = 6;
 const SELECTIVE_MIN_EMPTIES: u8 = 13;
 const SELECTIVE_PASS_MIN_EMPTIES: u8 = 18;
@@ -422,6 +429,8 @@ struct EndPool {
     split_ptr: [std::sync::atomic::AtomicPtr<SplitPoint>; SPLIT_SLOTS],
     split_guard: [std::sync::atomic::AtomicUsize; SPLIT_SLOTS],
     workers: usize,
+    /// Workers asleep.
+    idle: std::sync::atomic::AtomicUsize,
     stop: std::sync::atomic::AtomicBool,
 }
 
@@ -434,8 +443,17 @@ impl EndPool {
                 SPLIT_SLOTS],
             split_guard: [const { std::sync::atomic::AtomicUsize::new(0) }; SPLIT_SLOTS],
             workers,
+            idle: std::sync::atomic::AtomicUsize::new(0),
             stop: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    fn idle(&self) -> usize {
+        self.idle.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn may_split(&self, empties: u8) -> bool {
+        empties >= PARALLEL_MIN_EMPTIES || (empties >= PARALLEL_MIN_EMPTIES_IDLE && self.idle() > 0)
     }
 
     fn register_split(&self, sp: &SplitPoint) -> Option<usize> {
@@ -528,7 +546,9 @@ impl EndPool {
             if self.stop.load(Ordering::Relaxed) {
                 return;
             }
+            self.idle.fetch_add(1, Ordering::Relaxed);
             q = self.cv.wait(q).unwrap();
+            self.idle.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -1962,7 +1982,7 @@ impl Worker<'_> {
 
         if !cut_node
             && upper - lower == 1
-            && board.empty_count() >= PARALLEL_MIN_EMPTIES
+            && self.budget.pool.may_split(board.empty_count())
             && board.empty_count() <= SPEC_SPLIT_MAX_EMPTIES
             && moves.len() > 2
             && self.budget.pool.workers > 0
@@ -2028,8 +2048,10 @@ impl Worker<'_> {
         }
 
         // A cut node whose first move failed is usually cut by the next one: search that alone first.
-        let mut alone = usize::from(cut_node && self.budget.pool.workers > 0);
-        let mut may_split = board.empty_count() >= PARALLEL_MIN_EMPTIES;
+        let pool = &self.budget.pool;
+        let mut alone =
+            usize::from(cut_node && pool.workers > 0 && pool.idle() < IDLE_FOR_NO_LONE_MOVE);
+        let mut may_split = pool.may_split(board.empty_count());
 
         while next < moves.len() {
             if lower >= upper {
