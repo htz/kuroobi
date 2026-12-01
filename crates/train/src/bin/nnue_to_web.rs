@@ -1,5 +1,5 @@
 //! Writes a trained NNUE as the web model the browser loads: `nnue_to_web IN.bin OUT.bin`.
-//! `nnue_to_web --order IN.bin OUT.bin` (built with `--features order-nnue`) writes the order network, `order.bin`.
+//! `nnue_to_web --order IN.bin OUT.bin` (built with `--features order-nnue`) writes the order network, `endgame.bin`.
 
 use std::path::Path;
 use std::process::ExitCode;

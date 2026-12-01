@@ -13,25 +13,25 @@ scripts/engine.sh   # builds both kuroobi_ai.wasm; puts them and model/*.bin in 
 npm run dev
 ```
 
-The model the site serves is two files kept in git, both `nnue_to_web`'s output: `model/nnue.bin`, the network
-(`cargo run -p train --release --features nnue-web --bin nnue_to_web IN.bin OUT.bin`), and `model/order.bin`,
+The model the site serves is two files kept in git, both `nnue_to_web`'s output: `model/eval.bin`, the network
+(`cargo run -p train --release --features nnue-web --bin nnue_to_web IN.bin OUT.bin`), and `model/endgame.bin`,
 the far smaller network that orders the solve at 20 empties and below, trained apart
 (`cargo run -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web -- --order IN.bin OUT.bin`).
 `public/engine/` is generated and stays out of git.
 
-`order.bin` is trained on positions of 14-22 empties only (stages 38-46), starting from `model/nnue.bin`'s
+`endgame.bin` is trained on positions of 14-22 empties only (stages 38-46), starting from `model/eval.bin`'s
 tables, and the epoch kept is the best mean error over those stages. From the repository root, with training
 records as `<file.rec>` and held-out ones as `<val.rec>`:
 
 ```sh
 cargo build -p train --release --features order-nnue
-target/release/nnue_train --order --init-from-web web/model/nnue.bin --select-stages 38-46 \
+target/release/nnue_train --order --init-from-web web/model/eval.bin --select-stages 38-46 \
   --gpu --interleave --epochs 20 --adam --minibatch 65536 --lr 0.005 --wd 0.01 --sym-train --factor-heads \
   --cosine --lookahead --max-examples 100000000 --min-ply 38 --max-ply 46 \
   --drop-random --search-value-to-ply 32 \
   --val <val.rec> --val-cap 250000 --val-by-stage --threads 8 --out order-f32.bin <file.rec>...
 cargo build -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web
-target/release/nnue_to_web --order order-f32.bin web/model/order.bin
+target/release/nnue_to_web --order order-f32.bin web/model/endgame.bin
 ```
 
 ## Notes
@@ -47,7 +47,7 @@ deploys from `main`, and only from there, the site and the model each only when 
 
 - `deploy-site.yml` (pages, scripts, the wasm; `web/` other than `model/`, `crates/web`, the engine's `src/`)
   builds the site and uploads it.
-- `deploy-model.yml` (`model/`) uploads `nnue.bin` and `order.bin` and points `engine/model.json` at them.
+- `deploy-model.yml` (`model/`) uploads `eval.bin` and `endgame.bin` and points `engine/model.json` at them.
 
 Both assume a role through GitHub's OIDC and read the repository variables `AWS_REGION`,
 `AWS_DEPLOY_ROLE_ARN`, `KUROOBI_WEB_BUCKET` and `KUROOBI_WEB_DISTRIBUTION_ID`.

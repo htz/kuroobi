@@ -15,5 +15,5 @@ default = ["gpu"]
 gpu = ["kuroobi/gpu"]
 # Trains and writes Kuroobi for web's smaller network.
 nnue-web = ["kuroobi/nnue-web"]
-# `nnue_to_web --order` writes the network that orders the solve's last plies (`order.bin`).
+# `nnue_to_web --order` writes the network that orders the solve's last plies (`endgame.bin`).
 order-nnue = ["kuroobi/order-nnue"]

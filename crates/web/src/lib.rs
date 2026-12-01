@@ -63,7 +63,7 @@ pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
     drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
 }
 
-/// Reads the web model (`nnue.bin`) and the order network (`order.bin`, both `nnue_to_web`'s output;
+/// Reads the web model (`eval.bin`) and the order network (`endgame.bin`, both `nnue_to_web`'s output;
 /// `order_len` 0 orders the whole solve with the model) and makes the engine ready to search on
 /// `threads` threads (1 without wasm threads); 0 when it worked.
 ///
