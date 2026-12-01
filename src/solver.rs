@@ -74,6 +74,7 @@ const NULL_WINDOW_BITS: u32 = 14;
 
 /// The exact pass opens one notch around the warm-up score: a wide window lets a wrong first move be searched exactly.
 const EXACT_ASPIRATION_WIDTH: i32 = 1;
+const VALUED_ASPIRATION_WIDTH: i32 = 6;
 #[cfg(not(feature = "nnue-order"))]
 const WARM_ASPIRATION_WIDTH: i32 = 2;
 #[cfg(feature = "nnue-order")]
@@ -87,7 +88,6 @@ const SELECTIVE_LADDER: [f32; 3] = [1.2, 2.4, 3.6];
 const SELECTIVE_LADDER: [f32; 3] = [0.6, 1.1, 1.8];
 /// Rungs at least this confident are what a cut solve falls back to.
 const WARM_FALLBACK_T: f32 = SELECTIVE_LADDER[2];
-#[cfg(feature = "nnue-order")]
 const SELECTIVE_GATE_OFFSET: f32 = 4.0;
 /// Positions with fewer empties are searched without cuts on every rung, so their bounds hold on the next ones.
 const SEED_MIN_EMPTIES: u8 = if PVS_LIMIT > SELECTIVE_MIN_EMPTIES {
@@ -543,21 +543,29 @@ impl EndPool {
 #[derive(Clone, Copy)]
 struct Selectivity {
     t: f32,
-    #[cfg(feature = "nnue-order")]
     deep_root: bool,
+    /// The warm-up's cut fails high only; a solve that answers with its value cuts both ways, which strays less.
+    one_sided: bool,
 }
 
 impl Selectivity {
-    #[cfg_attr(not(feature = "nnue-order"), allow(unused_variables))]
-    fn new(t: f32, root: &Board) -> Selectivity {
+    /// For a solve whose value is the answer.
+    fn valued(t: f32, root: &Board) -> Selectivity {
         Selectivity {
             t,
-            #[cfg(feature = "nnue-order")]
             deep_root: root.empty_count() >= 25,
+            one_sided: false,
         }
     }
 
-    #[cfg(feature = "nnue-order")]
+    /// For the warm-up of an exact solve.
+    fn warm(t: f32, root: &Board) -> Selectivity {
+        Selectivity {
+            one_sided: cfg!(not(feature = "nnue-order")),
+            ..Selectivity::valued(t, root)
+        }
+    }
+
     fn probe_depth(self, empties: u8) -> u8 {
         match (self.deep_root, empties >= 20) {
             (false, _) => 3,
@@ -567,7 +575,6 @@ impl Selectivity {
     }
 }
 
-#[cfg(feature = "nnue-order")]
 fn selective_sigma(empties: u8, pc: u8) -> f32 {
     let e = (empties as f32).clamp(14.0, 30.0);
     let p = (pc as f32).clamp(2.0, 10.0);
@@ -1445,8 +1452,8 @@ impl Solver {
             let mut b = *board;
             if let (Some(t), Some(e)) = (self.only_rung, ev) {
                 let guess = self.center.unwrap_or_else(|| w.estimate_score(board, e));
-                w.selective = Some(Selectivity::new(t, board));
-                let width = self.center_width.unwrap_or(WARM_ASPIRATION_WIDTH);
+                w.selective = Some(Selectivity::valued(t, board));
+                let width = self.center_width.unwrap_or(VALUED_ASPIRATION_WIDTH);
                 let s = w.aspiration_width(&mut b, guess, width, ev);
                 w.selective = None;
                 w.tt.demote_to_seed_shared();
@@ -1459,7 +1466,7 @@ impl Solver {
             {
                 let mut guess = w.estimate_score(board, e);
                 for t in SELECTIVE_LADDER {
-                    w.selective = Some(Selectivity::new(t, board));
+                    w.selective = Some(Selectivity::warm(t, board));
                     let mut sb = *board;
                     let s = w.aspiration_width(&mut sb, guess, WARM_ASPIRATION_WIDTH, ev);
                     w.selective = None;
@@ -3361,12 +3368,29 @@ impl Worker<'_> {
         (v, 2)
     }
 
-    /// A one-sided cut: the node is taken to fail high when a two-ply value clears the window by the model's margin.
-    #[cfg(not(feature = "nnue-order"))]
     fn selective_cut(
         &mut self,
         board: &Board,
-        _hash: u64,
+        hash: u64,
+        ev: &OrderEval,
+        sel: Selectivity,
+        lower: i32,
+        upper: i32,
+        cut_node: bool,
+    ) -> Option<i32> {
+        #[cfg(not(feature = "nnue-order"))]
+        if sel.one_sided {
+            return self.one_sided_cut(board, ev, sel, lower, upper, cut_node);
+        }
+        let _ = (cut_node, sel.one_sided);
+        self.two_sided_cut(board, hash, ev, sel, lower, upper)
+    }
+
+    /// The node is taken to fail high when a two-ply value clears the window by the model's margin.
+    #[cfg(not(feature = "nnue-order"))]
+    fn one_sided_cut(
+        &mut self,
+        board: &Board,
         ev: &OrderEval,
         sel: Selectivity,
         lower: i32,
@@ -3410,8 +3434,7 @@ impl Worker<'_> {
         (v >= goal).then_some(upper)
     }
 
-    #[cfg(feature = "nnue-order")]
-    fn selective_cut(
+    fn two_sided_cut(
         &mut self,
         board: &Board,
         hash: u64,
@@ -3419,7 +3442,6 @@ impl Worker<'_> {
         sel: Selectivity,
         lower: i32,
         upper: i32,
-        _cut_node: bool,
     ) -> Option<i32> {
         let empties = board.empty_count();
         let pd = sel.probe_depth(empties);
