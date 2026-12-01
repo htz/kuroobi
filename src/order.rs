@@ -84,7 +84,7 @@ mod nnue_order {
     #[cfg(feature = "order-nnue")]
     pub const ORDER_NNUE_MAX_EMPTIES: u8 = 20;
 
-    /// The NNUE standing in for the linear evaluator, for builds that ship one model.
+    /// The NNUE standing in for the endgame network, for builds that ship one model.
     pub struct OrderEval {
         nn: Arc<Nnue>,
         #[cfg(feature = "order-nnue")]

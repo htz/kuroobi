@@ -154,7 +154,7 @@ fn gather_rank(x: u64, r: u32) -> u8 {
     (((x >> r) & RANK0).wrapping_mul(GATHER_MAGIC) >> 56) as u8
 }
 
-/// Corners come from the rank lookups, so only the six inner bits are spread.
+/// Corners come from the file lookups, so only the six inner bits are spread.
 #[inline]
 fn scatter_inner(mask: u8, r: u32) -> u64 {
     ((mask as u64 & 0x7e).wrapping_mul(0x0000_0408_1020_4080) & 0x0001_0101_0101_0100) << r

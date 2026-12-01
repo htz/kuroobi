@@ -423,7 +423,7 @@ const SPLIT_SLOTS: usize = 32;
 const OWNER_POLL: std::time::Duration = std::time::Duration::from_micros(200);
 
 struct EndPool {
-    /// Guards the sleep: a split is published under it so a worker about to wait cannot miss it.
+    /// Guards the sleep: workers wait under it, and whoever publishes a split takes it before waking them.
     sleep: std::sync::Mutex<()>,
     cv: std::sync::Condvar,
     split_ptr: [std::sync::atomic::AtomicPtr<SplitPoint>; SPLIT_SLOTS],
@@ -1269,7 +1269,7 @@ impl Solver {
         r
     }
 
-    /// `solve_selective_around` with a first window of `width` either side instead of the warm-up's.
+    /// `solve_selective_around` with a first window of `width` either side instead of `VALUED_ASPIRATION_WIDTH`.
     pub fn solve_selective_around_width(
         &mut self,
         board: &Board,

@@ -51,7 +51,7 @@ enum Node {
 struct Expr {
     node: Node,
     ty: Ty,
-    /// Byte range in the formula text, to quote a condition as its owner wrote it.
+    /// Byte range in the formula text.
     span: (usize, usize),
 }
 

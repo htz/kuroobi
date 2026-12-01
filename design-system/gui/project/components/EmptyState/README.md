@@ -12,7 +12,7 @@ Guidance shown when an entire screen is empty. Places a heading, a description a
 
 ## Rules
 - Fills the remaining space with `flex: 1` and centres the content. Outer padding `sp-5`, spacing between parts `sp-5`.
-- Without `visual`: vertical stack, centred, max width 420px, actions below the description. If `visual` is omitted, the app icon is inserted at 64px, semi-transparent. However, the current source code does not set the SVG's size, so only the top-left 64px of the 1024px SVG (the transparent area outside the corner) is visible, and in practice nothing shows.
+- Without `visual`: vertical stack, centred, max width 420px, actions below the description. If `visual` is omitted, the app icon is inserted at 64px, semi-transparent. However, the current source code does not set the SVG's size, so only the top-left 64px of the 1024px SVG (plain board green) is visible.
 - With `visual`: horizontal row, left-aligned, the text column max 300px, actions below the text at `sp-2` spacing.
 - Heading `fs-3`, weight 600; description `fs-5`, `sub`, line height 1.8, `text-wrap: balance` (no wrapping mid-word). With `visual`, the text column is max 300px.
 

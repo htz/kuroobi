@@ -9,6 +9,7 @@ An editor that builds the conditions for automatically accepting or declining GG
   A `Cond` is one of: a bundle `{ kind: 'all' | 'any', kids: Cond[], neg? }` (`neg` gives `!( … )`), a condition `{ kind: 'atom', name, op, val, neg, arg? }`, or a formula that cannot be a row `{ kind: 'expr', src }`.
 - `onChange`: receives the edited tree. The caller holds the value.
 - `onSave`: on "Apply", receives the formula string to send to GGS.
+- `dirty`: the tree differs from the formula GGS has. "Apply" can be pressed only then, with "Not applied yet" (`gold`) to its left.
 - `onClear`: "Remove the conditions". `onRaw`: on "Write the formula directly", receives the current formula string (an empty string if unset).
 
 ## Rules

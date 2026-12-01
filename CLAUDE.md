@@ -1,15 +1,17 @@
 # Working rules for this repository
 
-The README documents what is built and how; this file only covers how
-to work here.
+The README and `docs/` document what is built and how; this file only
+covers how to work here.
 
-Everything in this repository is English — code, comments, commits,
-docs — except user-facing UI strings, which stay Japanese until they
-move into i18n YAML files.
+Code, comments, commits and docs are English. Japanese appears in
+`README.ja.md`, the app's `ja.yaml`, the site's Japanese pages, and the
+text of the design systems and canvases.
 
 ## Before landing a change
 
-Any engine change must pass all three. CI checks exactly these.
+Any engine change must pass all three. CI runs them too, along with the
+`nnue-scalar` build, `crates/web` (clippy, tests, wasm builds), the site,
+the GUI frontend and the GUI app.
 
 ```sh
 cargo fmt --all
@@ -17,16 +19,26 @@ cargo clippy --all-targets -- -D warnings
 cargo test --release
 ```
 
-Clippy exceptions exist only for loops whose iteration order is
-meaningful and for wide-signature search functions, allowed per module
-with the reason commented in code.
+Clippy exceptions are mostly for loops whose iteration order is
+meaningful and for wide signatures; each is allowed on the module or the
+item that needs it, with the reason commented where it is not one of
+these.
 
-**The GUI is a workspace member outside `default-members`.** Root
-`cargo fmt --all` formats it, but root clippy and test skip it. When
-you touch the GUI, also run:
+**The GUI and `crates/web` are workspace members outside
+`default-members`.** Root `cargo fmt --all` formats them, but root clippy
+and test skip them. When you touch the GUI, also run:
 
 ```sh
-cd crates/gui && cargo clippy --all-targets -- -D warnings && cargo test --release
+cd crates/gui && npm run check && npm run build
+cargo clippy --all-targets -- -D warnings && cargo test --release
+```
+
+When you touch `crates/web`, or engine code it builds:
+
+```sh
+cd crates/web && cargo clippy --all-targets -- -D warnings && cargo test --release
+cargo clippy --target wasm32-unknown-unknown -- -D warnings
+cargo clippy --target wasm32-wasip1-threads -- -D warnings
 ```
 
 CI uses the latest stable toolchain; when CI fails but local passes,
@@ -70,7 +82,8 @@ changing its token, which carry the token, stay on the screen), `game__`
 `kifu__` and `engine__` for operations that mean the same with or without
 the window, run through the same commands the GUI's controls run; and
 `gui__` for what only the window has: `gui__show` / `gui__current` for its
-menus, `gui__text` and `gui__screenshot`. A tool is a use case an outside
+menus, `gui__text`, `gui__screenshot`, and `gui__ai_control` /
+`gui__set_ai_control` for the socket itself. A tool is a use case an outside
 caller needs, not a widget: nothing that only changes what the screen shows
 (browsing the book, filters) beyond switching menus. Dots or colons may be refused by the AI APIs the tools
 are handed to. Each running GUI opens the socket
@@ -96,11 +109,13 @@ design system's built components (`window.KuroobiWeb`).
 
 ## Measure before deciding
 
-1. **No measured improvement, no merge.** Discard the implementation
-   and record the rejection reason in the README.
+1. **No measured improvement, no merge.** Discard the implementation.
+   The README and `docs/` describe only what is built, so a rejection
+   is not recorded there.
 2. **Strength is judged only by head-to-head play**, never by training
    loss (MSE).
-3. **Arena under game conditions** (`--depth N --solve-empties M`).
+3. **Play the matches under game conditions** (`kuroobi-gtp --depth N
+   --solve-empties M`, or a clock).
 4. **Clear transposition tables every game.**
 5. **Check both shallow and deep position sets.**
 6. **Imported values must carry their relative scale.**
@@ -119,8 +134,9 @@ design system's built components (`window.KuroobiWeb`).
 
 Locations are resolved by `resources`: a config file (the OS config
 dir; on macOS `~/Library/Application Support/kuroobi/resources.conf`)
-can re-point them, otherwise `weights/` is found by walking up. The
-GUI gear menu can set it too.
+can re-point them; otherwise `KUROOBI_WEIGHTS_DIR`, then `weights/` in
+the launch folder or up to two levels above it, then the checkout's own.
+The GUI sets the config file in Settings > Engine.
 
 **Call `quantize()` after loading NNUE weights**, or the SIMD path
 crashes.
@@ -168,7 +184,7 @@ and code alike (the server's own names in the last column):
 | 中断 (whole match) | | Adjourn | `adjourn`, `stored` |
 | 面 (one board of a synchro match) | 局 | Board | `board`, `.N.0` / `.N.1` |
 | 決着 (how a match or board was decided) | 終わり方 | Decided by | `ending` |
-| 石差 (GGS's figure for a match — a synchro pair's is the mean of its two boards — or for one board) | 合計, 平均 | Disc diff | `my_diff`, `disc_diff` |
+| 石差 (GGS's figure for a match — a synchro pair's is the mean of its two boards, except in a tournament's game list, which shows their sum — or for one board) | 合計, 平均 | Disc diff | `my_diff`, `disc_diff` |
 
 ## Comments
 

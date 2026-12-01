@@ -1,7 +1,7 @@
 //! The search for games on a clock: one alpha-beta search from the first move to the solve.
 //! Iterative deepening by two plies up to the full depth, then the same full-depth search again
 //! with ever wider ProbCut margins until only the exact solve is left. Integer disc scores,
-//! siblings after the first shared among threads, and a time rule from the clock alone.
+//! siblings shared among threads, and a time rule from the clock alone.
 
 use crate::time::Instant;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -29,7 +29,8 @@ const PROBE_DEPTH: [i8; 35] = [
 const MARGINS: [i32; 5] = [3, 4, 5, 6, 8];
 /// Past this many discs on the board the rest is searched exactly.
 const EXACT_DISCS: i32 = 60;
-/// Nodes this deep share their siblings after the first; 8 threads, depth 24: 7 / 8 / 10 gave 2.03 / 1.87 / 1.89 s.
+/// Nodes this deep share their siblings after the first, or all of them where every one should fail low;
+/// 8 threads, depth 24: 7 / 8 / 10 gave 2.03 / 1.87 / 1.89 s.
 /// ProbCut probes never share: splitting them made 8 threads search 5-10x one thread's nodes in full-depth passes.
 const SPLIT_MIN: i32 = 8;
 const HISTORY_DECAY: i32 = 8;
@@ -247,7 +248,7 @@ fn kid_board(b: &Board, sq: u8) -> (Board, u64) {
     (nb, flipped)
 }
 
-/// One node's siblings after the first, open to every idle thread.
+/// One node's unsearched siblings, open to every idle thread.
 struct Fan {
     kids: Kids,
     moves: Vec<u8>,
@@ -688,7 +689,7 @@ impl Worker<'_> {
         Some((best, best_move))
     }
 
-    /// The siblings after the first, searched by every idle thread at once; the node's result.
+    /// The siblings not searched yet, searched by every idle thread at once; the node's result.
     #[allow(clippy::too_many_arguments)]
     fn split(
         &mut self,
@@ -949,7 +950,7 @@ pub struct ClockSearch {
     /// Threads beyond the first, waiting for fans to help with.
     pool: Option<Arc<Pool>>,
     history: [[i32; 64]; 2],
-    /// Index into `MARGINS` (its length: the solve), carried over while searches reach the full depth.
+    /// Index into `MARGINS` (its length: the solve), carried over while searches start at the full depth.
     step: usize,
     first_move: bool,
 }
@@ -1063,9 +1064,9 @@ impl ClockSearch {
         (r, nodes)
     }
 
-    /// Searches the opponent's position `b` while it thinks, for up to `span` or until the stop,
-    /// so the table holds what our reply will search. The margin carried between our own moves and
-    /// the first move's allowance are left as they were.
+    /// Searches the opponent's position `b` while it thinks, until the stop or on a budget of `span`
+    /// (more on a game's first move or a hard position), so the table holds what our reply
+    /// will search. The margin carried between our own moves and the first move's allowance are left as they were.
     pub fn ponder(&mut self, b: &Board, span: Duration) -> u64 {
         let discs = 64.0 - f64::from(b.empty_count());
         let moves_left = (PACE_DISCS - discs).max(MOVES_LEFT_FLOOR);

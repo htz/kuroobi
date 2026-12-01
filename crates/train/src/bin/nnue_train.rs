@@ -520,7 +520,7 @@ fn run_endgame(args: Args) -> ExitCode {
     run::<EndDims>(args, pattern::NNUE_PATTERNS, Some(nn))
 }
 
-/// Trains the network of size `D` on `patterns`: the engine's, or with `--order` the one that orders the web's solve.
+/// Trains the network of size `D` on `patterns`: the engine's, with `--order` the one that orders the web's solve, or with `--endgame` the endgame network.
 fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D>>) -> ExitCode {
     let Args {
         epochs,

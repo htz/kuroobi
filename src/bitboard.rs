@@ -526,7 +526,7 @@ pub fn count_last_flips(player: u64, sq: u8) -> (u32, u32) {
 #[derive(Clone, Copy)]
 struct MaskLr([u64; 8]);
 
-/// Per square: the rays a carry runs up (`a`), then the inverted rays it runs down (`b`); `r` is the bit-reversed board.
+/// Per square: two rays as they are (`a`) and the other two inverted (`b`), a carry running up both; `r` is the bit-reversed board.
 /// aarch64 keeps `[a, !b, ra, !rb]` in pairs, x86_64 `[a, ra, !b, !rb]` in fours.
 #[cfg(target_arch = "aarch64")]
 static MASK_LR: [MaskLr; 65] = {

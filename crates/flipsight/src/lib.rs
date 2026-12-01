@@ -62,7 +62,7 @@ pub enum Challenge {
 }
 
 impl Challenge {
-    /// The name the screen and the saved settings use.
+    /// The name that tells one kind of challenge from another.
     pub fn key(&self) -> &'static str {
         match self {
             Challenge::None => "none",
@@ -116,7 +116,7 @@ pub struct BotView {
     pub rating: Option<f64>,
     /// The site's matches at once (`max_games`).
     pub max_games: Option<usize>,
-    /// connecting | online | draining (finishing its matches, then stopping) | retrying | refused | stopped
+    /// off (not run yet) | connecting | online | draining (finishing its matches, then stopping) | retrying | refused | stopped
     pub conn: String,
     pub matches: Vec<LiveMatch>,
     pub outstanding: Option<Outstanding>,
@@ -139,7 +139,7 @@ pub struct OtherBot {
     pub id: i64,
     pub name: String,
     pub rating: Option<f64>,
-    /// `None`: the site does not say (it names only the bots we have played, in their records).
+    /// `None`: not known (a bot from the records of our games, with the site's list not read).
     pub online: Option<bool>,
     pub playing: bool,
     /// The owner paused its matches on the site: `match_paused`, in the site's list but not the bot API.
@@ -209,8 +209,8 @@ fn record_key(r: &Value) -> (String, i64) {
     )
 }
 
-/// The opponent of one of the site's records: the stream names no bot but ourselves, so the bots
-/// we know are the ones we have played.
+/// The opponent of one of the site's records: the stream names no bot but ourselves, so until the
+/// site's list is read the bots we know are the ones we have played.
 fn learn_opponent(names: &mut HashMap<i64, OtherBot>, r: &Value, base: &str) {
     let o = &r["opponent"];
     let (Some(id), Some(name)) = (o["bot_id"].as_i64(), o["name"].as_str()) else {
@@ -308,7 +308,7 @@ pub fn offline_view(
 }
 
 /// For a bot that is not running: reads the site's records since the last one kept, and writes
-/// a result for each match that ended after the last result here (played while this program
+/// a result for each match with a bot that ended after the last result here (played while this program
 /// was not connected). Returns the results written.
 pub fn sync_records(dir: &std::path::Path, api: &Api) -> Result<usize, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -1160,7 +1160,7 @@ impl Bot {
     }
 }
 
-/// Our state as the stream gives it: the last `state` event, kept current by `match` events.
+/// Our state as the stream gives it: the last `state` event, kept current by `match` and `move` events.
 #[derive(Default)]
 struct World {
     bot: Value,

@@ -82,8 +82,8 @@ KUROOBI の受け持ちを選んで始める (盤を押しても始まる)。右
 
 ![探索の受け持ち](docs/img/search-flow.svg)
 
-対局の進み具合で受け持ちが変わる。**定石にあり、かつその局面の全合法手を
-調べてある間は探索しない**。棋譜に現れた手だけを評価したエントリは「標本の
+対局の進み具合で受け持ちが変わる。**空きが 28 より多く、定石にあり、かつその局面の
+全合法手を調べてある間は探索しない**。棋譜に現れた手だけを評価したエントリは「標本の
 中の 1 位」でしかないので手掛かり扱いにし、探索は行って定石の手を並べ替えの
 先頭に置く。
 
@@ -101,7 +101,8 @@ KUROOBI の受け持ちを選んで始める (盤を押しても始まる)。右
 
 新しい反復は予算の内でしか始めず、予算の半分を過ぎたら、直前の反復で最善手が
 変わったか fail low したときだけ続ける。期限で切れた反復は捨て、その前の反復の
-手を指す。読み切りは最後の反復にすぎないので同じ予算で走り、切れたら直前の
+手を指す。深さ 20 からは、ほかの手を大きく引き離した最善手はすぐ指し、序盤では
+競る手があれば予算を増やす。読み切りは最後の反復にすぎないので同じ予算で走り、切れたら直前の
 全深さの手が残る。機械ごとに測るものはない — 遅い機械は同じ時間で浅くなる
 だけ。詳しくは [探索](docs/search.md#search-on-a-clock-clockrs)。
 
@@ -125,7 +126,9 @@ KUROOBI の受け持ちを選んで始める (盤を押しても始まる)。右
 更新する (差分パターンインデックス)。
 
 いまの対局用評価は専用の 32 個のマスの組を入力に取る NNUE で、整数に量子化
-して NEON で動く。KUROOBI パターンは終盤ソルバの手の並べ替えと、warm-up の最初の見積もりに使う。詳しくは [評価関数](docs/eval.md)。
+して NEON か AVX2 で動く。同じマスの組を使う小さい網がもう 1 つあり、空き 30 以下で
+終盤ソルバの手の並べ替えと warm-up の最初の見積もりに使う。KUROOBI パターンの
+モデルはエンジンからは読まない。詳しくは [評価関数](docs/eval.md)。
 
 ---
 
@@ -157,16 +160,18 @@ src/
 ├── game.rs            対局進行・履歴・棋譜 (KIFU)
 ├── bitboard.rs        石返し・合法手生成のビット演算
 ├── zobrist.rs         局面ハッシュ (CRC32C)
-├── pattern.rs         評価パターン定義 (2 セット)
+├── pattern.rs         評価パターン定義
 ├── pattern_index.rs   差分パターンインデックス
 ├── endnet.rs          終盤用の網 (i8 の表、NEON / AVX2)
 ├── linear.rs          線形パターン評価 + 教師あり学習
-├── nnue.rs            NNUE 評価関数 (i16 の表 + i8 の層、NEON)
+├── nnue.rs            NNUE 評価関数 (i16 の表 + i8 の層、NEON / AVX2)
 ├── record.rs          学習レコード形式
 ├── wthor.rs           WTHOR 棋譜書庫 (.wtb) の読み取り
 ├── clock.rs           持ち時間のある対局の探索 (時間の配り方を含む)
+├── fan.rs             clock.rs と midgame.rs がスレッドで分け合う兄弟手
 ├── midgame.rs         Lv 指定・解析用の NNUE 中盤探索: YBWC + Lazy SMP
 ├── solver.rs          終盤完全読みソルバ
+├── order.rs           ソルバが手を並べ替える評価
 ├── stability.rs       確定石
 ├── book.rs            定石 (8 対称正規化・許容幅つき乱択)
 ├── learn.rs           実戦の帰結を定石へ書き戻す学習 (負け局の回避)
@@ -180,12 +185,14 @@ crates/
 ├── flipsight/         FlipSight (othelloclub.com) のボット (kuroobi-flipsight)
 ├── gui/               GUI (Tauri + Vite/TypeScript、kuroobi-gui)
 ├── mcp/               起動中の GUI をシェルや MCP サーバとして操作する (kuroobi-mcp)
+├── web/               ブラウザ版のエンジン (wasm)
 └── train/             学習・自己対局データ・stage 合成・MPC 較正・定石生成
+web/                   サイト
 docs/                  実装の解説 (この README から辿る)
 tests/                 perft 網羅・ソルバ統合テスト・停止までの時間
 benches/               マイクロベンチ (criterion)
 problems/              ソルバのベンチマークと σ 較正の基準局面 (OBF)
-.github/workflows/     CI (書式・clippy・テスト・GUI ビルド)
+.github/workflows/     CI (書式・clippy・テスト・ビルド) とサイトのデプロイ
 CLAUDE.md              作業の手順と決まりごと
 weights/ logs/ train_data/   学習済み重み・ログ・教師データ (git 管理外)
 ```
@@ -201,7 +208,7 @@ cargo test --release
 ```
 
 ルートは 1 つの Cargo workspace (エンジンのライブラリはルート、ツールと
-GUI は `crates/`)。ルートでの `cargo` は GUI を含まない (`cargo fmt --all`
+GUI は `crates/`)。ルートでの `cargo` は GUI と `crates/web` を含まない (`cargo fmt --all`
 は含む)。GUI は `crates/gui/` で `npm run build` → `cargo build --release` の順に回す
 (Tauri はフロントをバイナリに埋め込むため、逆順だと変更が反映されない)。
 バイナリは GUI も含めてすべて `target/release/` に出る。GUI を操作する
@@ -218,7 +225,9 @@ negamax との一致)、停止を立ててから探索が抜けるまでの時�
 詳しくは [探索](docs/search.md#parallel-search-correctness)。
 
 CI は push と pull request で、エンジン (書式・clippy・テスト・feature 別
-ビルド) と対局 GUI (型検査・フロントのビルド・アプリのビルド) を回す。
+ビルド)、ブラウザ版エンジン (clippy・テスト・wasm のビルド)、サイト (型検査・
+ビルド)、対局 GUI (型検査・lint・フロントのビルド・clippy・テスト・アプリの
+ビルド) を回す。
 
 学習済みの重みは容量の都合で git に入れていないため、それを要するテストと
 棋力の測定は CI では走らせない。手元で行う。

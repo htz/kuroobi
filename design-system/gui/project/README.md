@@ -20,7 +20,7 @@ KUROOBI is an Othello engine and the desktop app that runs it (macOS, Tauri + Re
 - `accent` is the color of actions and of "the player named first": primary button, selection, focus ring, the clock of the side to move, and in graphs the line of the player named first (the login name in the login name's own match). Text on an `accent` surface uses `on-accent` (hard-coded white is forbidden).
 - There are three semantic colors: `ok` (good, connected, win, plenty left), `bad` (bad, danger, loss, unread, at the limit), `gold` (book, adjourn, special marks, caution). Do not use `gold` as mere emphasis.
 - States are layered on without changing the surface color: hover is `hover`, hover on a selected item is `hover-on`, pressed is hover applied twice. Do not use `hover` as a surface color (grooves use `track`).
-- The board has its own tokens: `board` `board-dark` `line` `grain`; stones are `stone-black` / `stone-white` with their `-edge`; marks on the board are `board-hint` `board-eval-*`. The board is a bright green, so in light mode the marks on it switch to dark tones.
+- The board has its own tokens: `board` `board-dark` `line` `grain`; stones are `stone-black` / `stone-white` with their `-edge`; marks on the board are `mark-b-*` / `mark-w-*`, in the color of the side to move. The board is green in both themes, so the marks do not change with the theme.
 
 ## Type
 
@@ -31,7 +31,7 @@ KUROOBI is an Othello engine and the desktop app that runs it (macOS, Tauri + Re
 
 ## Sizing and spacing
 
-- Heights are chosen from a fixed set: toolbar `h-bar` 44, inputs and player rows `h-field` 32, buttons `h-ctrl` 28, table rows `h-row` 24, two-line rows `h-row2` 40, headings `h-head` 20, status bar `h-status` 28. Do not create any other height.
+- Heights are chosen from a fixed set: window bar `h-window` 32, toolbar `h-bar` 44, inputs and player rows `h-field` 32, buttons `h-ctrl` 28, table rows `h-row` 24, two-line rows `h-row2` 40, headings `h-head` 20, status bar `h-status` 28 and the buttons inside it `h-chip` 20. Do not create any other height.
 - Widths are tokens too: left nav `w-nav` 208, right dock `w-dock` 290, list column `w-list` 268, text wrapping `w-text` 720, modals `w-modal` 340 / `w-modal-wide` 520. Callers never write px.
 - Spacing is `sp-1`–`sp-6` (4–32px), plus the finer `sp-0` (6) and row side padding `sp-2h` (10). The standard inner padding of a column is `sp-3`.
 - Corner radius follows the use: thin bars `r-0`, rows and chips `r-1`, buttons `r-2`, inputs `r-3`, floating boxes `r-4`, speech bubbles `r-bubble`, round bars `r-pill`. Do not give every box the same radius.
@@ -45,7 +45,7 @@ KUROOBI is an Othello engine and the desktop app that runs it (macOS, Tauri + Re
 - The board takes its size from its container's height (`BoardFit`). If the board-size calculation makes other elements overflow, the scrollbar comes and goes and the layout shakes, so the area holding the board hides overflow.
 - The status bar shows only app-wide state. It does not show per-screen counts or results (those go inside the screen or in a nav badge).
   - The left side is "what is running now". Items appear only while running and disappear when stopped: auto match, analysis, thinking (seconds, nodes, speed), learning.
-  - The right side is "resources and connections that are always there", always in the same place: CPU, memory, GGS connection (with the logged-in name in parentheses).
+  - The right side is "resources and connections that are always there", always in the same place: CPU, memory, GGS connection (with the logged-in name in parentheses), and, once a FlipSight bot is saved, the FlipSight connection.
   - On both sides, an item is just a short word and a number. Details are shown in what opens when the item is clicked.
   - The right side is shown at every width. The left side hides items that do not fit, whole and from the end (never cut midway).
   - CPU and memory change color by their share of the limit. The limit is "cores × 100%" for CPU and installed RAM for memory. A thin bar sits beside the number, filled `ok` below 70%, `gold` at 70% or more, and `bad` at 90% or more. At 70% or more the number takes the same color.
@@ -63,5 +63,5 @@ KUROOBI is an Othello engine and the desktop app that runs it (macOS, Tauri + Re
 
 ## Icons and logos
 
-- Icons are line-drawing SVGs from the `Icon` component (24 grid, `currentColor`). There are 20: `play` `study` `book` `results` `prefs`, those for GGS (`ggs-play` `ggs-lobby` `ggs-users` `ggs-chat` `ggs-tourney` `ggs-console` `watch`), actions (`login` `back` `close` `panel` `check` `alert`), and gauges (`cpu` `memory`). New ones are drawn with the same stroke width and grid.
+- Icons are line-drawing SVGs from the `Icon` component (24 grid, `currentColor`). There are 21: `play` `study` `book` `results` `prefs`, those for GGS (`ggs-play` `ggs-lobby` `ggs-users` `ggs-chat` `ggs-tourney` `ggs-console` `watch`), actions (`login` `back` `close` `panel` `check` `alert` `chevron`), and gauges (`cpu` `memory`). New ones are drawn with the same stroke width and grid.
 - The logos are the two in "Logos": the wordmark `kuroobi.svg` (strokes and fills are `currentColor`, so it is drawn in the surrounding text color `text`) and the app icon `icon.svg` (a board-green square, fixed colors). Never redraw a logo or change its colors.

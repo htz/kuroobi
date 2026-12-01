@@ -2312,7 +2312,7 @@ fn handle_os_line(
 }
 
 /// Our auto-match request vanished with no game and no cancel from us: the opponent declined it
-/// (or closed itself to requests). Asking again every minute only pesters them, so auto match
+/// (or closed itself to requests). Asking again at every interval only pesters them, so auto match
 /// stops at the second time in a row; one alone could be the opponent starting a game elsewhere.
 fn refused_ask(ctx: &mut Ctx, o: &Offer, login: &str) {
     const STOP_AFTER: u32 = 2;
@@ -2376,7 +2376,6 @@ fn stop_auto_match_unfit(ctx: &mut Ctx, why: Option<&formula::Outline>) -> bool 
     true
 }
 
-/// Our own request to `opp` (not one sent to us, nor one to anybody).
 fn request_cmd(on: bool) -> &'static str {
     if on {
         "tell /os request +"
@@ -2390,14 +2389,13 @@ fn is_open_request(o: &Offer, login: &str) -> bool {
     !o.incoming && o.names.len() == 1 && o.names[0] != login
 }
 
+/// Our own request to `opp` (not one sent to us, nor one to anybody).
 fn ask_to(o: &Offer, login: &str, opp: &str) -> bool {
     !o.incoming
         && o.names.first().is_some_and(|n| n == login)
         && o.names.get(1).is_some_and(|n| n == opp)
 }
 
-/// A server refusal as a message key: the ones a person can cause from the screens get their own
-/// words, anything else is shown as the server wrote it.
 /// A formula the server would not take: `/os: dform ERR O2.e{REAL}!={INT}""` (not `/os: ERR`).
 fn formula_refusal(ln: &str) -> Option<(&str, &str)> {
     ["aform", "dform"].into_iter().find_map(|kind| {
@@ -2406,6 +2404,8 @@ fn formula_refusal(ln: &str) -> Option<(&str, &str)> {
     })
 }
 
+/// A server refusal as a message key: the ones a person can cause from the screens get their own
+/// words, anything else is shown as the server wrote it.
 fn ggs_err_notice(msg: &str) -> String {
     let quoted = || msg.split('\'').nth(1).unwrap_or("").replace('|', "/");
     let key = match msg {
@@ -2504,7 +2504,6 @@ fn write_line(writer: &mut TcpStream, cmd: &str) {
         .and_then(|_| writer.write_all(b"\n"));
 }
 
-/// The thread count resolved and the files the resource settings point at.
 fn spawn_worker(cfg: EngineConfig) -> Result<EngineWorker, String> {
     let cfg = if opts().engine.is_some() {
         cfg
@@ -2518,6 +2517,7 @@ fn spawn_worker(cfg: EngineConfig) -> Result<EngineWorker, String> {
     EngineWorker::spawn(cfg, opts().fixed_level)
 }
 
+/// The thread count resolved and the files the resource settings point at.
 fn with_resources(mut cfg: EngineConfig, res: &kuroobi::resources::Resources) -> EngineConfig {
     if opts().engine.is_some() {
         return cfg;
@@ -3001,7 +3001,6 @@ fn think_and_play(
     ctx.emit(true);
 }
 
-/// One board at a time on every thread: the server charges the reported time, so the waiting board loses none.
 /// One board is searched at a time on every thread, so while the opponent is to move on every
 /// board of ours the threads would idle: they search the opponent's positions instead, split
 /// between them, until a move of ours is due or the position changes.
@@ -3085,6 +3084,7 @@ fn ponder_idle(ctx: &mut Ctx, matches: &HashMap<String, MatchState>) {
     }
 }
 
+/// One board at a time on every thread: the server charges the reported time, so the waiting board loses none.
 fn pump_next(ctx: &mut Ctx) {
     if ctx.thinking() {
         return;

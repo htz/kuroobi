@@ -8,8 +8,8 @@ for a question, and the question is settled. They run as
 the direct call to the binary in `target/release/`).
 
 Argument parsing is hand-rolled. Called without arguments most print
-their usage; `kuroobi-gtp` starts serving and `bookgen` reports the book it
-finds. Only `linear_train` has `--help`.
+their usage; `kuroobi-gtp` starts serving, `gendata` starts generating and
+`bookgen` reports the book it finds. Only `linear_train` has `--help`.
 
 Paths default relative to the working directory (`weights/eval.bin`,
 `weights/endgame.bin`, `weights/book.txt`), so run the tools from the
@@ -53,8 +53,8 @@ linear_train [OPTIONS] <file.rec>...
 
 **The default optimizer, SGD, trains one stage per run** and refuses a
 run without `--stage`; cover several stages with one process each.
-Adam (`--optimizer adam`) trains any range of stages in one run, on the
-CPU or with `--gpu`.
+Adam (`--optimizer adam`) trains many stages in one run: every stage on
+the CPU, any range of them with `--gpu`.
 
 ```sh
 # One stage with SGD
@@ -74,18 +74,18 @@ linear_train --optimizer adam --gpu --cosine --epochs 20 \
 |---|---|---|
 | `--epochs <n>` | 10 | Passes over all the data |
 | `--stage <n>` | — | The one stage (0-60, by moves played: stage 40 is 20 empties) this run trains. Required for SGD |
-| `--stages <a[-b]>` | 0-60 | Train only these stages (Adam). Every other stage stays as loaded |
+| `--stages <a[-b]>` | 0-60 | Train only these stages (`--gpu`). Every other stage stays as loaded; Adam on the CPU still trains every stage, and the range only picks the val positions |
 | `--optimizer <k>` | `sgd` | `sgd` / `adam` |
 | `--lr <f>` | 0.002 (sgd) / 0.01 (adam) | Learning rate |
 | `--decay <f>` | 0.95 | SGD per-epoch rate decay |
-| `--cosine` | off | Anneal the rate from `--lr` to ~0 over the run, stepped once per shard |
+| `--cosine` | off | Anneal the rate from `--lr` to ~0 over the run, stepped once per shard (Adam) |
 | `--gpu` | off | Minibatch Adam on the GPU (`gpu` feature; needs `--optimizer adam`) |
 | `--minibatch <n>` | 8192 | Positions per GPU step |
-| `--threads <n>` | 1 | Workers for scoring the val set and for Adam's pass |
+| `--threads <n>` | 1 | Workers for shuffling a loaded shard |
 | `--weights <path>` | `weights/weights.bin` | Loaded if it exists, and **saved every epoch** (and on Ctrl-C) |
 | `--limit <n>` | all | Cap on the examples used per file |
 | `--max-examples <n>` | 64000000 | Examples held in RAM at once (`0` = all) |
-| `--log <path>` | — | Append per-epoch, per-stage loss as CSV |
+| `--log <path>` | — | Append per-epoch, per-stage loss as CSV (with `--gpu` only the total, under stage 0) |
 
 **Validation and stopping**
 
@@ -94,14 +94,14 @@ linear_train --optimizer adam --gpu --cosine --epochs 20 \
 | `--val <path>` | — | Held-out file scored after every epoch (repeatable). The epoch with the best val MSE also goes to `<weights>.best` |
 | `--per-stage-best` | off | Keep each stage's best-scoring weights and save the assembled model to `<weights>.stagebest` |
 | `--select-by <k>` | `mae` | The per-stage number that decides those snapshots: `mae` / `mse` / `spread` (the error with the stage's constant offset taken out) |
-| `--plateau <n>` | off | Lower the rate after n epochs without progress; overrides `--decay` |
+| `--plateau <n>` | off | Lower the rate after n epochs without progress (SGD and `--gpu`); overrides `--decay` and `--cosine`. Needs `--per-stage-best` |
 | `--plateau-frac <f>` | 0.2 | Share of stages that must improve for an epoch to count as progress |
 | `--plateau-factor <f>` | 0.5 | Multiplier applied on a stall |
 | `--plateau-min <f>` | 1e-6 | Rate floor; the run ends below it |
-| `--patience <n>` | off | Stop a stage after n epochs that neither beat its best nor improved on the epoch before |
+| `--patience <n>` | off | Stop a stage after n epochs that neither beat its best nor improved on the epoch before. Needs `--per-stage-best` |
 | `--restore-on-halve` | off | On a rate drop, put the stage back on its best weights first |
-| `--warmup <n>` | off | Start at a fifth of the rate and climb to it over n epochs |
-| `--cell-lr` | off | Divide each cell's step by how often it appears in the data; skip cells that never appear (CPU only) |
+| `--warmup <n>` | off | Start at a fifth of the rate and climb to it over n epochs (SGD) |
+| `--cell-lr` | off | Divide each cell's step by how often it appears in the data; skip cells that never appear (SGD) |
 | `--min-appear <n>` | 0 | With `--cell-lr`, leave cells seen n times or fewer alone |
 | `--lr-smooth` | off | After each rate drop, smooth every stage's rate with its two neighbours |
 
@@ -153,6 +153,7 @@ Plus the shared target and filter options above.
 | `--plateau-factor <f>` | 0.5 | What to multiply by on a plateau |
 | `--plateau-min <f>` | 1e-6 | Floor for the plateau ladder |
 | `--gpu` | off | Run the step on the GPU (`gpu` feature) |
+| `--factor-heads` | off | Train one extra read-out that every stage's head adds, with its own Adam moments, folded into the heads as it goes, so the weights are an ordinary model. Needs `--gpu`, not with `--train-stages` |
 | `--threads <n>` | 1 | Training parallelism |
 
 **Schedule and saving**
@@ -169,19 +170,19 @@ Plus the shared target and filter options above.
 | `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`eval.bin` → `eval.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
 | `--init <path>` | — | Initial weights. Restores weights only -- Adam starts cold |
 | `--init-from-web <path>` | — | Start from the leading lanes of a wider web model's tables, averaged over the masks that share a table; the per-stage heads start fresh. One of `--init`, `--init-from-web` and `--resume` at most |
-| `--checkpoint <path>` | — | Write weights, moments and loop state every epoch. The best epoch is copied beside it with the extension replaced by `.best.ckpt` |
-| `--resume <path>` | — | Pick a checkpoint up. Indistinguishable from an uninterrupted run |
+| `--checkpoint <path>` | the `--resume` path | Write weights, moments and loop state every epoch. The best epoch is copied beside it with the extension replaced by `.best.ckpt` |
+| `--resume <path>` | — | Pick a checkpoint up. Indistinguishable from an uninterrupted run, except that the `--factor-heads` read-out's moments start cold |
 
 A GPU run checkpoints and resumes like any other: the device hands back
-Adam's moments, the per-row stamps the sparse step replays from and the
-lookahead copy, and takes them all again at construction.
+Adam's moments (all but the `--factor-heads` read-out's), the per-row stamps the sparse step replays from and the lookahead copy, and
+takes them all again at construction.
 
 **Reporting**
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--val <file>` | — | Held-out set (repeatable). **Without one no epoch counts as best, so `--out` is never written** -- only the `.last.bin` file |
-| `--val-cap <n>` | all | Cap on the examples used for validation |
+| `--val-cap <n>` | 400000 | A larger held-out set is thinned to every k-th example, k being its size over n rounded down |
 | `--val-by-stage` | off | Print the per-stage breakdown behind the val numbers |
 | `--select-by <k>` | `mse` | Which held-out number decides the best epoch: `mse` / `mae` / `spread` |
 | `--select-stages <lo-hi>` | all | Decide it by the mean of that number over these stages rather than over the whole held-out set |
@@ -350,8 +351,9 @@ bookgen --deepen --out book.txt --all-moves --min-empties 54 --depth 26 --solve 
 | `--hash-bits <n>` | 19 | Midgame and endgame transposition table size (2^n entries), per position |
 
 **Book values are worthless unless they come from a depth a real game
-cannot reach**, hence the defaults of depth 26 / solve 30. Stopping partway keeps what has
-been saved, so it can be topped up any number of times. The loop that
+cannot reach**, hence the defaults of depth 26 / solve 30. `--deepen`
+saves once, when the run ends, so `--limit` sets how much a stop partway
+loses; the book can be topped up any number of times. The loop that
 keeps going until stopped is a loop around it; one is not shipped.
 
 **Only an entry whose every legal move was scored names a best move.**
@@ -359,14 +361,16 @@ keeps going until stopped is a loop around it; one is not shipped.
 engine's own pick, which is three times cheaper and enough to prune a
 search, but the top of that list is the best of a sample rather than of
 the position. `Entry.complete` records which kind an entry is: a
-complete one is played without searching, a partial one only seeds the
-move ordering. `--all-moves` makes entries complete, and `--min-empties`
+complete one is played without searching while more than 28 squares are
+empty, a partial one only seeds the move ordering. `--all-moves` makes entries complete, and `--min-empties`
 keeps that cost on the shallow part that is actually played from --
 entries below ~48 empties are four fifths of the file and 4% of the
 recorded visits.
 
 The format is `KUROOBI_BOOK_3`; older files are rejected rather than
-guessed at. Rebuild with `--scan` and top up with `--deepen --all-moves`.
+guessed at: the engine plays without one, and `bookgen` starts from an
+empty book and writes over it. Rebuild with `--scan` and top up with
+`--deepen --all-moves`.
 
 ## Playing
 
@@ -409,7 +413,8 @@ kuroobi-gtp -l 12 -t 4 --eval weights/eval.bin
 | `--time-ms <n>` | off | Cut each `genmove` after n ms and play the best move found |
 | `--book <path>` | off | Play from this book (and the `book_learn.txt` beside it), choosing at random among near-best book moves |
 | `--no-mpc`, `--endgame`, `--eval` | | As above |
-| `-gtp`, `-q`, `--quiet`, `-nobook`, `--no-book` | | Accepted and ignored, for drivers that pass them |
+| `-nobook`, `--no-book` | | Turn the book off, as by default |
+| `-gtp`, `-q`, `--quiet` | | Accepted and ignored, for drivers that pass them |
 
 ### kuroobi-ggs
 
@@ -449,7 +454,7 @@ kuroobi-ggs --serve [--depth N] [--solve-empties N]
 | `--login <name>` / `--pw <pass>` | — | Account; both or neither |
 | `--credentials <path>` | `.ggs_credentials` | Read `login:password` from the file's first line when `--login`/`--pw` are not given |
 | `--games <n>` | 1 | Quit after n games end (not with `--console`) |
-| `--type <t>` | `8` | Game type asked for, e.g. `s8r16` (synchro, 16 random plies). Same notation as the GUI's list |
+| `--type <t>` | `8` | Game type asked for, e.g. `s8r16` (synchro, random opening of 16 discs). Same notation as the GUI's list |
 | `--time <clock>` | `30:00` | Clock asked for, in GGS notation (`mm:ss`) |
 | `--fixed-level` | off | Play GGS games at `--depth` / `--solve-empties` instead of by the clock (a weak test opponent, e.g. `--depth 1 --solve-empties 1`) |
 | `--depth <n>` / `--solve-empties <n>` | 10 / 20 | The level for `--serve` and `--fixed-level` |
@@ -460,14 +465,16 @@ kuroobi-ggs --serve [--depth N] [--solve-empties N]
 | `--no-mpc`, `--endgame`, `--eval` | | As above |
 
 Games are rated; set `KUROOBI_NO_RATED` in the environment to play
-unrated. `--play` and `--resume` ask once; with `--accept` or
+unrated. `--play` and `--resume` ask once per game; with `--accept` or
 `--console` the client never asks. A request the server refuses ends
 the run, as do 15 idle minutes outside a game (neither with
-`--console`). A dropped connection is redialled and the adjourned game,
-if any, resumed.
+`--console`). A dropped connection is redialled, but the game it
+adjourned is not resumed: that takes `--resume`, or a line typed under
+`--console`.
 
 `--credentials` exists so credentials need not be passed in plain text.
-The GUI stores them in the macOS keychain.
+The GUI stores them in `ggs_games/.ggs_credentials.accounts.json`,
+readable by the user only.
 
 ### kuroobi-flipsight
 
@@ -478,11 +485,12 @@ legs of a match is played by its own engine on the clock, with the
 weights and table sizes the GUI uses (the book is off unless `--book`).
 
 ```sh
-FS_BOT_TOKEN=fsbm_... kuroobi-flipsight [--threads N] [--pause NAMES] [--out DIR]
+FS_BOT_TOKEN=fsbm_... kuroobi-flipsight [--weights DIR] [--threads N] [--pause NAMES] [--out DIR]
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
+| `--weights <dir>` | the files the GUI uses | Folder holding `endgame.bin`, `eval.bin` and `book.txt` |
 | `--threads <n>` | half the GUI's setting | Threads for each leg's engine, as FlipSight counts and limits them (declared to the site); a match's two legs think at once, so it takes twice that |
 | `--book` | off | Use the opening book |
 | `--margin <s>` | 2.0 | Seconds kept back from the clock on every move, on top of the 2 s the engine keeps of any clock |

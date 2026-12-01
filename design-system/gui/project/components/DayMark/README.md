@@ -1,7 +1,7 @@
 A small date-separator label placed between chat messages.
 
 ## When to use
-- In GGS chat, place one where the date changes from the previous message ("Sun, Oct 26").
+- In GGS chat, place one where the date changes from the previous message ("Sun, October 26").
 - Not for headings or status labels (`Tag`).
 
 ## Props

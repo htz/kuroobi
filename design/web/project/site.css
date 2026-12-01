@@ -338,7 +338,7 @@ a.hd-icon { color: var(--sub); }
 
 .pa-strong { font-weight: 700; }
 .pa-value { font-size: var(--t-small); }
-/* The FFO page's problem board, with what it is under it. */
+/* The benchmark page's problem board, with what it is under it. */
 .pa-figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .pa-mono { font-family: var(--ff-code); font-variant-numeric: tabular-nums; color: var(--sub); font-size: var(--t-meta); }
 .pa-meta { font-size: var(--t-meta); color: var(--sub); }
@@ -379,7 +379,7 @@ a.hd-icon { color: var(--sub); }
   .pa-tools .w-btn { width: 44px; padding: 0 !important; }
 }
 
-/* A link out of the site opens in a new window and says so after its text (ExtIcon.astro, lib/external-links.mjs);
+/* A link out of the site opens in a new window and says so after its text (ExtIcon.astro, NoteArticle.astro);
    the header's GitHub button, an icon already, carries the arrow at its corner. */
 .w-ext-icon { display: inline-block; flex: none; margin-left: 4px; vertical-align: -0.125em; opacity: .75; }
 .hd-ext { position: relative; }

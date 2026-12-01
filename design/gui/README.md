@@ -2,7 +2,7 @@
 
 The screen designs on the Design canvas artifact ("Kuroobi screen
 design"): one board per screen state, grouped into one page per menu
-item, with use-case notes beside them. Designs are agreed here before
+item (FlipSight's items share one), with use-case notes beside them. Designs are agreed here before
 the screen spec (`design-system/gui/project/screens.md`) and the code
 change.
 

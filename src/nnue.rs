@@ -1730,7 +1730,7 @@ impl<D: Dims> NnueOf<D> {
             adw.scale = scale * (GRAD_CLIP_NORM / norm);
         }
 
-        // int8 quantization caps the second-order head's weights
+        // int8 quantization caps the stacked read-out's `L1` and `L2` weights
         const SO_MAX_W: f32 = 127.0 / 64.0;
         let mut so: [&mut Vec<f32>; 6] = [
             &mut self.so_l1_w,

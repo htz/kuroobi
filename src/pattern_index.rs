@@ -174,7 +174,7 @@ impl PatternIndexer {
         }
     }
 
-    /// [`PatternIndices::apply_neon`] with sixteen masks per register.
+    /// [`PatternIndexer::apply_neon`] with sixteen masks per register.
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     #[inline]
     unsafe fn apply_avx2(

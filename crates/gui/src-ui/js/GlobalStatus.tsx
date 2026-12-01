@@ -37,7 +37,7 @@ const B = ({ children }: { children: React.ReactNode }) => (
 
 /**
  * The bar shows the whole app, never one screen. Left: what is running now (it appears and goes away).
- * Right: what is always there — CPU, memory and the GGS connection.
+ * Right: what is always there — CPU, memory and the GGS connection (FlipSight's too once a bot is saved).
  */
 export function GlobalStatus({ snap, fs, cpu, analyzing, thinking, thinkSecs, nodes, nps, servers }: {
   snap: GgsSnapshot | null; fs: FsSnapshot | null; cpu: ActivityView | null; analyzing: { done: number; total: number } | null;

@@ -1,4 +1,4 @@
-//! Midgame NNUE search — the engine that plays matches.
+//! Midgame NNUE search — the engine that plays at a level; games on a clock run clock.rs.
 
 #![allow(clippy::needless_range_loop)]
 #![allow(clippy::too_many_arguments)]
@@ -103,7 +103,8 @@ const MPC_D0_OFFSET: f32 = 4.0;
 
 const MPC_MAX_LEVEL: u32 = 3;
 
-/// Off where the reduced search reaches the end: left on, it erred 6.4 discs against exact solves at 30 empties.
+/// Off in the reduced search when the full one comes within this many plies of the end: left on, it
+/// erred 6.4 discs against exact solves at 30 empties.
 const MPC_NESTED_GAP: u32 = 6;
 
 fn mpc_pv_factor(dev: u32) -> f32 {
@@ -595,7 +596,7 @@ mod single_thread_stop {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
     use std::sync::{Arc, Mutex};
 
-    /// Checks between clock reads: a JS call each, and a solve asks every node.
+    /// Checks between clock reads: a JS call each, and a solve asks every `pvs` node.
     const POLLS_PER_READ: u32 = 1024;
 
     #[derive(Default)]
