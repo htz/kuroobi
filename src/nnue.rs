@@ -1132,6 +1132,11 @@ impl<D: Dims> NnueOf<D> {
         self.sq = stack_q::StackQ::build(self);
     }
 
+    /// The phase tables and their biases, bucket by bucket.
+    pub fn phase_tables(&self) -> (&[f32], &[f32]) {
+        (&self.pa, &self.pa_bias)
+    }
+
     pub fn n_features(&self) -> usize {
         self.n_features
     }

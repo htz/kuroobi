@@ -6,9 +6,7 @@ use crate::book::{Book, BookCandidate};
 use crate::clock::ClockSearch;
 use crate::midgame::{NnueSearch, SharedTt, StopHandle};
 use crate::nnue::Nnue;
-use crate::order::OrderEval as Linear;
-#[cfg(not(feature = "nnue-order"))]
-use crate::pattern::LINEAR_PATTERNS;
+use crate::order::OrderEval;
 use crate::pattern::NNUE_PATTERNS;
 use crate::solver::{final_score, EndSolverMode, EndSolverResult, Solver};
 use crate::{Board, Position};
@@ -159,7 +157,7 @@ impl Progress {
 }
 
 pub struct Engine {
-    linear: std::sync::Arc<Linear>,
+    linear: std::sync::Arc<OrderEval>,
     search: NnueSearch,
     /// Built on the first move played on a clock.
     clock: Option<ClockSearch>,
@@ -181,7 +179,7 @@ pub struct Engine {
 
 #[derive(Clone)]
 pub struct EngineAssets {
-    linear: std::sync::Arc<Linear>,
+    linear: std::sync::Arc<OrderEval>,
     nnue: std::sync::Arc<Nnue>,
 }
 
@@ -193,14 +191,13 @@ impl EngineAssets {
         nn.quantize();
         let nnue = std::sync::Arc::new(nn);
         #[cfg(feature = "nnue-order")]
-        let linear = Linear::new(nnue.clone());
+        let linear = OrderEval::new(nnue.clone());
         #[cfg(not(feature = "nnue-order"))]
         let linear = {
-            let mut linear = Linear::new(LINEAR_PATTERNS);
-            linear
-                .load_weights(&config.weights)
-                .map_err(|e| format!("weights {}: {e}", config.weights.display()))?;
-            linear
+            let path = config.nnue.with_file_name("endgame.bin");
+            let net = crate::endnet::EndNet::load(&path)
+                .map_err(|e| format!("endgame {}: {e}", path.display()))?;
+            OrderEval::new(std::sync::Arc::new(net), nnue.clone())
         };
         Ok(EngineAssets {
             linear: std::sync::Arc::new(linear),
@@ -212,7 +209,7 @@ impl EngineAssets {
     #[cfg(feature = "nnue-order")]
     pub fn from_nnue(nnue: std::sync::Arc<Nnue>) -> EngineAssets {
         EngineAssets {
-            linear: std::sync::Arc::new(Linear::new(nnue.clone())),
+            linear: std::sync::Arc::new(OrderEval::new(nnue.clone())),
             nnue,
         }
     }
@@ -224,7 +221,7 @@ impl EngineAssets {
         order: std::sync::Arc<crate::nnue::OrderNnue>,
     ) -> EngineAssets {
         EngineAssets {
-            linear: std::sync::Arc::new(Linear::with_order_nnue(nnue.clone(), order)),
+            linear: std::sync::Arc::new(OrderEval::with_order_nnue(nnue.clone(), order)),
             nnue,
         }
     }
@@ -361,7 +358,7 @@ impl Engine {
         board: &Board,
         deadline: Option<crate::time::Instant>,
         kind: u8,
-        solve: impl FnOnce(&mut Solver, &Linear) -> EndSolverResult,
+        solve: impl FnOnce(&mut Solver, &OrderEval) -> EndSolverResult,
     ) -> (EndSolverResult, bool, Option<MoveEval>) {
         let backup = deadline.map(|d| self.backup_move(board, d));
         self.progress.set_kind(kind);
