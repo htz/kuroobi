@@ -20,7 +20,7 @@ fn absorbs_a_game_and_biases_the_choice() {
     let _ = std::fs::remove_file(&learn_path);
 
     let cfg = EngineConfig {
-        weights: res.weights_path(),
+        endgame: res.endgame_path(),
         nnue: res.nnue_path(),
         book: book_path.clone(),
         depth: 6,
@@ -105,7 +105,7 @@ fn repeated_matches_diverge_after_losses() {
     let _ = std::fs::remove_file(dir_b.join("book_learn.txt"));
 
     let mk = |dir: &Path, depth: u32, solve: u8| EngineConfig {
-        weights: res.weights_path(),
+        endgame: res.endgame_path(),
         nnue: res.nnue_path(),
         book: dir.join("book.txt"), // nonexistent (no book)
         depth,

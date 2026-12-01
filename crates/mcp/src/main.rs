@@ -105,7 +105,7 @@ const PASS: &[(&str, &str, &[&str], &str)] = &[
     ("kifu__preview", "preview_kifu", &["text:s"], "Read a game record without loading it."),
     ("kifu__export", "export_kifu", &["format:s", "black:s", "white:s"], "The local game as text (format moves, ggf, board_moves or board)."),
     ("engine__resources", "resource_status", &[], "The weights and book files in use, and whether they load."),
-    ("engine__set_resource", "set_resource", &["kind:s", "path:s?"], "Point the engine at a file (kind weights / nnue / book / dir; no path: back to the default)."),
+    ("engine__set_resource", "set_resource", &["kind:s", "path:s?"], "Point the engine at a file (kind endgame / nnue / book / dir; no path: back to the default)."),
     ("engine__threads", "local_threads", &[], "The search threads setting."),
     ("engine__set_threads", "set_local_threads", &["n:i?"], "Search threads (none: automatic)."),
     ("engine__hash", "hash_sizes", &[], "The transposition table sizes."),

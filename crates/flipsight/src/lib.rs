@@ -25,7 +25,7 @@ pub struct Options {
     pub token: String,
     /// Threads for each leg's engine, as the site counts them; a match's two legs use twice that.
     pub threads: usize,
-    /// Folder holding `linear.bin`, `nnue.bin` and `book.txt`; `None` keeps `resources.conf`'s.
+    /// Folder holding `endgame.bin`, `nnue.bin` and `book.txt`; `None` keeps `resources.conf`'s.
     pub weights: Option<PathBuf>,
     pub use_book: bool,
     /// Seconds kept back from the clock on every move.
@@ -577,7 +577,7 @@ pub fn engine_config(threads: usize, use_book: bool) -> EngineConfig {
         threads,
         midgame_hash_bits: res.hash_mid_bits(),
         solver_hash_bits: res.hash_end_bits(),
-        weights: res.weights_path(),
+        endgame: res.endgame_path(),
         nnue: res.nnue_path(),
         book: res.book_path(),
         use_book,
@@ -751,7 +751,7 @@ impl Bot {
     pub fn new(o: Options) -> Result<Bot, String> {
         let mut engine_cfg = engine_config(o.threads, o.use_book);
         if let Some(d) = &o.weights {
-            engine_cfg.weights = d.join("linear.bin");
+            engine_cfg.endgame = d.join("endgame.bin");
             engine_cfg.nnue = d.join("nnue.bin");
             engine_cfg.book = d.join("book.txt");
         }

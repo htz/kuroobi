@@ -56,7 +56,7 @@ pub struct EngineConfig {
     pub mpc: bool,
     pub midgame_hash_bits: u32,
     pub solver_hash_bits: u32,
-    pub weights: PathBuf,
+    pub endgame: PathBuf,
     pub nnue: PathBuf,
     pub book: PathBuf,
     pub use_book: bool,
@@ -85,7 +85,7 @@ impl Default for EngineConfig {
             mpc: true,
             midgame_hash_bits: 22,
             solver_hash_bits: 22,
-            weights: PathBuf::from("weights/linear.bin"),
+            endgame: PathBuf::from("weights/endgame.bin"),
             nnue: PathBuf::from("weights/nnue.bin"),
             book: PathBuf::from("weights/book.txt"),
             use_book: true,
@@ -194,8 +194,8 @@ impl EngineAssets {
         let linear = OrderEval::new(nnue.clone());
         #[cfg(not(feature = "nnue-order"))]
         let linear = {
-            let path = config.nnue.with_file_name("endgame.bin");
-            let net = crate::endnet::EndNet::load(&path)
+            let path = &config.endgame;
+            let net = crate::endnet::EndNet::load(path)
                 .map_err(|e| format!("endgame {}: {e}", path.display()))?;
             OrderEval::new(std::sync::Arc::new(net), nnue.clone())
         };
@@ -1059,7 +1059,7 @@ mod tests {
     fn building_on_loaded_assets_reads_no_files() {
         let assets = EngineAssets::load(&EngineConfig::default()).expect("assets");
         let config = EngineConfig {
-            weights: PathBuf::from("/nonexistent/linear.bin"),
+            endgame: PathBuf::from("/nonexistent/endgame.bin"),
             nnue: PathBuf::from("/nonexistent/nnue.bin"),
             ..Default::default()
         };
