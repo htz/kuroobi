@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resources {
     pub dir: Option<PathBuf>,
-    pub weights: Option<PathBuf>,
+    pub endgame: Option<PathBuf>,
     pub nnue: Option<PathBuf>,
     pub book: Option<PathBuf>,
     pub threads: Option<usize>,
@@ -79,7 +79,7 @@ impl Resources {
             let path = || Some(PathBuf::from(v));
             match k.trim() {
                 "dir" => r.dir = path(),
-                "weights" => r.weights = path(),
+                "endgame" => r.endgame = path(),
                 "nnue" => r.nnue = path(),
                 "book" => r.book = path(),
                 "threads" => r.threads = v.parse().ok(),
@@ -106,7 +106,7 @@ impl Resources {
             }
         };
         put("dir", &self.dir);
-        put("weights", &self.weights);
+        put("endgame", &self.endgame);
         put("nnue", &self.nnue);
         put("book", &self.book);
         if let Some(n) = self.threads {
@@ -133,10 +133,10 @@ impl Resources {
         self.dir.clone().unwrap_or_else(default_dir)
     }
 
-    pub fn weights_path(&self) -> PathBuf {
-        self.weights
+    pub fn endgame_path(&self) -> PathBuf {
+        self.endgame
             .clone()
-            .unwrap_or_else(|| self.dir().join("linear.bin"))
+            .unwrap_or_else(|| self.dir().join("endgame.bin"))
     }
 
     pub fn nnue_path(&self) -> PathBuf {
@@ -153,7 +153,7 @@ impl Resources {
 
     pub fn detailed(&self) -> Vec<(&'static str, PathBuf, bool, u64, String)> {
         let items = [
-            ("weights", self.weights_path()),
+            ("endgame", self.endgame_path()),
             ("nnue", self.nnue_path()),
             ("book", self.book_path()),
         ];
@@ -208,7 +208,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(r.book_path(), PathBuf::from("/other/opening.txt"));
-        assert_eq!(r.weights_path(), PathBuf::from("/tmp/w/linear.bin"));
+        assert_eq!(r.endgame_path(), PathBuf::from("/tmp/w/endgame.bin"));
     }
 
     #[test]

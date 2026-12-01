@@ -8,7 +8,7 @@
 //! Usage: gendata [--out-dir DIR] [--jobs N] [--threads 1] [--games N] [--positions N]
 //!                [--random-plies 12,14,16] [--depth 16] [--no-mpc] [--solve-empties 20]
 //!                [--selective 21:1.1,22:0.8,23:0.6,24:0.4|none]
-//!                [--hash-mid 22] [--hash-end 22] [--weights PATH] [--nnue PATH]
+//!                [--hash-mid 22] [--hash-end 22] [--endgame PATH] [--nnue PATH]
 //!                [--shard-size N] [--seed N] [--starts FILE.rec]... [--starts-ply N]
 
 use std::collections::HashSet;
@@ -34,7 +34,7 @@ struct Args {
     selective: Vec<(u32, f32)>,
     hash_mid: u32,
     hash_end: u32,
-    weights: PathBuf,
+    endgame: PathBuf,
     nnue: PathBuf,
     shard_size: usize,
     seed: u64,
@@ -61,7 +61,7 @@ fn parse_args_from(args: Vec<String>) -> Args {
         selective: SELECTIVE_T.to_vec(),
         hash_mid: 22,
         hash_end: 22,
-        weights: EngineConfig::default().weights,
+        endgame: EngineConfig::default().endgame,
         nnue: EngineConfig::default().nnue,
         shard_size: 100_000,
         seed: 0,
@@ -89,7 +89,7 @@ fn parse_args_from(args: Vec<String>) -> Args {
             "--selective" => a.selective = parse_selective(&val()),
             "--hash-mid" => a.hash_mid = val().parse().expect("--hash-mid"),
             "--hash-end" => a.hash_end = val().parse().expect("--hash-end"),
-            "--weights" => a.weights = PathBuf::from(val()),
+            "--endgame" => a.endgame = PathBuf::from(val()),
             "--nnue" => a.nnue = PathBuf::from(val()),
             "--shard-size" => a.shard_size = val().parse().expect("--shard-size"),
             "--seed" => a.seed = val().parse().expect("--seed"),
@@ -328,7 +328,7 @@ fn main() {
     }
     eprintln!(
         "gendata: {} jobs x {} threads, depth {}{} solve {}, selective {:?}, random plies {:?}\n         \
-         hash mid {} end {}, weights {} nnue {} -> {}\n         seed {}",
+         hash mid {} end {}, endgame {} nnue {} -> {}\n         seed {}",
         a.jobs,
         a.threads,
         a.depth,
@@ -338,7 +338,7 @@ fn main() {
         a.random_plies,
         a.hash_mid,
         a.hash_end,
-        a.weights.display(),
+        a.endgame.display(),
         a.nnue.display(),
         a.out_dir.display(),
         a.seed
@@ -416,7 +416,7 @@ fn config(a: &Args) -> EngineConfig {
         mpc: a.mpc,
         midgame_hash_bits: a.hash_mid,
         solver_hash_bits: a.hash_end,
-        weights: a.weights.clone(),
+        endgame: a.endgame.clone(),
         nnue: a.nnue.clone(),
         use_book: false,
         ..Default::default()

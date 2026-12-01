@@ -2523,7 +2523,7 @@ fn with_resources(mut cfg: EngineConfig, res: &kuroobi::resources::Resources) ->
         return cfg;
     }
     cfg.threads = resolve_threads(cfg.threads);
-    cfg.weights = res.weights_path();
+    cfg.endgame = res.endgame_path();
     cfg.nnue = res.nnue_path();
     cfg.book = res.book_path();
     cfg

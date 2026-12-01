@@ -165,7 +165,7 @@ export function ExportKifu({ format, onFormat, names, onClose }: {
 
 const kinds = (): [string, string][] => [
   ['nnue', t('settings.file.nnue')],
-  ['weights', t('settings.file.weights')],
+  ['endgame', t('settings.file.endgame')],
   ['book', t('settings.file.book')],
 ];
 
@@ -177,8 +177,7 @@ function fmtSize(n: number): string {
 }
 
 const notFound = (kind: string): string =>
-  kind === 'nnue' ? t('settings.file.nnue_missing')
-  : kind === 'book' ? t('settings.file.book_missing')
+  kind === 'book' ? t('settings.file.book_missing')
   : t('settings.file.weights_missing');
 
 /** One setting: the label on the left, the control and a one-line help under it on the right. */

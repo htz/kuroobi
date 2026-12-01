@@ -396,7 +396,7 @@ fn auto_pass(game: &mut Reversi) {
 /// Weights found by searching from the launch directory are pinned, so a launch from elsewhere finds them too.
 fn remember_found_weights() {
     let mut r = resources();
-    let unset = r.dir.is_none() && r.weights.is_none() && r.nnue.is_none() && r.book.is_none();
+    let unset = r.dir.is_none() && r.endgame.is_none() && r.nnue.is_none() && r.book.is_none();
     if unset && std::env::var_os("KUROOBI_WEIGHTS_DIR").is_none() {
         r.dir = Some(r.dir());
         let _ = r.save(&resources_path());
@@ -407,7 +407,7 @@ fn remember_found_weights() {
 fn local_engine_cfg() -> EngineConfig {
     let res = resources();
     EngineConfig {
-        weights: res.weights_path(),
+        endgame: res.endgame_path(),
         nnue: res.nnue_path(),
         book: res.book_path(),
         threads: res.threads.unwrap_or_else(auto_threads),
@@ -455,8 +455,8 @@ fn setup_error(e: String) -> String {
         } else {
             "err.nnue_weights_missing"
         }
-    } else if e.starts_with("weights ") {
-        "err.linear_weights_missing"
+    } else if e.starts_with("endgame ") {
+        "err.endgame_weights_missing"
     } else {
         return e;
     };
@@ -899,7 +899,7 @@ async fn set_resource(
     let p = path.map(PathBuf::from);
     match kind.as_str() {
         "dir" => r.dir = p,
-        "weights" => r.weights = p,
+        "endgame" => r.endgame = p,
         "nnue" => r.nnue = p,
         "book" => r.book = p,
         other => return Err(format!("err.unknown_resource|name={other}")),
@@ -2466,9 +2466,9 @@ mod tests {
         );
         assert_eq!(
             setup_error(
-                "weights weights/linear.bin: No such file or directory (os error 2)".into()
+                "endgame weights/endgame.bin: No such file or directory (os error 2)".into()
             ),
-            "err.linear_weights_missing|path=weights/linear.bin"
+            "err.endgame_weights_missing|path=weights/endgame.bin"
         );
     }
 

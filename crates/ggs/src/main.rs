@@ -30,7 +30,7 @@ struct Args {
     solve_empties: u8,
     mpc: bool,
     threads: usize,
-    weights: PathBuf,
+    endgame: PathBuf,
     nnue: PathBuf,
     solver_hash: u32,
     midgame_hash: u32,
@@ -63,7 +63,7 @@ fn parse_args() -> Result<Args, String> {
         solve_empties: 20,
         mpc: true,
         threads: 8,
-        weights: PathBuf::from("weights/linear.bin"),
+        endgame: PathBuf::from("weights/endgame.bin"),
         nnue: PathBuf::from("weights/nnue.bin"),
         solver_hash: 22,
         midgame_hash: EngineConfig::default().midgame_hash_bits,
@@ -92,7 +92,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--no-mpc" => args.mpc = false,
             "--threads" => args.threads = number("--threads", value("--threads")?)?,
-            "--weights" => args.weights = PathBuf::from(value("--weights")?),
+            "--endgame" => args.endgame = PathBuf::from(value("--endgame")?),
             "--nnue" => args.nnue = PathBuf::from(value("--nnue")?),
             "--solver-hash" => args.solver_hash = number("--solver-hash", value("--solver-hash")?)?,
             "--midgame-hash" => {
@@ -352,7 +352,7 @@ fn main() -> ExitCode {
         mpc: args.mpc,
         solver_hash_bits: args.solver_hash,
         midgame_hash_bits: args.midgame_hash,
-        weights: args.weights.clone(),
+        endgame: args.endgame.clone(),
         nnue: args.nnue.clone(),
         use_book: false,
         ..Default::default()
