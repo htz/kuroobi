@@ -23,8 +23,8 @@
 <line x1="60" y1="108.0" x2="876" y2="108.0" stroke="#e6e9ec" stroke-width="1"/>
 <text x="52" y="112.0" font-size="10.5" fill="#8b949e" text-anchor="end">500</text>
 <text x="52" y="94" font-size="10.5" fill="#8b949e" text-anchor="end">sec</text>
-<path d="M115.0 326 L115.0 251.4 Q115.0 247.4 119.0 247.4 L181.0 247.4 Q185.0 247.4 185.0 251.4 L185.0 326 Z" fill="#2a78d6"/>
-<text x="150.0" y="241.4" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">180</text>
+<path d="M115.0 326 L115.0 250.5 Q115.0 246.5 119.0 246.5 L181.0 246.5 Q185.0 246.5 185.0 250.5 L185.0 326 Z" fill="#2a78d6"/>
+<text x="150.0" y="240.5" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">182</text>
 <path d="M191.0 326 L191.0 124.4 Q191.0 120.4 195.0 120.4 L257.0 120.4 Q261.0 120.4 261.0 124.4 L261.0 326 Z" fill="#eb6834"/>
 <text x="226.0" y="114.4" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">472</text>
 <path d="M267.0 326 L267.0 155.1 Q267.0 151.1 271.0 151.1 L333.0 151.1 Q337.0 151.1 337.0 155.1 L337.0 326 Z" fill="#3f9c5a"/>
@@ -33,7 +33,7 @@
 <text x="378.0" y="237.7" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">189</text>
 <text x="264.0" y="348" font-size="12" fill="#1f2328" text-anchor="middle">1 thread</text>
 <path d="M523.0 326 L523.0 318.7 Q523.0 314.7 527.0 314.7 L589.0 314.7 Q593.0 314.7 593.0 318.7 L593.0 326 Z" fill="#2a78d6"/>
-<text x="558.0" y="308.7" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">26.0</text>
+<text x="558.0" y="308.7" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">25.9</text>
 <path d="M599.0 326 L599.0 299.7 Q599.0 295.7 603.0 295.7 L665.0 295.7 Q669.0 295.7 669.0 299.7 L669.0 326 Z" fill="#eb6834"/>
 <text x="634.0" y="289.7" font-size="11" font-weight="700" fill="#1f2328" text-anchor="middle">69.5</text>
 <path d="M675.0 326 L675.0 302.4 Q675.0 298.4 679.0 298.4 L741.0 298.4 Q745.0 298.4 745.0 302.4 L745.0 326 Z" fill="#3f9c5a"/>
