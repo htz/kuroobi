@@ -110,6 +110,8 @@ design system's built components (`window.KuroobiWeb`).
 
 - `linear_train`'s MSE is the mean squared error, not mean absolute.
 - PGO training positions must include 30-empties problems.
+- PGO is for release builds and the measurements the docs publish; while
+  developing, measure plain release builds, the other engines' too.
 
 ## Weights and the book
 
