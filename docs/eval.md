@@ -1,13 +1,15 @@
 # Evaluation function
 
-The part that turns a board into a number. Two evaluators share one
+The part that turns a board into a number. The evaluators share one
 mechanism for reading the board — groups of squares (patterns) whose
 indices are kept up to date as moves are played:
 
 - **The NNUE** is the evaluation the searches play with: the search on a
   clock, the midgame search and the solver's selective probes.
-- **The linear pattern evaluation** orders the endgame solver's moves and
-  gives the solver's warm-up its starting estimate.
+- **The endgame network** orders the endgame solver's moves, screens its
+  cuts and gives its warm-up the starting estimate.
+- **The linear pattern evaluation** is a model of its own, trained and
+  measured by the tools; the engine does not read it.
 
 ## Pattern evaluation (linear)
 
@@ -105,8 +107,10 @@ Implementation notes:
   undo: copying is fewer instructions than walking the flips back, and it
   breaks the dependency chain an undo would form
 
-The endgame solver carries the linear set's indices down its tree the same
-way for its ordering evaluation.
+The endgame solver carries the endgame network's indices down its tree the
+same way, from both colours' sides at once: its 32 masks, taken with the
+colours exchanged, fill the second half of the 64 lanes, so a reader
+chooses a half and nothing is swapped.
 
 ---
 
@@ -179,3 +183,22 @@ its own width, so another width means editing that constant and training
 from scratch.
 
 Training is in [Learning](learning.md#nnue-training-nnue_train).
+
+## The endgame network (`endnet.rs`)
+
+`weights/endgame.bin` evaluates positions of 30 empties and fewer for the
+solver. It reads the NNUE's 32 masks, one row of 128 per pattern index, in
+one of three ten-ply buckets:
+
+```text
+32 masks ─▶ row table (128/row, bucket by ply) ─ sum ─ clamp 0..1, square ─▶ dot with the ply's 128 weights ─▶ disc difference
+```
+
+- Rows are **i8**, and the 32 sums fit i16; weights, biases and the rest
+  are i16 and i32, so a read is one gather of 32 rows, one square and one
+  dot product. NEON, AVX2 and scalar code give the same bits, which
+  `the_vector_sum_matches_the_scalar_one` holds
+- The value is the side to move's final disc difference in 1/256 disc
+- A file carries its shape, and a mismatch fails the load. A mobility
+  weight per ply is part of the format; networks trained by
+  `nnue_train --endgame` leave it at zero

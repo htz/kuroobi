@@ -1,7 +1,8 @@
 # Learning
 
-Supervised training of the two evaluators from game records: the linear
-pattern evaluation (`linear_train`) and the NNUE (`nnue_train`). The
+Supervised training of the evaluators from game records: the linear
+pattern evaluation (`linear_train`), the NNUE (`nnue_train`) and the
+endgame network (`nnue_train --endgame`). The
 options are listed in [CLI tools](cli.md#training).
 
 ## Training data
@@ -139,3 +140,19 @@ rows, single-threaded — is the larger share of a batch.
 
 `KUROOBI_GPU_PROF=1` prints the per-kernel breakdown; `KUROOBI_TRAIN_PROF=1`
 splits an epoch into load / shuffle / pass / val.
+
+## The endgame network (`nnue_train --endgame`)
+
+The endgame network is the NNUE's phase tables and the part of the output
+layer that reads them. `nnue_train --endgame` trains it as a network size
+of its own (`EndDims`): the other layers are present, start at zero and,
+with every gradient they get zero, stay there, so the GPU trainer, its
+symmetries, schedule and validation run unchanged.
+`--init-from-nnue <eval.bin>` starts the phase tables and those output
+weights from the engine's network. `endnet_from_nnue` writes the trained
+file as `endgame.bin`, rounding the rows to i8 (a row over ±127/255 is
+clamped).
+
+The positions are those of 11-30 empties (`--min-ply 30 --max-ply 49`)
+with each record's own value as the target (`--search-value-to-ply 60`):
+solves at 22 empties and below, search values above.
