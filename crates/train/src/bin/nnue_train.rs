@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use kuroobi::linear::{Linear, STAGE_COUNT};
 use kuroobi::nnue::{AdamState, Dims, GradSinkOf, MainDims, NnueOf};
+#[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+use kuroobi::nnue::{EndDims, Nnue};
 use kuroobi::pattern::{self, Pattern};
 use kuroobi::record::{self, Filter, TeacherPolicy};
 use kuroobi::trainer::{
@@ -355,6 +357,8 @@ struct Args {
     select_stages: Option<(usize, usize)>,
     factor_heads: bool,
     order: bool,
+    endgame: bool,
+    init_from_nnue: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -395,6 +399,8 @@ fn parse_args() -> Result<Args, String> {
         select_stages: None,
         factor_heads: false,
         order: false,
+        endgame: false,
+        init_from_nnue: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -442,6 +448,10 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--order" if cfg!(feature = "order-nnue") => a.order = true,
+            "--endgame" if cfg!(not(any(feature = "nnue-web", feature = "order-nnue"))) => {
+                a.endgame = true
+            }
+            "--init-from-nnue" => a.init_from_nnue = Some(PathBuf::from(value()?)),
             "--plateau-factor" => a.plateau_factor = num(&flag, value()?)?,
             "--plateau-min" => a.plateau_min = num(&flag, value()?)?,
             "--wd" => a.wd = num(&flag, value()?)?,
@@ -486,13 +496,32 @@ fn main() -> ExitCode {
     if args.order {
         // `--order` is only accepted with the feature.
         #[cfg(feature = "order-nnue")]
-        return run::<kuroobi::nnue::OrderDims>(args, pattern::NNUE_TIED_PATTERNS);
+        return run::<kuroobi::nnue::OrderDims>(args, pattern::NNUE_TIED_PATTERNS, None);
     }
-    run::<MainDims>(args, pattern::NNUE_PATTERNS)
+    #[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+    if args.endgame {
+        return run_endgame(args);
+    }
+    run::<MainDims>(args, pattern::NNUE_PATTERNS, None)
+}
+
+/// The endgame network: the phase tables and output layer of `--init-from-nnue`, trained alone.
+#[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+fn run_endgame(args: Args) -> ExitCode {
+    let mut nn = NnueOf::<EndDims>::new(pattern::NNUE_PATTERNS);
+    if let Some(p) = &args.init_from_nnue {
+        let mut from = Nnue::new(pattern::NNUE_PATTERNS);
+        if let Err(e) = from.load(p) {
+            eprintln!("load {} failed: {e}", p.display());
+            return ExitCode::FAILURE;
+        }
+        nn.start_from(&from);
+    }
+    run::<EndDims>(args, pattern::NNUE_PATTERNS, Some(nn))
 }
 
 /// Trains the network of size `D` on `patterns`: the engine's, or with `--order` the one that orders the web's solve.
-fn run<D: Dims>(args: Args, patterns: &'static [Pattern]) -> ExitCode {
+fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D>>) -> ExitCode {
     let Args {
         epochs,
         lr,
@@ -530,6 +559,8 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern]) -> ExitCode {
         select_stages,
         factor_heads,
         order: _,
+        endgame: _,
+        init_from_nnue: _,
     } = args;
     if data_files.is_empty() {
         eprintln!(
@@ -598,7 +629,8 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern]) -> ExitCode {
         eprintln!("--resume, --init and --init-from-web all set the weights; pass one");
         return ExitCode::FAILURE;
     }
-    let mut nn = NnueOf::<D>::new(patterns);
+    let started = start.is_some();
+    let mut nn = start.unwrap_or_else(|| NnueOf::<D>::new(patterns));
     match &init {
         Some(p) => match nn.load(p) {
             Ok(()) => println!("resumed from {}", p.display()),
@@ -607,6 +639,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        None if started => {}
         None => {
             nn.init_weights();
             if let Some(p) = &init_from_web {

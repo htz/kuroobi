@@ -237,6 +237,97 @@ impl Dims for OrderDims {
     }
 }
 
+/// What the endgame network ([`crate::endnet`]) trains as: the phase tables and the output layer that reads them.
+/// The other layers start at zero and, with every gradient they get zero, stay there.
+#[cfg(not(feature = "nnue-web"))]
+pub struct EndDims;
+
+#[cfg(not(feature = "nnue-web"))]
+const END_H: usize = 16;
+#[cfg(not(feature = "nnue-web"))]
+const END_PA: usize = crate::endnet::WIDTH;
+#[cfg(not(feature = "nnue-web"))]
+const END_L1: usize = 4;
+#[cfg(not(feature = "nnue-web"))]
+const END_L2: usize = 16;
+
+#[cfg(not(feature = "nnue-web"))]
+impl sealed::Sealed for EndDims {}
+
+#[cfg(not(feature = "nnue-web"))]
+impl Dims for EndDims {
+    const H: usize = END_H;
+    const PA: usize = END_PA;
+    const PA_BUCKETS: usize = PA_BUCKETS;
+    const L1: usize = END_L1;
+    const L2: usize = END_L2;
+    const CACHED: bool = false;
+    const FT_INIT_DIV: f32 = 1.0;
+    const OUT_INIT_DIV: f32 = 1.0;
+
+    type Acc<T: Copy + Send + Sync> = [T; 2 * END_H];
+    type Half<T: Copy + Send + Sync> = [T; END_H];
+    type Skip<T: Copy + Send + Sync> = [T; END_H + END_PA];
+    type Pa<T: Copy + Send + Sync> = [T; END_PA];
+    type L1In<T: Copy + Send + Sync> = [T; END_H + END_PA + 8];
+    type A1<T: Copy + Send + Sync> = [T; END_L1 * 2];
+    type Out<T: Copy + Send + Sync> = [T; END_L2 + END_H + END_PA];
+    type L1Out<T: Copy + Send + Sync> = [T; END_L1];
+    type L2Out<T: Copy + Send + Sync> = [T; END_L2];
+    type H8<T: Copy + Send + Sync> = [T; END_H / 8];
+    type Pa8<T: Copy + Send + Sync> = [T; END_PA / 8];
+    type L1Q<T: Copy + Send + Sync> = [T; END_L1 / 4];
+    type L2Q<T: Copy + Send + Sync> = [T; END_L2 / 4];
+
+    fn read_out(
+        net: &NnueOf<EndDims>,
+        rows: &[u32; MAX_MASKS],
+        player: Color,
+        stage: usize,
+        mob: usize,
+    ) -> i32 {
+        net.sq.read_out_portable(net, rows, player, stage, mob)
+    }
+}
+
+#[cfg(not(feature = "nnue-web"))]
+impl NnueOf<EndDims> {
+    /// Starts from the engine's phase tables and the weights its output layer reads them with.
+    pub fn start_from(&mut self, nn: &Nnue) {
+        self.pa.copy_from_slice(&nn.pa);
+        self.pa_bias.copy_from_slice(&nn.pa_bias);
+        self.so_out_b.copy_from_slice(&nn.so_out_b);
+        for st in 0..SO_STAGES {
+            let from = st * MainDims::OUT_IN + SO_L2 + H;
+            let to = st * EndDims::OUT_IN + END_L2 + END_H;
+            self.so_out_w[to..to + END_PA].copy_from_slice(&nn.so_out_w[from..from + END_PA]);
+        }
+    }
+
+    pub fn to_end_net(&self) -> crate::endnet::EndNetWeights {
+        use crate::endnet::{EndNetWeights, BUCKETS, PLIES, WIDTH};
+        let first = SO_STAGES - PLIES;
+        let bucket = EndDims::PA_BUCKETS - BUCKETS;
+        let out = (first..SO_STAGES)
+            .flat_map(|st| {
+                let at = st * EndDims::OUT_IN + END_L2 + END_H;
+                self.so_out_w[at..at + WIDTH].iter()
+            })
+            .map(|w| w * ACT_SCALE * SO_SCORE)
+            .collect();
+        EndNetWeights {
+            rows: self.pa[bucket * self.n_features * WIDTH..].to_vec(),
+            bias: self.pa_bias[bucket * WIDTH..].to_vec(),
+            out,
+            out_bias: self.so_out_b[first..]
+                .iter()
+                .map(|b| b * SO_SCORE)
+                .collect(),
+            mobility: vec![0.0; PLIES],
+        }
+    }
+}
+
 /// The engine's network.
 pub type Nnue = NnueOf<MainDims>;
 /// The network the web build orders the solve's last plies with (`order.bin`).
@@ -1130,11 +1221,6 @@ impl<D: Dims> NnueOf<D> {
             return;
         }
         self.sq = stack_q::StackQ::build(self);
-    }
-
-    /// The phase tables and their biases, bucket by bucket.
-    pub fn phase_tables(&self) -> (&[f32], &[f32]) {
-        (&self.pa, &self.pa_bias)
     }
 
     pub fn n_features(&self) -> usize {
