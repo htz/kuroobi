@@ -32,14 +32,7 @@ const ROW_CLAMP: i16 = 510;
     )
 ))]
 const L1_IN: usize = SO_SKIP + 8;
-#[cfg(any(
-    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    )
-))]
+#[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 const L1_CHUNKS: usize = L1_IN / 4;
 /// `L2`'s input is `L1`'s output twice: squared and plain.
 #[cfg(any(
@@ -51,14 +44,7 @@ const L1_CHUNKS: usize = L1_IN / 4;
     )
 ))]
 const L2_IN: usize = SO_L1 * 2;
-#[cfg(any(
-    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    )
-))]
+#[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 const L2_CHUNKS: usize = L2_IN / 4;
 /// The stacked output's input: `L2` then the stack's own inputs.
 const OUT_IN: usize = SO_OUT_IN;
