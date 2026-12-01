@@ -330,7 +330,7 @@ impl NnueOf<EndDims> {
 
 /// The engine's network.
 pub type Nnue = NnueOf<MainDims>;
-/// The network the web build orders the solve's last plies with (`order.bin`).
+/// The network the web build orders the solve's last plies with (`endgame.bin`).
 #[cfg(feature = "order-nnue")]
 pub type OrderNnue = NnueOf<OrderDims>;
 

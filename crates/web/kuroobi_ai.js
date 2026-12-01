@@ -32,9 +32,9 @@ const poolSize = (threads) => 3 * (threads - 1) + 1 + 4;
 export class KuroobiAI {
   /**
    * @param {string | URL | ArrayBuffer | Uint8Array} wasmUrl where kuroobi_ai.wasm is, or its bytes
-   * @param {ArrayBuffer | Uint8Array} modelBytes a web model, nnue.bin (nnue_to_web's output)
+   * @param {ArrayBuffer | Uint8Array} modelBytes a web model, eval.bin (nnue_to_web's output)
    * @param {{ threads?: number, spawnWorker?: () => Worker, orderBytes?: ArrayBuffer | Uint8Array }} [options]
-   *   `orderBytes`, order.bin (`nnue_to_web --order`'s output), orders the solve's last plies; without it the model
+   *   `orderBytes`, endgame.bin (`nnue_to_web --order`'s output), orders the solve's last plies; without it the model
    *   orders the whole solve. `spawnWorker`, which starts a pool worker (kuroobi_ai_thread.js), takes the
    *   wasm32-wasip1-threads build: it needs shared memory (a cross-origin isolated page) and searches on `threads`
    *   threads

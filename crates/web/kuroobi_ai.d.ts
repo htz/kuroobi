@@ -16,7 +16,7 @@ export interface Valued {
 
 export class KuroobiAI {
   /**
-   * `orderBytes` (order.bin) orders the solve's last plies; without it the model orders the whole solve.
+   * `orderBytes` (endgame.bin) orders the solve's last plies; without it the model orders the whole solve.
    * `spawnWorker` (starting kuroobi_ai_thread.js) takes the wasm32-wasip1-threads build on shared memory, searching on `threads` threads.
    */
   static load(
