@@ -353,7 +353,7 @@ From 18 empties, when an evaluator is given, **the full-depth endgame
 search is first run with selectivity**. The point is not the warmed table
 but **the score it returns, which centres the exact pass's window**.
 
-- A 6-ply search with the evaluation gives the first estimate
+- A 2-ply search with the evaluation gives the first estimate
 - Three rungs, `t = 1.2`, `2.4`, `3.6`, each searched in a window ±2 around
   the previous score, widened on a fail. A rung cuts at null-window nodes
   of 13 empties and up, and only where the node fails high: a two-ply value
@@ -363,7 +363,7 @@ but **the score it returns, which centres the exact pass's window**.
   endgame network's at 20 empties and fewer and the NNUE's above; a static
   value far enough under the goal skips the two-ply search
 - After each rung the table's entries are **demoted to a treatment that
-  trusts the best move only** (`demote_to_seed_shared`, a date bump:
+  trusts the best move only** (`demote_to_seeds`, a date bump:
   entries at 13 or more empties from an earlier date keep only their
   move; below 13 no cut is selective, so those stay exact). An exact
   search must not believe estimated bounds, and without the demotion a
@@ -396,16 +396,17 @@ window at the shared lower bound and re-search on an improvement.
 - **Where**: at the root after its first move; at PVS nodes from 16
   empties after the first move (YBWC); and at expected All nodes of the
   null window between 16 and 24 empties, every sibling at once, the
-  first included
+  first included. With a worker asleep, from 13 empties
 - **A cut node searches its second move alone** before splitting
-  the rest: a cut node whose first move failed is usually cut by the next
+  the rest: a cut node whose first move failed is usually cut by the next.
+  With three or more workers asleep it splits at once
 - **A helper's cut stops the owner's own child too**, through the split's
   abort flag, or the owner finishes a refuted subtree
 - **A waiting owner helps only splits under its own**; anything else
   could outlast the result it is waiting for. Idle helpers join the split
   nearest the root
 - Each thread has its own `l4` / `l56` / `l78` / `nw` caches; the main table is
-  shared under striped spin locks
+  shared without locks
 
 ---
 
@@ -458,7 +459,7 @@ n times).
 ### Entry layout (32 bytes)
 
 ```
-black u64 | white u64 | lower i8 | upper i8 | depth u8 | best u8 | flags u8 | date u8 | pad[2]
+black ^ data u64 | white ^ data.rotl(32) u64 | data u64: lower i8 | upper i8 | depth u8 | best u8 | flags u8 | date u8 | pad[2]
 ```
 
 - **No hash key is stored**. `(black, white, player)` identifies the
@@ -467,11 +468,14 @@ black u64 | white u64 | lower i8 | upper i8 | depth u8 | best u8 | flags u8 | da
   sentinels
 - At 32 bytes, **two entries fit in one cache line, so a 2-way
   associative bucket costs a single memory access**
-- `flags` holds the used / side-to-move / seed bits; `date` ages
-  entries between rungs and between solves
+- `flags` holds the used / side-to-move bits; `date` ages entries between
+  rungs and between solves
+- **No locks**: the fields sit in one data word, and both board words are
+  stored XORed with it. A read that caught two writes matches no board
+  and counts as a miss
 
 The table is kept across solves: a new solve advances the date, which
-turns older entries at 12 or more empties into seeds that keep only
+turns older entries at 13 or more empties into seeds that keep only
 their move. It is wiped only when the date would wrap, after a solve that
 was aborted, and between games (`Engine::clear_tables`).
 

@@ -741,13 +741,7 @@ impl HashEntry {
 
     #[inline]
     fn is_seed(&self, now: u8) -> bool {
-        if self.flags & 4 != 0 {
-            return true;
-        }
-        if self.date == now {
-            return false;
-        }
-        self.depth >= SEED_MIN_EMPTIES
+        self.date != now && self.depth >= SEED_MIN_EMPTIES
     }
 
     #[inline]
@@ -945,7 +939,7 @@ impl HashTable {
         slot.store(e);
     }
 
-    fn demote_to_seed_shared(&self) {
+    fn demote_to_seeds(&self) {
         let next = self.date().wrapping_add(1).max(1);
         self.date.store(next, std::sync::atomic::Ordering::Relaxed);
     }
@@ -956,50 +950,8 @@ impl HashTable {
             self.wipe(threads);
             self.date.store(1, std::sync::atomic::Ordering::Relaxed);
         } else {
-            self.demote_to_seed_shared();
+            self.demote_to_seeds();
         }
-    }
-
-    fn seed_update(
-        &self,
-        board: &Board,
-        hash: u64,
-        depth: u8,
-        lower8: i8,
-        upper8: i8,
-        best: Option<Position>,
-    ) {
-        let now = self.date();
-        let (s0, s1) = self.pair(hash);
-        let (e0, e1) = (s0.load(), s1.load());
-        let (slot, old) = if e0.matches(board) {
-            (s0, e0)
-        } else if e1.matches(board) {
-            (s1, e1)
-        } else if !e0.used() {
-            (s0, e0)
-        } else if !e1.used() {
-            (s1, e1)
-        } else if e0.is_seed(now) && e0.depth <= depth {
-            (s0, e0)
-        } else if e1.is_seed(now) && e1.depth <= depth {
-            (s1, e1)
-        } else {
-            return; // never evict a real entry for a seed
-        };
-        if old.used() && !old.is_seed(now) {
-            return;
-        }
-        slot.store(HashEntry {
-            black: board.black,
-            white: board.white,
-            lower8,
-            upper8,
-            depth,
-            best8: best.map_or(255, |p| p.index()),
-            flags: 1 | ((board.player as u8) << 1) | 4,
-            date: now,
-        });
     }
 }
 
@@ -1431,7 +1383,7 @@ impl Solver {
                 let width = self.center_width.unwrap_or(VALUED_ASPIRATION_WIDTH);
                 let s = w.aspiration_width(&mut b, guess, width, ev);
                 w.selective = None;
-                w.tt.demote_to_seed_shared();
+                w.tt.demote_to_seeds();
                 return (s, w.nodes, w.best, w.into_scratch(), None);
             }
             let mut warm = None;
@@ -1449,10 +1401,10 @@ impl Solver {
                         warm = Some((s, w.best));
                     }
                     guess = s - (s & 1);
-                    w.tt.demote_to_seed_shared();
+                    w.tt.demote_to_seeds();
                     w.warm_score = Some(guess);
                 }
-                w.tt.demote_to_seed_shared();
+                w.tt.demote_to_seeds();
             }
 
             let v = match mode {
@@ -1486,7 +1438,6 @@ impl Worker<'_> {
         depth: u8,
         alpha: f32,
         beta: f32,
-        store: bool,
     ) -> f32 {
         self.nodes += 1;
 
@@ -1521,7 +1472,6 @@ impl Worker<'_> {
                 depth,
                 -beta,
                 -alpha,
-                store,
             );
         }
 
@@ -1560,8 +1510,6 @@ impl Worker<'_> {
 
         let mut alpha = alpha;
         let mut best_val = f32::NEG_INFINITY;
-        let mut best_move = None;
-        let orig_alpha = alpha;
         for (pos, child, child_hash, flipped, _) in children.iter() {
             let saved = *indices;
             ix.apply(indices, *pos, *flipped, mover);
@@ -1574,12 +1522,10 @@ impl Worker<'_> {
                 depth - 1,
                 -beta,
                 -alpha,
-                store,
             );
             *indices = saved;
             if v > best_val {
                 best_val = v;
-                best_move = Some(*pos);
                 if v > alpha {
                     alpha = v;
                 }
@@ -1589,13 +1535,6 @@ impl Worker<'_> {
             }
         }
 
-        if store {
-            let v8 = best_val.round().clamp(-64.0, 64.0) as i8;
-            let lower8 = if best_val > orig_alpha { v8 } else { i8::MIN };
-            let upper8 = if best_val < beta { v8 } else { i8::MAX };
-            self.tt
-                .seed_update(board, hash, depth, lower8, upper8, best_move);
-        }
         best_val
     }
 
@@ -1646,7 +1585,6 @@ impl Worker<'_> {
             depth,
             f32::NEG_INFINITY,
             f32::INFINITY,
-            false,
         );
         let rounded = (v / 2.0).round() as i32 * 2;
         rounded.clamp(-62, 62)
@@ -3450,15 +3388,15 @@ impl Worker<'_> {
         let ix = ev.indexer();
         let mut indices = ix.init(board.black, board.white);
         let (inf, neg_inf) = (f32::INFINITY, f32::NEG_INFINITY);
-        let d0 = self.seed_search(board, hash, ev, ix, &mut indices, 0, neg_inf, inf, false);
+        let d0 = self.seed_search(board, hash, ev, ix, &mut indices, 0, neg_inf, inf);
         if hi < 64.0 && d0 >= upper as f32 + gate {
-            let v = self.seed_search(board, hash, ev, ix, &mut indices, pd, hi - 1.0, hi, false);
+            let v = self.seed_search(board, hash, ev, ix, &mut indices, pd, hi - 1.0, hi);
             if v >= hi {
                 return Some(upper);
             }
         }
         if lo > -64.0 && d0 <= lower as f32 - gate {
-            let v = self.seed_search(board, hash, ev, ix, &mut indices, pd, lo, lo + 1.0, false);
+            let v = self.seed_search(board, hash, ev, ix, &mut indices, pd, lo, lo + 1.0);
             if v <= lo {
                 return Some(lower);
             }
