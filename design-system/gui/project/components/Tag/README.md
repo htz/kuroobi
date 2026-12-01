@@ -1,4 +1,4 @@
-A small label showing a state or category. Used for a match's "Observing", "Adjourned" and "Finished", the lobby's "Adjourned", "To you" and "Sent", and so on.
+A small label showing a state or category. Used for a match's format, "Adjourned" and "Finished", the lobby's "Adjourned", "To you" and "Sent", and so on.
 
 ## When to use
 - To attach a short category word beside a row or heading.
@@ -17,4 +17,4 @@ A small label showing a state or category. Used for a match's "Observing", "Adjo
 - `Badge`: a red count circle.
 - `Dot`: just a coloured dot.
 
-Used in: `crates/gui/src-ui/js/components/ggs.tsx` ("Observing", "Adjourned", "Finished" in the match list), `GgsScreens.tsx`, each screen under `ggs/` (lobby, chat, login, players, results, tournaments), `SettingsScreen.tsx`, `Dialogs.tsx` (the format a loaded game record was read as).
+Used in: `crates/gui/src-ui/js/components/ggs.tsx` (the format, "Adjourned" and "Aborted" in the match list), `GgsScreens.tsx`, each screen under `ggs/` (lobby, chat, login, players, tournaments), `fs/FsScreens.tsx`, `SettingsScreen.tsx`, `Dialogs.tsx` (the format a loaded game record was read as).

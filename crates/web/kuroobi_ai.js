@@ -24,8 +24,8 @@ function confidence(t) {
 }
 
 /**
- * The threads a search holds at once: the midgame's and the solver's helpers, a solve's own beside them, and its
- * deadline watch (4 threads held 10, 8 threads 22). The pool keeps a few more.
+ * The threads a search holds at once: the midgame's and the solver's helpers, and beside them the `threads` that wipe
+ * the solver's table (4 threads held 10, 8 threads 22). The pool keeps a few more.
  */
 const poolSize = (threads) => 3 * (threads - 1) + 1 + 4;
 
@@ -116,7 +116,7 @@ export class KuroobiAI {
     };
   }
 
-  /** The move at a fixed strength: a `depth`-deep search, or the exact solve from `solveEmpties` squares left. */
+  /** The move at a fixed strength: a `depth`-deep search, the exact solve from `solveEmpties` squares left, or a selective one just above that at the deeper levels. */
   chooseLevel(depth, solveEmpties) {
     const move = this.x.choose_level(depth >>> 0, solveEmpties >>> 0);
     return {
@@ -129,7 +129,7 @@ export class KuroobiAI {
     };
   }
 
-  /** The position's value for the mover: solved from `solveEmpties` squares left, else a `depth`-deep search. */
+  /** The position's value for the mover: solved from `solveEmpties` squares left, selectively just above that at the deeper levels, else a `depth`-deep search. */
   evaluate(depth, solveEmpties) {
     const score = this.x.evaluate(depth >>> 0, solveEmpties >>> 0);
     return {
@@ -140,7 +140,7 @@ export class KuroobiAI {
     };
   }
 
-  /** Every legal move valued at `depth`, best first. */
+  /** Every legal move valued at `depth` (one more when the game's search ends at the other parity), best first. */
   analyze(depth) {
     const n = this.x.analyze(depth >>> 0);
     const out = [];

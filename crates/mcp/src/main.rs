@@ -44,8 +44,8 @@ fn socket(instance: &str) -> PathBuf {
 type Tool = (&'static str, &'static str, Value, Vec<&'static str>);
 
 /// Tools that only pass their arguments on to one GUI command: (tool, command, arguments, help).
-/// An argument is `name:type` with type s(tring), b(ool), i(nteger), o(bject) or a(rray); `?` makes
-/// it optional.
+/// An argument is `name:type` with type s(tring), b(ool), i(nteger), n(umber), o(bject) or a(rray);
+/// `?` makes it optional.
 const PASS: &[(&str, &str, &[&str], &str)] = &[
     ("ggs__logout", "ggs_disconnect", &[], "Log out, as the Logout button does (auto login at the next launch is cleared)."),
     ("ggs__accounts", "ggs_accounts", &[], "The saved accounts."),

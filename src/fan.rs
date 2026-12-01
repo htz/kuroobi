@@ -65,7 +65,7 @@ struct Kid {
     stop: Arc<AbortChain>,
 }
 
-/// The kids of one fan, each searched once by whoever takes it first.
+/// The kids of one fan, each taken once, by whoever comes first; the owner may take over a slow helper's.
 pub(crate) struct Kids {
     kids: Vec<Kid>,
     left: AtomicUsize,

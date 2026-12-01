@@ -46,7 +46,7 @@ pub struct TdGame {
     pub id: String,
     pub tid: u32,
     pub opp: String,
-    /// Disc difference for us, summed over both boards of a synchro pair.
+    /// Disc difference for us as GGS scores the match: the mean of both boards of a synchro pair.
     pub diff: Option<i32>,
 }
 

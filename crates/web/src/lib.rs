@@ -16,7 +16,7 @@ use kuroobi::engine::{Engine, EngineAssets, EngineConfig, MoveEval};
 use kuroobi::nnue::Nnue;
 use kuroobi::pattern::{NNUE_PATTERNS, NNUE_TIED_PATTERNS};
 
-/// 16 MB each; with the model's integer tables an instance stays near 250 MB.
+/// 32 MB each; with the model's integer tables an instance stays near 250 MB.
 const MIDGAME_TABLE_BITS: u32 = 20;
 const SOLVER_TABLE_BITS: u32 = 20;
 
@@ -142,8 +142,8 @@ pub extern "C" fn choose(clock_ms: u32) -> i32 {
     })
 }
 
-/// The move at a fixed strength, as the app's levels play: a `depth`-deep search, or the exact solve
-/// once `solve_empties` or fewer squares are left. -1 when there is none to play.
+/// The move at a fixed strength, as the app's levels play: a `depth`-deep search, the exact solve
+/// once `solve_empties` or fewer squares are left, or just above that at the deeper levels a selective one. -1 when there is none to play.
 #[no_mangle]
 pub extern "C" fn choose_level(depth: u32, solve_empties: u32) -> i32 {
     with_ai(-1, |ai| {
@@ -153,7 +153,7 @@ pub extern "C" fn choose_level(depth: u32, solve_empties: u32) -> i32 {
 }
 
 /// For study's graph, as the app values a position: solved once `solve_empties` or fewer squares are left,
-/// else a `depth`-deep search. In discs for the mover; read [`last_exact`] and [`last_depth`] after it.
+/// selectively just above that at the deeper levels, else a `depth`-deep search. In discs for the mover; read [`last_exact`] and [`last_depth`] after it.
 #[no_mangle]
 pub extern "C" fn evaluate(depth: u32, solve_empties: u32) -> f32 {
     with_ai(0.0, |ai| {
@@ -162,7 +162,8 @@ pub extern "C" fn evaluate(depth: u32, solve_empties: u32) -> f32 {
     })
 }
 
-/// For study: every legal move valued at `depth`, solved outright when no deeper than that.
+/// For study: every legal move valued at `depth` (one more when the game's search ends at the other parity),
+/// solved outright when no deeper than that.
 /// Returns how many moves were valued; read them with [`analysis_move`] and [`analysis_score`], best first.
 #[no_mangle]
 pub extern "C" fn analyze(depth: u32) -> u32 {

@@ -466,7 +466,7 @@ export type ScoreSide = { count: number; turn?: boolean; busy?: string };
 /**
  * Both sides' disc counts above the board, large. The side to move stands out: its card is raised, its stone ringed
  * (the ring breathes while KUROOBI thinks); the other side's stone and count fade back. Once the game is over the two
- * cards become one, the `result` beside the final count, so the counts are never said twice. `tone` is the reader's
+ * cards say who won beside the final counts; the `result`'s `title` is for screen readers. `tone` is the reader's
  * side of it in a game (a win in the accent, a loss in `bad`); `neutral` for a draw and for study.
  */
 export function Scoreboard({ lang, black, white, result }: {

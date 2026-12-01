@@ -21,4 +21,4 @@ A button with a text label. Use it wherever pressing triggers an action, such as
 - `IconButton`: a 32px square button with no border, icon only.
 - `Segmented`: lays out mutually exclusive options.
 
-Used in: nearly every screen of the app (the toolbar in `App.tsx`, `PlayDock.tsx`, `BookScreen.tsx`, `LearnLog.tsx`, `AskSheet.tsx`, `Dialogs.tsx`, `KifuViewer.tsx`, `SettingsScreen.tsx`, `GgsScreens.tsx` and each screen under `ggs/`) and inside components (`Confirm` and `Toolbar` in `components/layout.tsx`, `MoveScrub` in `components/data.tsx`, `FormulaEditor` in `components/ggs.tsx`).
+Used in: nearly every screen of the app (the toolbar in `App.tsx`, `PlayDock.tsx`, `BookScreen.tsx`, `LearnLog.tsx`, `AskSheet.tsx`, `Dialogs.tsx`, `KifuViewer.tsx`, `SettingsScreen.tsx`, `BoardEdit.tsx`, `GgsScreens.tsx`, each screen under `ggs/` and `fs/FsScreens.tsx`) and inside components (`Confirm` and `Toolbar` in `components/layout.tsx`, `MoveScrub` in `components/data.tsx`, `FormulaEditor` in `components/ggs.tsx`).

@@ -20,9 +20,9 @@ use std::arch::aarch64::{int16x8_t, int16x8x4_t, int32x4_t, int8x16_t, int8x16x2
 
 /// Rows are scaled so that `1.0` is this many steps.
 const ROW_ONE: i32 = 512;
-/// A row lane is clamped at this before the product, one step short of `ROW_ONE` so the product of two clamped lanes fits a byte.
+/// A row lane is clamped at this before the product, two steps short of `ROW_ONE`, so the product of two clamped lanes fits a byte.
 const ROW_CLAMP: i16 = 510;
-/// `L1`'s input, padded to whole 16-byte groups plus one extra chunk of four so the mobility lane (index 256) has a home.
+/// `L1`'s input, padded to whole 16-byte groups plus two extra chunks of four so the mobility lane (index 256) has a home.
 #[cfg(any(
     all(target_arch = "aarch64", not(feature = "nnue-scalar")),
     all(
@@ -230,11 +230,11 @@ fn packed_index(out: usize, inp: usize, n_out: usize) -> usize {
 }
 
 pub(super) struct StackQ<D: Dims> {
-    /// Transformer rows per perspective, `[feature][ACC_DIMS]`, the White copy pre-swapped.
+    /// Transformer rows per perspective, `[feature][ACC]`, the White copy pre-swapped.
     ft_b: Vec<i16>,
     ft_w: Vec<i16>,
     ft_bias: Vec<i16>,
-    /// Phase-adaptive rows per perspective, `[bucket][feature][PA_DIMS]`.
+    /// Phase-adaptive rows per perspective, `[bucket][feature][PA]`.
     pa_b: Vec<i16>,
     pa_w: Vec<i16>,
     pa_bias: Vec<i16>,

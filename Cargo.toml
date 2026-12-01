@@ -33,17 +33,17 @@ criterion = "0.5"
 default = []
 # GPU training (`nnue_train --gpu`, `linear_train --gpu`).
 gpu = ["dep:wgpu", "dep:bytemuck"]
-# Read the solver's tuning knobs from environment variables at first use
+# Read the search's tuning knobs from environment variables at first use
 # instead of compiling their defaults in. Sweeps need this; the default
 # build folds the knobs to constants so dead regimes cost nothing.
 tunable = []
-# Force the scalar NNUE accumulator path even on aarch64 (to measure the
-# NEON speedup). Off by default; NEON is used automatically on aarch64.
+# Force the portable NNUE read-out even on aarch64 and AVX2 (to measure the
+# NEON and AVX2 speedup). Off by default; either is used automatically where built in.
 nnue-scalar = []
-# The solver orders moves with the NNUE instead of the linear evaluator, so one model is all a build ships.
+# The solver orders moves with the NNUE instead of the endgame network, so one model is all a build ships.
 nnue-order = []
 # Kuroobi for web's smaller network. The NEON and AVX2 read-outs are written
-# for the full width, so it runs the scalar one.
+# for the full width, so it runs the portable one.
 nnue-web = ["nnue-scalar"]
 # The web build orders the solve at 20 empties and below with a far smaller network (`nnue::OrderNnue`, `endgame.bin`).
 order-nnue = ["nnue-order", "nnue-web"]

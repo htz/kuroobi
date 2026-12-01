@@ -9,16 +9,17 @@ options are listed in [CLI tools](cli.md#training).
 
 The record format is `kuroobi::record`, 24 bytes in a `.rec` file:
 mover's discs, opponent's discs, search value, what the search value is
-(solved, midgame search and its depth, or unknown), final disc
-difference and where it comes from, move played, random-move flag, side
-to move, and whether the record starts a game. Ply is `60 - empties`.
+(solved, selective solve and its ProbCut t, midgame search and its depth,
+or unknown), final disc difference and where it comes from, move played,
+random-move flag, side to move, and whether the record starts a game.
+Ply is `60 - empties`.
 The teacher value is derived on load by the record's rule: the first two
 plies teach 0, a random-move position (or one without a game result)
 teaches its search value, every other position teaches the game's final
 disc difference.
-`--search-value-to-ply n` makes every position up to ply n teach its
-search value instead. In memory an example is the mover's discs as Black
-with the teacher value from the mover's view.
+`--search-value-to-ply n` makes every position from ply 2 up to ply n
+teach its search value instead. In memory an example is the mover's discs
+as Black with the teacher value from the mover's view.
 
 Filters drop positions by ply, random moves and the gap between search
 value and result (`--min-ply`, `--max-ply`, `--drop-random`,
@@ -34,19 +35,21 @@ a corpus of tens of GB on disk would not load whole, while re-reading it
 every epoch costs seconds against minutes of training.
 
 - The shard plan is drawn up from file sizes alone. The binary is
-  fixed-length, so `size / 27` is the exact count and the split is
+  fixed-length, so `size / 24` is the exact count and the split is
   decided before reading anything
 - **Shuffling happens within a shard**, and **the order of the files is
   permuted every epoch**, so the same files are not always together.
   `nnue_train --interleave` instead builds each shard from a slice of
   every file
-- The learning-rate schedule advances by epochs, not shards: a shard is a
-  pass that splits one epoch
-- Buffers are reused between shards, sparing the allocator repeated
-  GB-scale allocation and release
+- `--decay` and `--plateau` move the learning rate by epochs, not shards: a
+  shard is a pass that splits one epoch. `--cosine` moves it every shard in
+  `linear_train` (Adam) and every minibatch in `nnue_train`
+- `linear_train` reuses its buffers between shards, sparing the allocator
+  repeated GB-scale allocation and release
 
 Peak RSS therefore does not depend on the size of the dataset: it is
-`--max-examples × 24 bytes` plus the model.
+`--max-examples × 24 bytes` (twice that in `linear_train`, whose shuffle
+scatters into a second buffer) plus the model.
 
 ### Judging a run by held-out data (`--val`)
 
@@ -57,9 +60,9 @@ not be used to decide when to stop.**
 
 `--val <file>` (repeatable) scores the held-out set with frozen weights
 after every epoch and keeps the best weights separately — `<weights>.best`
-for `linear_train`, `--out` for `nnue_train` (whose latest epoch goes to
-`<out>.last.bin`). Since the last epoch is not necessarily the best, the
-kept file is the deliverable.
+for `linear_train`, `--out` for `nnue_train` (whose latest epoch goes
+beside it with the extension replaced by `.last.bin`). Since the last
+epoch is not necessarily the best, the kept file is the deliverable.
 
 Strength is judged by head-to-head games.
 
@@ -96,8 +99,9 @@ The per-stage options (`--per-stage-best`, `--plateau`, `--patience`,
 `--cell-lr`, …) treat each of the 61 stages as the separate model it is.
 
 `--gpu` trains with minibatch Adam on the GPU instead (`gpu` feature),
-eight rows per position, one per symmetric form; a run aimed at one stage
-carries only that stage's tables, so several share a device.
+one row per position, the folded cells standing for its other forms; a
+run aimed at one stage carries only that stage's tables, so several share
+a device.
 
 ## NNUE training (`nnue_train`)
 
@@ -109,9 +113,10 @@ symmetric by construction, so the symmetric forms are training data:
 one form per example per epoch. `--init` starts from existing weights
 with a cold optimizer; `--checkpoint` / `--resume` carry the optimizer's
 moments and loop state, so a resumed run is indistinguishable from an
-uninterrupted one. `--train-stages lo-hi` trains only the per-stage heads
-of a range that covers whole phase-table buckets, leaving every other
-stage untouched.
+uninterrupted one, but for the `--factor-heads` read-out's moments, which
+start cold. `--train-stages lo-hi` trains only the per-stage heads
+and the phase table's rows of a range that covers whole phase-table buckets,
+leaving every other stage untouched.
 
 After training, `nnue_mpccalib` measures the network's ProbCut σ (and
 α) and writes it into the same weights file
@@ -136,7 +141,8 @@ accumulator gradients are packed as pairs of halves, and the narrower
 table takes two segments per workgroup.
 
 With the step sparse, the CPU side — building each batch's sparse
-rows, single-threaded — is the larger share of a batch.
+rows, one thread for each of the two tables — is the larger share of a
+batch.
 
 `KUROOBI_GPU_PROF=1` prints the per-kernel breakdown; `KUROOBI_TRAIN_PROF=1`
 splits an epoch into load / shuffle / pass / val.

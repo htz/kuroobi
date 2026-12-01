@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 use crate::linear::{Linear, NUM_TABLE_SIZE, STAGE_COUNT};
 use crate::trainer::Example;
 
-/// Threads per workgroup, for both kernels.
+/// Threads per workgroup, for every kernel.
 const WG: u32 = 256;
 
 /// Adam, matching `AdamOptimizer`'s defaults.
@@ -44,7 +44,7 @@ pub struct LinearGpu {
     b_m: wgpu::Buffer,
     b_v: wgpu::Buffer,
     b_t: wgpu::Buffer,
-    /// Two of each per-batch buffer: the device is still reading one while the host builds the next, which is what keeps both busy.
+    /// Two submissions' worth of per-batch buffers: the device is still reading one while the host builds the next, which is what keeps both busy.
     b_ex: Vec<wgpu::Buffer>,
     b_msq: wgpu::Buffer,
     b_mptr: wgpu::Buffer,
@@ -61,7 +61,7 @@ pub struct LinearGpu {
     stages: (usize, usize),
     cells_per_row: usize,
     max_rows: usize,
-    /// Scratch reused between batches so a multi-gigabyte alloc/free pair does not happen 20,000 times an epoch.
+    /// Scratch reused between batches so an alloc/free pair does not happen 20,000 times an epoch.
     ex_words: Vec<u32>,
 }
 

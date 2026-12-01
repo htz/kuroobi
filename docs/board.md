@@ -40,15 +40,17 @@ not an opponent disc is isolated with a lowest-set-bit operation; if it
 holds one's own disc, every ray square below it flips. The scan has no
 branches and no loop over run length.
 
-On arm64 the scan runs two rays per NEON register from one setup of the
-board (`BoardCtx`); elsewhere `flippable_scalar` scans one ray at a
-time. `flippable2` / `flippable3` / `flippable4` compute the flips of
-several squares from that one setup, which move generation in the solver
-uses. Tests hold both paths to a naive square-by-square walk.
+On arm64 the scan runs two rays per NEON register, and on x86-64 built
+with AVX2 four per register, from one setup of the board (`BoardCtx`);
+elsewhere `flippable_scalar` scans one ray at a time. `FlipCtx` and
+`flippable2` / `flippable3` / `flippable4` compute the flips of several
+squares from that one setup, which the solver uses. Tests hold the vector
+and scalar paths to a naive square-by-square walk.
 
 For the last empty square the solver needs only how many discs each side
-would flip: `count_last_flips` reads both counts from one table lookup
-per line through the square.
+would flip: `count_last_flips` reads both counts from at most one table
+lookup per line through the square (near an edge the two diagonals share
+one).
 
 ### Legal move generation — a Kogge-Stone-style doubling smear
 
@@ -60,8 +62,9 @@ The step sequence 1→1→2→2 covers reversi's maximum run length of 6, and
 sequential shifts. The scalar path, `some_mobility`, handles both signs
 of a direction in one function as **unrolled straight-line code**; on
 arm64 `mobility` is a NEON kernel doing the same for both diagonals at
-once. ORing the four axes and ANDing with the empty squares yields the
-legal move bitboard, and the mobility count is a single popcount.
+once, and on x86-64 built with AVX2 one doing all four axes at once.
+ORing the four axes and ANDing with the empty squares yields the legal
+move bitboard, and the mobility count is a single popcount.
 
 Edge wrap-around is handled by masking **the opponent's bitboard just
 once** per axis rather than at every step:
@@ -114,9 +117,10 @@ symmetric forms (the four rotations, then the mirror and its rotations);
 `zobrist::board_hash(player, opponent)` is the one position hash for every
 transposition table. It is keyed on the side-to-move pair, not on black
 and white, so the same discs with the same mover hash alike whichever
-colour that mover is. On arm64 it is two chained CRC32C instructions (the high
-half hashes `player`, the low half folds in `opponent`); without the CRC
-extension it falls back to a multiply-xorshift mix.
+colour that mover is. It is two chained CRC32C steps (the high half hashes
+`player`, the low half folds in `opponent`), run as instructions on arm64
+with the CRC extension and on x86-64 built with SSE4.2; elsewhere a byte
+table computes the same values.
 
 ---
 
@@ -132,14 +136,15 @@ final score is at most `64 - 2S`.
   one-dimensional 8-square line, the set that "cannot be flipped no
   matter how play goes" is computed by **greatest-fixed-point
   iteration** (`build_edge_table`, a `const fn`, so the 64KB table is
-  built at compile time). The four edges are read with gather/scatter
+  built at compile time). The two rank edges are read with
+  gather/scatter, the two file edges are bytes
 - **Full lines** (`full_lines`) are computed bit-parallel by a
   byte-wise AND reduction (four directions: horizontal, vertical and
   both diagonals)
-- **Propagation loop**: in each of the four directions a disc
-  sandwiched between "one's own disc or a wall" is accepted as stable;
-  iterate until nothing changes. `stable_count_at_least` stops as soon
-  as the count reaches what the caller needs
+- **Propagation loop**: an interior disc whose line in each of the four
+  directions is full or holds a stable disc next to it is accepted as
+  stable; iterate until nothing changes. `stable_count_at_least` stops
+  as soon as the count reaches what the caller needs
 
 The solver uses it only to prove a fail low (the α side), behind two
 cheap gates. The α value must be high enough for the empty count

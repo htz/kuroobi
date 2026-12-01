@@ -49,7 +49,7 @@ pub struct Record {
     pub sq: u8,
     pub black_to_move: bool,
     pub score_kind: ScoreKind,
-    /// Midgame search depth; 0 when solved or unknown.
+    /// Midgame search depth, or a selective solve's ProbCut t in tenths; 0 when exact or unknown.
     pub score_depth: u8,
     /// 0: `game_score` is the game's own result. K: the solved value of this game's position at K
     /// empties, carried back along the moves before it (or, at K itself, this position's own value).

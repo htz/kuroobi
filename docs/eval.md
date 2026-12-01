@@ -26,12 +26,13 @@ is looked up, and the results are summed.
 The index is base-3 with `0 = own, 1 = opponent, 2 = empty` (the leading
 square is the most significant digit), and the table size is `3^size`.
 
-Two sets are kept, both constants in `pattern.rs`:
+Three sets are kept, all constants in `pattern.rs`:
 
 | Set | Patterns | Masks incl. orientations | Read by |
 |---|---|---|---|
 | `LINEAR_PATTERNS` | 17 | 72 | The linear evaluator. The KUROOBI patterns: sixteen 9- and 10-square shapes in four orientations each (rows 2-4 and the 3x3 corner widened to 10 squares, the diagonals, edge and corner shapes) plus a 2x5 corner block in eight |
 | `NNUE_PATTERNS` | 32 | 32 | The NNUE's feature set: 7- to 9-square shapes, every orientation its own table |
+| `NNUE_TIED_PATTERNS` | 9 | 32 | The web build's order network: `NNUE_PATTERNS`' masks in the same order, symmetric ones sharing a table |
 
 Trying another set means editing these constants and retraining; a
 weights file records its table sizes, so weights of another set do not
@@ -52,9 +53,8 @@ are four, each has one symmetry that maps it onto itself with its squares
 in another order, so every index has a mirror image that must carry the
 same value; the 2x5 block has eight and no such symmetry.
 `fold[pattern][index]` maps an index to its cell; a folded table has a
-little over half as many cells as indices. The search does not pay for
-this: on load the cells are unfolded into the flat tables it indexes
-directly.
+little over half as many cells as indices. On load the cells are unfolded
+into flat tables that the incremental indices address directly.
 
 Folding makes the evaluation the same for all eight forms of a board by
 construction, so training reads each position once instead of eight
@@ -65,8 +65,7 @@ added**. The total disc count is fixed within a stage, so this effectively
 expresses the **disc difference** and supplies the global information that
 local patterns alone cannot provide.
 
-The solver's move ordering reads the tables quantised to i8
-(`eval_order_bb`); training and `eval` use f32.
+Training and `eval` use f32.
 
 ### Weight file format
 
@@ -137,8 +136,8 @@ through a non-linear network goes below it.
   values and the side to move's mobility; its output also takes the 256
   inputs directly
 
-The weights file's magic is `BBRVNN11`, the only format read. Its header
-carries the accumulator width, the feature count and the phase-table and
+The weights file's magic is `BBRVNN11`; the only other format read is the
+web model `nnue_to_web` writes (`BBRVWEB1`). Its header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
 model's own ProbCut calibration — σ(empties, depth, probe depth) and the
 per-position factor α — written by `nnue_mpccalib`
@@ -162,7 +161,9 @@ The search runs the network in integers (`nnue/stack_q.rs`, built by
   each evaluation reads one copy. NEON sums the rows a lane group at a
   time in independent registers, prefetching the next rows, so the 32 rows
   do not form one serial dependency chain
-- The stack in **i8** weights with i32 sums, laid out for `vdotq_laneq_s32`
+- The stack's two hidden layers in **i8** weights and its output layer in
+  **i16**, with i32 sums. The i8 weights are laid out for
+  `vdotq_laneq_s32`; AVX2 and WebAssembly read a copy as i16 pairs
 
 **i16 is the precision of the tables.** f32 and i32 cost about five times
 the time for no measurable accuracy; i16 loses about 0.1% of MSE.

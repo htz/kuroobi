@@ -5,7 +5,7 @@ The eval graph shown at the bottom of the study screen. It draws the disc differ
 - Not for: the small trend during a GGS game (`EvalTrend`).
 
 ## Props
-- `points`: an array of `{ value, exact?, book? }` indexed by move number n. Unanalysed moves are `undefined` (no line or point is drawn).
+- `points`: an array of `{ value, exact?, book?, selective? }` indexed by move number n. `selective` is a selective endgame solve's confidence (%). Unanalysed moves are `undefined` (no line or point is drawn).
 - Values are from Black's view (+ is good for Black). The heading is "Eval graph (black view)", the top is "Black ahead" and the bottom "White ahead".
 - `plies`: the number of moves on the horizontal axis (defaults to `points.length - 1`). `cursor`: a dotted line at the current move.
 - `blunder`: `{ at, loss }`. A vertical line in the `bad` colour and "Move 32 losing move ▼7".
@@ -17,7 +17,7 @@ The eval graph shown at the bottom of the study screen. It draws the disc differ
 
 ## Rules
 - The vertical axis is in steps of 8 discs and widens to fit the values, up to 64. The horizontal axis is marked every 10 moves.
-- Point colours: book `gold`, solve `text` (slightly larger point), search `accent`. The line is `accent`.
+- Point colours: book `gold`, solve `text` (both slightly larger points), a selective solve a ring of `text`, search `accent`. The line is `accent`.
 - The background is `panel` with a `border` line on top. The plot area has a `bg` background and corner radius 8. The zero line is `border`; other gridlines are dotted `border-weak`. Text is `sub`; the heading is `fs-6`.
 - Scales with the width, keeping its aspect ratio (based on width 800 and height 210, minimum 120).
 

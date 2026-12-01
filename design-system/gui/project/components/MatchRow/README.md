@@ -13,7 +13,7 @@ A row in the left list of GGS "Play / observe" that shows one game in two lines:
 
 ## Rules
 - A finished game has a bar before each name (3x14px): `ok` for the winner, `bad` for the loser, `sub` for both in a draw. The winner's name is weight 600 in `text`, every other name of a game that is over is `sub`. The bars' place is kept on every row, so the names line up.
-- At the right, stacked and right-aligned: the format as a `Tag` (`sub`), and under it the result. A finished game's is the disc difference `fs-5` weight 600 as the first line's player sees it ("+6", "−4", "0"), in that player's bar colour. An adjourned game has "Adjourned" (`bad` `Tag`) and an aborted one "Aborted" (`sub` `Tag`) there. A game in progress has the format alone, and no state tag: the list is headed "In progress" / "Finished".
+- At the right, stacked and right-aligned: the format as a `Tag` (`sub`), and under it the result. A finished game's is the disc difference `fs-5` weight 600 as the first line's player sees it ("+6", "−4", "0"), in that player's bar colour. An adjourned game has "Adjourned" (`bad` `Tag`) and an aborted one "Aborted" (`sub` `Tag`) there. A game in progress has the format alone, and no state tag: the list is headed "In progress" / "Over".
 - The colours are told per player, not from the login name's side, so one's own games and watched ones read the same.
 - Names are one line each and give way with "…"; the right column never shrinks. Only games whose `live` is false show ✕.
 - Row padding `sp-2` vertical and `sp-3` horizontal, a `border-weak` line below. Selected is `picked` (`card` background and a 2px `accent` bar on the left, the same as `ListRow`).

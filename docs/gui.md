@@ -34,7 +34,8 @@ messages (Chat), and a tournament you have joined (Tournaments).
 The status bar at the bottom is the same on every screen. On the left is
 whatever is running — Auto match, Analyzing, Thinking, Learning, the
 node count and the speed of the current search — and on the right CPU,
-memory and the GGS connection. Pressing the GGS connection opens the
+memory, the GGS connection and, once a bot is added, FlipSight's.
+Pressing the GGS connection opens the
 account menu (switch account, log in with another account, log out).
 
 Details of a row picked in a list (a player, a finished game) open in a
@@ -144,13 +145,12 @@ Analysis is held off during a GGS game.
 
 ## Game records
 
-**Paste** (⌘O) and **Load** (the record panel in Play and Study) read
-a paste or a file. The format is **GGF**
-(Generic Game Format), which GGS uses, so a game that does not start
-from the initial position (a random opening) is reproduced along with
-its starting position. The form is worked out from the text, so these
-load as well:
+**Load…** (⌘O; the record panel in Play and Study) reads a paste, or a
+file picked with **From a file…**. The form is worked out from the text:
 
+- **GGF** (Generic Game Format), which GGS uses, so a game that does not
+  start from the initial position (a random opening) is reproduced along
+  with its starting position;
 - a move list (`f5d6c3…`); case, spaces, move numbers such as `2.` and
   other stray text are ignored, so a PlayOK copy loads as it is;
 - a board alone: 64 squares from a1 to h8 and the side to move, where
@@ -159,16 +159,19 @@ load as well:
 - a board followed by the moves played from it;
 - an Othello Quest saved game (its JSON).
 
-Before loading, a preview shows the number of moves and the final
-position, or for a board alone, whose turn it is. If the board
+Before loading, a preview shows the form, the discs and the position at
+the move picked with its slider (the last one at first), which is where
+the record opens; a board alone shows whose turn it is. If the board
 already holds a record, loading asks first ("Replace the record?"),
 wherever the record comes from — a paste, a file, or **Open in study**
 on another screen.
 
-**Save** (⌘S) writes GGF by default; the extension decides the format
-(`.ggf` for GGF, anything else for a move list). The move list drops the
-colours, the result and the starting position, so GGF is the better
-choice for handing a game to other software.
+**Export…** (⌘S) shows the record as **Moves** (the first default), **GGF**,
+**Board + moves** or **Board** (the position on screen), remembering the last
+choice, to **Copy** or **Save to a file…** (`.ggf` for GGF, `.txt` for the
+rest). The move list drops the colours, the result and the starting
+position, so GGF is the better choice for handing a game to other
+software.
 
 ## Board editor
 
@@ -228,14 +231,16 @@ Settings is a screen of its own; changes apply at once.
   coordinates, the grain of the tatami, the disc flip (None / Fast /
   Slow), orientation (Black at bottom / White at bottom / You at bottom,
   which applies to GGS games too) and the mat color.
-- **GGS** — Servers and accounts, Playing and watching, Request rules
-  (see [GGS settings](#ggs-settings)).
+- **AI control** — whether AI tools may drive the app, and how to register
+  `kuroobi-mcp` with them.
+- **GGS** — Account, Servers and accounts, Playing and watching, Request
+  rules, Tournaments (see [GGS settings](#ggs-settings)).
 
 The settings are kept in the OS config directory.
 
 ## Keys
 
-⌘N new game, ⌘Z take back, ⌘S save, ⌘O load, ⌘E edit board (these in
+⌘N new game, ⌘Z take back, ⌘S export, ⌘O load, ⌘E edit board (these in
 Play and Study only; elsewhere ⌘Z stays the text field's undo), ⌘B book, ⌘,
 settings. In Study ← → move one move (⇧ ten, ⌘ to the end); in the Book
 tab ← back, ↑ start, → best move. No shortcut acts while a dialog is
@@ -281,13 +286,14 @@ the search value at the end) is written back to the root with negamax.
   the latest
 
 GGS games, FlipSight games and games finished in Play are imported; a
-record that was merely loaded, a game that does not start from the
-initial position, and games on a server not marked Public are not. A
-FlipSight game is taken from the site's record of it, the opening
+record that was merely loaded, a game in Play that does not start from
+the initial position, and games on a server not marked Public are not. A
+GGS game is imported from the position it started from, a random opening
+included. A FlipSight game is taken from the site's record of it, the opening
 included, so both games of a match against a bot and the single game
 against a person go in. Each has its own switch, all on by default:
-**Import this board's games** under Settings → Engine, **Learn finished
-games into the book** under Settings → GGS → Playing and watching, and
+**Import this board's games** under Settings → Engine, **Learn into
+the book** under Settings → GGS → Playing and watching, and
 the same per bot in FlipSight's My bots.
 
 Whichever client played it, a game goes to the one learner of the
@@ -608,7 +614,7 @@ policies decided by reading the server implementation
 
 ### An adjourned game is not resumed automatically
 
-If the opponent leaves during a game, GGS stores it as **adjourned**
+If the opponent leaves during a rated game, GGS stores it as **adjourned**
 (`Match.C::cb_adjourn`). The clocks stop at that point and there is no
 deadline (`GAME_Stored.H` has no notion of expiry). If the side that is
 losing leaves, analyses and then resumes, **the server does not hold it
@@ -627,21 +633,26 @@ extension **to that same clock** and sends it (`now += ext` in
 simply delivers a healthy-looking `01:30`; the screen cannot tell the
 difference.
 
-And **entering it already decides the loss**. `Game::blacks_result` caps
+And **entering it first already decides the loss**. `Game::blacks_result` caps
 the result of whichever side flagged first at `min(the board, a
 minimum-margin loss)`, so being ahead on the board still does not make
-it a win. The extension is time for avoiding a shutout (a 64-disc loss)
-and nothing else; running that out too makes it a maximum-margin loss.
+it a win. The extension then only limits how large the loss is; running
+that out too makes it a maximum-margin loss.
 
-So the engine decides it is in lost time from "the clock went up": any
+The server does name whoever ran out (`timeout`, `fatal-timeout`), which
+the results record. The client decides its own clock is in the extension
+from "the clock went up" or a clock at 0 once moves have been played: any
 rise beyond the increment that lands within the extension counts, even
 a small one from plenty of time left (from 50 seconds to 1:30 is only 40
-seconds up). Once in it, the engine plays out without searching deep.
+seconds up). Once in it, the engine searches as before, with the
+extension as its clock: the time left as the server sends it, or the
+extension's length while the server still shows 0.
 
 ### Game records are fetched from the archive
 
-For our own games only one board arrives (only an observer's join hands
-over two, the start and the current one), so the live feed alone can
+For our own games only one board arrives at a time (a `join` hands over
+two, the start and the current one, only once moves have been played), so
+the live feed alone can
 miss the starting position of a random opening. The server's archive
 (`tell /os look <number>`) keeps the correct game record, down to **both
 sides' evaluations and time spent**, so a game that has a number is
@@ -658,20 +669,22 @@ and it is wrong: every board then shows the same number and neither
 shows its own. The per-board line fills the result, and the match line
 only fills boards that have none of their own.
 
-An adjourned game has no result of either kind. Rather than showing as
-"a loss by 0", which is what an empty result renders as, it is marked
-as adjourned.
+An adjourned game's lines carry `<name> left` where the margin would be.
+Rather than showing as "a loss by 0", which is what an empty result
+renders as, it is marked as adjourned.
 
 ### An update block carries only the latest move
 
-`update` and `join` hand over the move that was just played, not the
-whole record, so a block that is missed leaves a hole in the move map.
+`update` hands over the move that was just played, not the whole record
+(a `join` lists every move so far), so a block that is missed leaves a
+hole in the move map.
 Anything built by walking the **keys** of that map — an evaluation
 series, for instance — would drop that ply entirely and shift every
 later point by one, and a chart spaced by position would end where the
 holes begin.
 
-So the series is built over `1..=last`, holes included, and the drawing
+So the series is built over `1..=last`, holes included and passes left
+out, and the drawing
 bridges the gaps. The axis then stays honest about where the game got
 to.
 

@@ -50,7 +50,7 @@ impl<D: Dims> Layout for D {}
 const CHUNK: usize = 256;
 
 const WG: usize = 256;
-/// Examples one `K_ROW_GRAD` workgroup sums; longer rows are split so no single workgroup's serial loop bounds the kernel.
+/// Examples one `K_ROW_GRAD` segment covers; longer rows are split so no single segment's serial loop bounds the kernel.
 const SEG: u32 = 256;
 const NO_PART: u32 = u32::MAX;
 /// Fields of the uniform block every kernel reads; see `Params` in the shader prelude.
@@ -469,7 +469,7 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
 }
 "#;
 
-/// One row segment per workgroup: sum the lane gradients of up to `SEG` examples that used the row (CSR order).
+/// `PER` row segments per workgroup (one or more, by the row's width): each sums the lane gradients of up to `SEG` examples that used the row (CSR order).
 const K_ROW_GRAD: &str = r#"
 @group(0) @binding(0) var<storage, read> rec: array<f32>;
 @group(0) @binding(1) var<storage, read> segs: array<u32>;

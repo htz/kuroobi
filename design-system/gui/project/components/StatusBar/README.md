@@ -5,7 +5,7 @@ The status strip at the very bottom of the window. Shows running work on the lef
 
 ## Props
 - `left`: running work in priority order. The task (auto-play running, analysing, thinking N seconds, training) comes first, its details (nodes, speed) after. Empty when nothing is running.
-- `right`: CPU, memory, and the GGS connection (with the login name and server name in parentheses; clicking it opens the account menu).
+- `right`: CPU, memory, and the GGS connection (with the login name and server name in parentheses; clicking it opens the account menu), and, once a FlipSight bot is saved, the FlipSight connection.
 
 ## Rules
 - Height `h-status`, background `bg`, with a `border` line on top. Side padding and spacing within both the left and right groups is `sp-4`.

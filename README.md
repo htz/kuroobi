@@ -99,8 +99,8 @@ jump in the clock, there are only two rating pools — are collected in
 ![What each search covers](docs/img/search-flow.svg)
 
 Responsibility changes as the game goes on. **While the position
-is in the book and every legal move there was scored, nothing is
-searched.** An entry that only scored the moves the records played names
+is in the book, with more than 28 empties, and every legal move there was
+scored, nothing is searched.** An entry that only scored the moves the records played names
 the best of a sample rather than of the position, so it is treated as a
 hint: the search runs, with the book's move first in the ordering.
 
@@ -121,7 +121,9 @@ fills:
 
 A new pass starts only while the budget lasts, and past half of it only
 if the last pass changed the best move or failed low; a pass the
-deadline cuts is thrown away and the previous one's move is played. The
+deadline cuts is thrown away and the previous one's move is played. From
+depth 20, a best move well ahead of every other is played at once, and
+early in the game one with a close rival gets a larger budget. The
 solve is just the last pass, so it runs on the same budget and a cut
 solve leaves the last full-depth move in place. Nothing is measured per
 machine: a slower machine reaches less depth in the same time. The
@@ -151,9 +153,10 @@ Rather than recount everything after each move, **only the patterns
 containing a changed square** are updated (incremental pattern indices).
 
 The evaluation used in games today is an NNUE over its own set of 32
-square groups, quantized to integers and running on NEON; the KUROOBI
-patterns order moves in the endgame solver and give its warm-up the first
-estimate. Details in
+square groups, quantized to integers and running on NEON or AVX2. A second,
+smaller network over the same groups orders moves in the endgame solver at
+30 empties and fewer and gives its warm-up the first estimate there. The
+engine does not read the KUROOBI patterns' model. Details in
 [Evaluation function](docs/eval.md).
 
 ---
@@ -186,16 +189,18 @@ src/
 ├── game.rs            game progress, history, records (KIFU)
 ├── bitboard.rs        bit operations for flipping and legal moves
 ├── zobrist.rs         position hashing (CRC32C)
-├── pattern.rs         evaluation pattern definitions (2 sets)
+├── pattern.rs         evaluation pattern definitions
 ├── pattern_index.rs   incremental pattern indices
 ├── endnet.rs          endgame network (i8 tables, NEON / AVX2)
 ├── linear.rs          linear pattern evaluation + supervised learning
-├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON)
+├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON / AVX2)
 ├── record.rs          training record format
 ├── wthor.rs           WTHOR archive reader (.wtb)
 ├── clock.rs           the search for games on a clock, time rule included
+├── fan.rs             siblings shared among threads, for clock.rs and midgame.rs
 ├── midgame.rs         NNUE midgame search for fixed levels and analysis: YBWC + Lazy SMP
 ├── solver.rs          endgame exact solver
+├── order.rs           the evaluation the solver orders moves with
 ├── stability.rs       stable discs
 ├── book.rs            opening book (8-fold symmetry, randomized within a margin)
 ├── learn.rs           writing game outcomes back into the book (avoiding lost games)
@@ -209,12 +214,14 @@ crates/
 ├── flipsight/         the FlipSight (othelloclub.com) bot (kuroobi-flipsight)
 ├── gui/               GUI (Tauri + Vite/TypeScript; kuroobi-gui)
 ├── mcp/               drives a running GUI from the shell or as an MCP server (kuroobi-mcp)
+├── web/               the engine for the browser (wasm)
 └── train/             training, self-play data, stage merge, MPC calibration, book generation
+web/                   the site
 docs/                  implementation notes (linked from this README)
 tests/                 perft coverage, solver integration tests, time to stop
 benches/               micro-benchmarks (criterion)
 problems/              reference positions (OBF) for solver benchmarks and σ calibration
-.github/workflows/     CI (format, clippy, tests, GUI build)
+.github/workflows/     CI (format, clippy, tests, builds) and the site's deploys
 CLAUDE.md              how to work in this repository
 weights/ logs/ train_data/   trained weights, logs, training data (not in git)
 ```
@@ -231,7 +238,7 @@ cargo test --release
 
 The root is one Cargo workspace: the engine library at the root, the
 tools and the GUI in `crates/`. Plain `cargo` commands at the
-root skip the GUI; `cargo fmt --all` reaches it. For the GUI, run
+root skip the GUI and `crates/web`; `cargo fmt --all` reaches it. For the GUI, run
 `npm run build` then `cargo build --release` inside `crates/gui/`, in that order
 (Tauri embeds the frontend into the binary, so the reverse order builds
 fine and changes nothing). Every binary, the GUI's included, lands in
@@ -251,7 +258,9 @@ value (`SOLVER_CHAOS` makes aborts dense on purpose). Details in
 [Search](docs/search.md#parallel-search-correctness).
 
 CI runs on push and pull request: the engine (format, clippy, tests,
-per-feature builds) and the GUI (typecheck, frontend build, app build).
+per-feature builds), the web engine (clippy, tests, wasm build), the site
+(typecheck, build) and the GUI (typecheck, lint, frontend build, clippy,
+tests, app build).
 
 Trained weights are not in git, for size, so the tests that need them and
 the strength measurements do not run in CI. Those are run locally.

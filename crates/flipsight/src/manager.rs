@@ -345,7 +345,8 @@ struct Manager {
     /// What the site said about a token, from a thread so the screen keeps moving.
     checks: Sender<Checked>,
     checked: Receiver<Checked>,
-    /// What each bot that has not run shows, from its records; dropped when they change.
+    /// What each bot that has not run shows, from its records and the site's list; dropped when
+    /// either is read again.
     offline: HashMap<i64, BotView>,
     /// Bots whose records a thread is reading or has just read, and when it was asked.
     syncs: HashMap<i64, Instant>,
@@ -900,7 +901,7 @@ impl Manager {
                 conn.as_str(),
                 "connecting" | "online" | "draining" | "retrying"
             );
-            // A bot that has not run shows what its records hold; one that ran, what it last saw.
+            // A bot that has not run shows what its records and the site's list hold; one that ran, what it last saw.
             if ran {
                 self.offline.remove(&b.id);
             } else {

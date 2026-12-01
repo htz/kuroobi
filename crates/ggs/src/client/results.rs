@@ -39,7 +39,7 @@ pub struct BoardRecord {
     #[serde(default)]
     pub my_color: String,
     /// The board's result from the player's side as GGS scored it (±64 for running out of time, the
-    /// smallest loss for over time); boards add up to the match's recorded result.
+    /// smallest loss for over time); the match's recorded result is the mean of its boards.
     #[serde(default)]
     pub disc_diff: Option<i32>,
     /// "over_time" (main time ran out, the board went on in the extension) or "out_of_time"

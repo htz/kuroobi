@@ -19,4 +19,4 @@ A single row under the board laying out black and white disc counts, the side to
 ## Similar components
 - `PlayerRow`: one player's name, rating and clock, placed above and below the GGS board. ScoreRow is one row combining both sides' disc counts.
 
-Used in: App.tsx (under the board in play and study), BookScreen.tsx (book), KifuViewer.tsx (game record viewer).
+Used in: App.tsx (under the board in play and study), BookScreen.tsx (book), BoardEdit.tsx (board editing).

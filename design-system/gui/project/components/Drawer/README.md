@@ -5,7 +5,7 @@ A drawer that shows the details of a selected row, overlaid on the screen from t
 - Not for: things that should stay visible beside the board (`Dock`). Things that ask for an answer or input (`Overlay` + `Modal`, `Confirm`).
 
 ## Props
-- `title` (required): the left of the heading. Something that identifies who or which match (a name, "Won saio +6"). Put the name here rather than in the content so it is visible on every tab.
+- `title` (required): the left of the heading. Something that identifies who or which match (a player's name, the opponent's name). Put the name here rather than in the content so it is visible on every tab.
 - `tools`: the right of the heading, before the close button (such as a tab `Segmented`).
 - `label` (required): the accessible name ("Player details").
 - `onClose` (required): called on an outside click, the close button, or Esc. Deselects the selected row.
@@ -18,4 +18,4 @@ A drawer that shows the details of a selected row, overlaid on the screen from t
 - Clicks inside an overlay (the request sheet, game record viewer, confirmation) or a toast are not outside. While an overlay is shown, neither clicking outside nor Esc closes it (Esc closes the overlay instead).
 - The heading is `h-bar`. Buttons inside are as wide as their text (not stretched to full width).
 
-Used in: `crates/gui/src-ui/js/ggs/Players.tsx` (player details: Summary / Game history / Profile), `crates/gui/src-ui/js/ggs/Results.tsx` (this game).
+Used in: `crates/gui/src-ui/js/ggs/Players.tsx` (player details: Summary / Game history / Profile), `crates/gui/src-ui/js/ggs/Results.tsx` and `fs/FsScreens.tsx` (this game).

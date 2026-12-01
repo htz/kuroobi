@@ -31,7 +31,7 @@ Mono) for moves, records, numbers in columns and code.
 | `t-h2` | 22–28px | Headings inside a section or article |
 | `t-h3` | 19px | Card titles, the play screen's title |
 | `t-lead` | 16–19px | The paragraph under a title |
-| `t-body` | 16px | Body text, panel headings, player names |
+| `t-body` | 16px | Body text, panel headings, a game's result |
 | `t-small` | 14px | Controls (buttons, selects, toggles), table and list rows, notes under a heading |
 | `t-meta` | 13px | Captions, labels over a control, table headings, legends, axis labels, dates |
 
@@ -59,9 +59,8 @@ rows. Numbers in columns use tabular figures.
 - Inside a panel or card: 20px padding, 16–18px between its parts, 8–12px
   between the items of a row.
 - **Anything pressed is at least 44px tall** (buttons, selects, toggles,
-  radio cards, links styled as buttons). Small buttons inside a panel's
-  heading row are 36px. Rows of a table or list that can be pressed are
-  40px.
+  radio cards, links styled as buttons, rows of a table or list that can
+  be pressed). A panel's heading row is 36px.
 - Corners: 14px for panels and cards (`r-card`), 10px for controls, 8px
   for small buttons, a pill for tags.
 - A page works at 390px wide: columns stack, toolbars wrap, wide tables
@@ -88,7 +87,7 @@ from the built bundle as `window.KuroobiWeb`.
 
 | Component | What |
 |---|---|
-| `Icon` | A 24-grid line icon in the text's colour, 18px beside a label: share, link, copy, x, more, open, chevron, close, file, load, redo, check, first, prev, next, last |
+| `Icon` | A 24-grid line icon in the text's colour, 18px beside a label: share, link, copy, x, more, open, chevron, close, file, load, redo, check, external, view, first, prev, next, last |
 | `Button` | `primary` (accent ground) or `secondary` (outline); 44px, never smaller; text `t-small` 500/700; an `icon` before the label, which sits in `.w-btn-label` so a narrow bar can keep only the icon (the button then carries the label as its `aria-label`) |
 | `MenuButton` | A `Button` that opens a list of actions under it, right-aligned: `card` ground, 44px items with an icon in `sub`; Escape and a click outside close it, arrow keys move between items. An item with `checked` is a switch (`menuitemcheckbox`): it stays open when pressed and shows an `accent` check at the right while on |
 | `Dialog` | A modal over the page (`<dialog>`): `panel` ground, `border`, 20px padding, title `t-body` 700 with a 44px close button at its right, actions in a wrapping row at the foot; Escape, the backdrop and the close button close it; `inline` draws it in place for the canvas |

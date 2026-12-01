@@ -6,7 +6,7 @@ A small graph drawn during a GGS match, overlaying the evals sent by the two pla
 
 ## Props
 - `points`: an array of `{ x, mine, opp, mySecs?, oppSecs? }`. `x` is the move number (the point is placed at this move's position, so series that start midway or have missing moves stay aligned with the horizontal axis). `mine`/`opp` are disc differences from the view of the person named in the heading (in the app, the first player in the list) (`null` for a missing move; the line skips over it). `mySecs`/`oppSecs` are thinking seconds.
-- `plies`: the move count on the horizontal axis. `height`: the drawing height (default 96. In the app, the height shared with the board in Play / observe (normally 132, 64–260), and 180 in the result details).
+- `plies`: the move count on the horizontal axis. `height`: the drawing height (default 96. In the app, the height shared with the board in Play / observe (normally 132, 64–260), 132 in FlipSight matches, and 180 in the result details).
 - `title`: the heading (defaults to "Eval". In the app, "Evaluations (from alice's side)").
 - `names` (required): `{ mine, opp }`. The names of the two lines in the legend. Pass the players' names (do not write "me" or "opponent").
 - `split`: the move number where the boards diverged. Draws a vertical dotted `gold` line at that move and shows "Split at move 7" in `gold` in the heading.
@@ -22,4 +22,4 @@ A small graph drawn during a GGS match, overlaying the evals sent by the two pla
 ## Similar components
 - `EvalGraph`: the large graph for study. It has jumping to a move, blunder marks and colouring by source. EvalTrend is a small trend for following a match.
 
-Used in: below the board in GGS "Play / observe" in `GgsScreens.tsx`, and the result details (`Drawer`) in `ggs/Results.tsx`.
+Used in: below the board in GGS "Play / observe" in `GgsScreens.tsx`, the result details (`Drawer`) in `ggs/Results.tsx`, and the matches and result details in `fs/FsScreens.tsx`.

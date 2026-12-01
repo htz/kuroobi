@@ -6,7 +6,7 @@ Three searches and their transposition tables (one each):
 |---|---|---|
 | Search on a clock | `clock.rs` | Every move of a game on a clock, from the end of the book to the exact solve (GUI games with a clock, GGS) |
 | Midgame search | `midgame.rs` | Fixed levels, analysis and hints, book generation, the solver's selective probes, and the fallback move when a solve is cut |
-| Endgame exact solve | `solver.rs` | The end of a clocked game once the clock search has nothing left to widen, and the fixed levels from their solve empties |
+| Endgame exact solve | `solver.rs` | The end of a clocked game once the clock search has nothing left to widen, and the fixed levels from their solve empties (from depth 14, the four empties above those selectively) |
 
 All three evaluate with the NNUE ([Evaluation function](eval.md)); the
 solver orders its moves with the endgame network.
@@ -26,8 +26,9 @@ depth instead. From then on each pass searches the full depth again with
 a wider ProbCut margin, in half-sigmas `3 → 4 → 5 → 6 → 8`; the next
 step after 8 is the exact solve, which `Engine::play_clock` runs on the
 solver until the same deadline. A solve the deadline cuts leaves the
-last pass's move in place. The margin a move reached carries over to the
-next move as long as that move's search also reaches the full depth.
+last pass's move in place. Each move starts again at the narrowest margin;
+only at 7 empties or fewer, where the first pass already searches the full
+depth, does the margin the last move reached carry over.
 
 **No move, one move.** With no legal move the search returns a pass
 without searching. A forced move is still searched for one pass, because
@@ -43,25 +44,39 @@ weights file times the pass's half-sigmas, and a probe that fails inside
 the margin hands its best move to the ordering. A model without a
 measured σ searches without ProbCut.
 
-**Ordering.** The table's move first, then a history count (raised on a
-cut by the depth, lowered for the moves tried before it, divided by 8
-between moves) plus a static bonus for corners and a penalty for the X
-and C squares. A book entry that does not name a best move seeds its
+**Ordering.** The table's (or the probe's) move first. The rest are sorted
+only once it has not cut. From depth 3 the key is the opponent's mobility
+after the move, a corner reply counting twice and a corner move worth one
+reply; from depth 10 the child's NNUE evaluation joins it at 3 replies a
+disc. A history count (raised on a cut by the depth, lowered for the moves
+tried before it, divided by 8 between moves) and a penalty for the X and C
+squares break ties, and below depth 3 they and the corner bonus are the
+whole key. A book entry that does not name a best move seeds its
 best-scored move into the table, so the search tries it first.
+
+**ETC.** At null-window nodes from depth 6, a child whose table entry, deep
+and wide enough, already proves the cut ends the node before any child is
+searched.
 
 **Table.** Two-way buckets of a 64-bit key xor data and the data, so a
 torn write fails the key check. An entry holds a lower and upper bound,
-the move, the depth and the margin it was searched with; a bound is used
+the move, the depth and the margin it was searched with; a store at the
+same depth and margin keeps both bounds unless they cross. A bound is used
 only from an entry at least as deep, searched with a margin at least as
 wide. On the PV only the upper bound may cut, so the move to play is
 always searched. Each move advances a generation, and an entry of an
 older generation gives way to a new one. The size is the midgame
 table's setting (`hash_mid`); a new game clears it.
 
-**Threads.** From depth 12 the helper threads run the same root search
-over the shared table. Below the root, from depth 5, a sibling that
-another thread is already searching is put off to the end of the move
-list.
+**Threads.** Helper threads only search siblings (YBWC, the bookkeeping in
+`fan.rs` shared with the midgame search). From depth 8 a node opens the
+siblings after its first move to every idle thread; an expected All node
+opens all of them at once. Idle threads join the open node nearest the
+root, and an owner waiting for its helpers helps only under its own node or
+searches a sibling a helper has not finished. A sibling that beats alpha
+cuts a null-window node and stops the others; on the PV the others go on
+and the ones that beat alpha are searched again afterwards. Nodes inside a
+ProbCut probe never open their siblings.
 
 **Time.** With `r` the clock less 2 s (at least 0.2 s) and `n` the
 discs on the board, a move gets
@@ -71,7 +86,19 @@ discs on the board, a move gets
 and 1.2 times that for the first search of a game before 40 discs. A new
 pass starts only while the budget lasts, and past half of it only when
 the last pass changed the best move or failed low. A pass the deadline
-cuts is discarded. There is nothing to calibrate per machine: a slower
+cuts is discarded.
+
+Two tests on the other moves, each a null-window pass over the root without
+the best move, run after a pass that reached depth 20 short of the full
+depth:
+
+- **A clear best move stops early.** Once it has held for two passes in a
+  row, it is played if every other move fails low at its score less 5 discs
+- **A close one gets longer.** From 38 empties, once per move, if another
+  move comes within 1 disc of it, the budget grows by `1.8 · r / (37 − n)`,
+  up to half of `r`
+
+There is nothing to calibrate per machine: a slower
 machine reaches less depth in the same budget.
 
 ## Midgame search (`midgame.rs`)
@@ -133,8 +160,8 @@ Every move is scored and sorted; the keys depend on the node type:
 | Full window (PV) | (35 × weighted mobility + 17 × potential mobility) / 269 − the child's evaluation |
 
 Weighted mobility is `38 − (2 × opponent replies + opponent corner
-replies)`; potential mobility counts the empties next to the opponent's
-discs. The child's evaluation is used from depth 3 (`eval_order_depth`);
+replies)`; potential mobility is 38 less the empties next to the
+mover's discs. The child's evaluation is used from depth 3 (`EVAL_ORDER_DEPTH`);
 at depth 2 mobility alone orders.
 
 Every move is scored even when the table has a move: the younger
@@ -144,8 +171,8 @@ behind it re-searched.
 
 ### The transposition table (`SharedTt`)
 
-4-way buckets of 96 bytes, each aligned to its own pair of cache lines, each
-entry holding the 64-bit hash key, f32 lower and upper bounds, two best
+4-way buckets of 128 bytes, a pair of cache lines each (four 24-byte
+entries and padding), each entry holding the 64-bit hash key, f32 lower and upper bounds, two best
 moves, the depth and the ProbCut relax level. 2^22 entries (134MB) by
 default (`hash_mid`). Clearing advances an epoch instead of writing the
 table.
@@ -164,10 +191,10 @@ table.
   higher than its own, and is dropped if all four are worth more.
   Shallow stores near the leaves must not evict the deep entries the next
   iteration needs, which a direct-mapped table cannot express.
-- **An entry is used only at its own relax level or above** (the relax
-  level is how far a helper's ProbCut margin was widened, below). Without
-  that, the main thread adopts a helper's more aggressive pruning as its
-  own.
+- **An entry is used only by a search at its own relax level or below**
+  (the relax level is how far a helper's ProbCut margin was widened, below).
+  Without that, a helper adopts the main thread's more aggressive pruning as
+  its own.
 - **A torn-down search stores nothing**, and ProbCut cuts are never
   stored (see [ProbCut](#probcut-mpc)).
 
@@ -238,8 +265,8 @@ writes it next to σ.
 
 In the midgame search (`mpc_cut`):
 
-- From depth 4. The probe depth is `2*(d/4) + (d&1)` — roughly a
-  quarter, but **parity-preserving** (tempo parity has a strong effect on
+- From depth 4. The probe depth is `2*(d/4) + (d&1)` — roughly
+  half, but **parity-preserving** (tempo parity has a strong effect on
   the evaluation error)
 - The margin is `t × σ`, with `t = 1.1` (`midgame::mpc_t()`) scaled per
   node: by `1.05 / (1 + 0.05·dev)`, where `dev` counts how often the line
@@ -266,8 +293,8 @@ depth left.
 
 | Empties | Strategy |
 |---|---|
-| 13 or more | PVS + the main transposition table, with ETC from 14, evaluation-based ordering from 14 and splitting across threads from 16 |
-| 6-12 | null windows run `null_window` on a private cache (`nw`); 12 empties also share the main table. Wider windows run ordered αβ, with the main table at 11 and a private cache (`l78`) at 7-10 |
+| 13 or more | PVS + the main transposition table, with ETC (at 13 on null windows, against the private cache `nw`), evaluation-based ordering from 14 and splitting across threads from 16 (from 13 with a worker asleep) |
+| 6-12 | null windows run `null_window` on a private cache (`nw`); 12 empties also share the main table. Wider windows run ordered αβ, with the main table at 11-12 and a private cache (`l78`) at 7-10 |
 | 5 (and 6 in a wider window) | plain αβ over five move classes + a private cache (`l56`) |
 | 4 | a private cache (`l4`) in front of `last4` (specialised search in quadrant-parity order) |
 | 3/2/1 | `last3` / `last2` / `last1_value` (direct computation, no recursion) |
@@ -327,8 +354,9 @@ an odd number of empties are tried first** (`parity_of` /
 to the fight over the last move. It is built into `last4` / `last3`
 as well.
 
-Within one parity class the squares stay in board-index order, except
-that a quadrant's only empty is played first.
+A quadrant's only empty is played first. At 5 and 6 empties corners come
+next, ahead of parity. Within one class the squares stay in board-index
+order.
 
 ### The stability cut, and where it stops paying
 
@@ -376,8 +404,8 @@ but **the score it returns, which centres the exact pass's window**.
 - Below 18 empties the exact search is cheap enough that the pass does not
   pay for itself
 
-**A solve whose value is the answer** (`solve_selective`: a level's solve,
-gendata's) cuts both ways with an NNUE midgame probe instead, in a window
+**A solve whose value is the answer** (`solve_selective`: the four
+empties above a level's solve, gendata's) cuts both ways with an NNUE midgame probe instead, in a window
 ±6: the one-sided cut strays further at the same nodes. Its `t` is in
 sigmas of `selective_sigma(empties, probe depth)`.
 
@@ -492,14 +520,14 @@ has), the stronger its survival.
 | 11 or more | the main table: 2^n entries of 32 bytes, shared by every thread. `EngineConfig` defaults to n = 22 (134MB), the GUI to 24 (537MB) (`hash_end`) |
 | 7-10 | `l78`: a direct-mapped private cache per thread, 2^15 entries of 19 bytes (622KB), which also keeps the best move |
 | 5-6 | `l56`: the same shape, 2^14 entries (311KB) |
-| 4 | `l4`: the same shape, 2^14 entries on one thread and fewer per thread as threads are added (never below 2^13) |
+| 4 | `l4`: the same shape, 2^13 entries (156KB) |
 
 The small caches are **sized for latency rather than hit rate**: at these
 layers transpositions are dense, but under empty-count replacement they
 always lose the fight for slots in the main table, and a cache that stays
-in L1/L2 is worth more than one that holds more. The child's line is
-prefetched during move generation, from the table the child will
-actually probe.
+in L1/L2 is worth more than one that holds more. Above 13 empties move
+generation prefetches each child's line of the main table; at 5 empties the
+next sibling's line of `l4` is prefetched while a child is searched.
 
 The **capacity** of the main table strongly governs endgame performance.
 For problems that search billions of nodes, 2^22 entries is

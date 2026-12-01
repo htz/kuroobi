@@ -618,8 +618,8 @@ impl Engine {
             .get_or_insert_with(|| ClockSearch::new(nnue, bits, threads, Some(stop)))
     }
 
-    /// While the opponent thinks on `board`, searches it on the clock search for up to `span` or
-    /// until stopped, so our reply finds the table warm. Never clears the stop: one set before
+    /// While the opponent thinks on `board`, searches it on the clock search on a budget of `span`
+    /// or until stopped, so our reply finds the table warm. Never clears the stop: one set before
     /// this starts ends it at once. Pondering the solve stretch gained nothing (121.8 vs 122.6
     /// ms a move), and the clock search hands the solve over without starting it here.
     pub fn ponder(&mut self, board: &Board, span: std::time::Duration) {

@@ -14,13 +14,13 @@ Shows one finished game as a single row: result, opponent, format, disc differen
 - `photo`: the opponent's picture (`BotPhoto`, 20) before the name, for a bot; `null` draws the letter tile, `undefined` nothing.
 - `noOutcome` (paired with `ResultHead noOutcome`): no win/loss column; the disc difference is bold in the result's colour instead (`ok` / `bad` / `sub`).
 - `picked`: highlight (in the app, linked to hover on the rating chart). `onHover(on)`.
-- `onClick`: when present the row becomes a button titled "Open in study". With `dim` (a game without a record) it cannot be pressed and has opacity 0.5.
+- `onClick`: when present the row becomes a button. With `dim` (a game without a record) it has opacity 0.5 and can still be pressed.
 
 ## Rules
 - Height `h-field`, a `border-weak` line below, horizontal padding and column gap `sp-2`. Text `fs-5`; supplementary columns `fs-6` `sub`; numbers are tabular.
-- The highlight is `picked` (`accent` 14% background and a bar on the left).
+- The highlight is `picked` (`card` background and a 2px `accent` bar on the left, the same as `ListRow`).
 
 ## Similar components
 - `TableRow`: a row whose columns you define freely. ResultRow has fixed result columns.
 
-Used in: GgsScreens.tsx, "Finished games" on the GGS "Results" screen; `fs/FsScreens.tsx`, FlipSight "Results" (with `photo` and `noOutcome`).
+Used in: `ggs/Results.tsx`, "Finished games" on the GGS "Results" screen; `ggs/Players.tsx`, the match history in player details; `fs/FsScreens.tsx`, FlipSight "Results" (with `photo` and `noOutcome`).
