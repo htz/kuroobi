@@ -2066,8 +2066,7 @@ impl Worker<'_> {
         }
 
         // A cut node whose first move failed is usually cut by the next one: search that alone first.
-        let mut alone =
-            usize::from(cut_node && self.selective.is_none() && self.budget.pool.workers > 0);
+        let mut alone = usize::from(cut_node && self.budget.pool.workers > 0);
         let mut may_split = board.empty_count() >= PARALLEL_MIN_EMPTIES;
 
         while next < moves.len() {
