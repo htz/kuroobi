@@ -1,10 +1,76 @@
 //! What the solver orders moves and seeds its windows with.
 
-#[cfg(not(feature = "nnue-order"))]
-pub use crate::linear::Linear as OrderEval;
-
+#[cfg(feature = "nnue-order")]
+pub use crate::pattern_index::{PatternIndexer as OrderIndexer, PatternIndices as OrderIndices};
 #[cfg(feature = "nnue-order")]
 pub use nnue_order::OrderEval;
+
+#[cfg(not(feature = "nnue-order"))]
+pub use crate::endnet::{EndIndexer as OrderIndexer, EndIndices as OrderIndices};
+#[cfg(not(feature = "nnue-order"))]
+pub use end_order::OrderEval;
+
+#[cfg(not(feature = "nnue-order"))]
+mod end_order {
+    use crate::board::Board;
+    use crate::color::Color;
+    use crate::endnet::{EndIndexer, EndIndices, EndNet, DISC, MAX_EMPTIES};
+    use crate::nnue::Nnue;
+    use std::sync::Arc;
+
+    /// The endgame network, with the NNUE above the empties it reads.
+    pub struct OrderEval {
+        net: Arc<EndNet>,
+        nnue: Option<Arc<Nnue>>,
+    }
+
+    impl OrderEval {
+        pub fn new(net: Arc<EndNet>, nnue: Arc<Nnue>) -> OrderEval {
+            OrderEval {
+                net,
+                nnue: Some(nnue),
+            }
+        }
+
+        /// The endgame network alone, all zeros: positions it does not read are worth nothing.
+        #[cfg(test)]
+        pub fn zeroed() -> OrderEval {
+            OrderEval {
+                net: Arc::new(EndNet::zeroed()),
+                nnue: None,
+            }
+        }
+
+        pub fn indexer(&self) -> &EndIndexer {
+            self.net.indexer()
+        }
+
+        /// The value for the side to move; `wm` is its weighted mobility.
+        #[inline(always)]
+        pub fn eval_order_bb(
+            &self,
+            player: u64,
+            opponent: u64,
+            color: Color,
+            indices: &EndIndices,
+            wm: i32,
+        ) -> f32 {
+            let black = matches!(color, Color::Black);
+            let empties = 64 - (player | opponent).count_ones() as u8;
+            if (1..=MAX_EMPTIES).contains(&empties) {
+                return self.net.eval_raw(indices, black, empties, wm) as f32 * (1.0 / DISC);
+            }
+            let mut b = Board::new();
+            b.black = if black { player } else { opponent };
+            b.white = if black { opponent } else { player };
+            b.player = color;
+            b.empty_count = empties;
+            self.nnue.as_ref().map_or(0.0, |nn| {
+                nn.eval_from_indices(&nn.indices(b.black, b.white), &b)
+            })
+        }
+    }
+}
 
 #[cfg(feature = "nnue-order")]
 mod nnue_order {
@@ -65,6 +131,7 @@ mod nnue_order {
             opponent: u64,
             color: Color,
             indices: &PatternIndices,
+            _wm: i32,
         ) -> f32 {
             let black = matches!(color, Color::Black);
             let mut b = Board::new();

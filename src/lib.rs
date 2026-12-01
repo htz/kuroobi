@@ -24,6 +24,7 @@ pub mod board;
 pub mod book;
 pub mod clock;
 pub mod color;
+pub mod endnet;
 pub mod engine;
 mod fan;
 pub mod game;

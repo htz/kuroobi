@@ -8,28 +8,47 @@ use crate::bitboard;
 use crate::board::Board;
 use crate::color::Color;
 use crate::midgame::StopHandle;
-use crate::order::OrderEval as Linear;
-use crate::pattern_index::{PatternIndexer, PatternIndices};
+use crate::order::{OrderEval, OrderIndexer, OrderIndices};
 use crate::position::Position;
 use crate::prefetch::l1 as prefetch;
 use crate::zobrist;
 
-const PVS_LIMIT: u8 = 12;
+const PVS_LIMIT: u8 = 13;
 const MOVE_ORDERING_LIMIT: u8 = 7;
+/// Null windows from here to `PVS_LIMIT` run in [`Worker::null_window`]; 7 and 8 cost 1.8% on FFO 53-58.
+const NULL_WINDOW_MIN_EMPTIES: u8 = 6;
 const TT_MIN_EMPTIES: u8 = 11;
-const ETC_EMPTIES: u8 = 13;
 const EVAL_ORDER_EMPTIES: u8 = 14;
-const DEEP_ORDER_EMPTIES: u8 = 17;
-const DEEP2_ORDER_EMPTIES: u8 = 20;
-const DEEP3_ORDER_EMPTIES: u8 = 29;
-/// Per lookahead depth: the deeper the value, the less the mobility under it says.
-const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 10, 8];
-/// Per empty square beside the mover's discs; FFO 33-51 / 40-59 nodes on one thread, with the weights above:
-/// 6: -7.8% / -7.8%, 7: -9.0% / -5.9%, 8: -11.5% / -5.9%; 12 alone: -12.5% / +1.9%.
-const POTENTIAL_ORDER_WEIGHT: i32 = 7;
-/// The lookahead's leaves count their mover's mobility too, as NTest's ordering does:
-/// FFO 33-51 / 40-59 nodes, 0.5 -> 1.0: -2.3% / -0.3%; 2.0 before potential mobility: +8.0% on 33-51.
-const LEAF_MOBILITY_WEIGHT: f32 = 1.0;
+/// A null-window node the search expects to visit every child of is ordered by mobility alone when the table holds a
+/// move that did not cut it, or when its value is this far under the window.
+const EXPECT_ALL_MARGIN: f32 = 10.0;
+
+#[cfg(not(feature = "nnue-order"))]
+mod order_tuning {
+    pub const SORT_STEPS: [u8; 3] = [20, 29, 64];
+    /// Per lookahead depth: the deeper the value, the less the mobility under it says.
+    pub const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 15, 15];
+    /// Per empty square beside the mover's discs.
+    pub const POTENTIAL_ORDER_WEIGHT: i32 = 8;
+    /// The lookahead's leaves count their mover's mobility too.
+    pub const LEAF_MOBILITY_WEIGHT: f32 = 0.15;
+    /// At this many empties or fewer only the moves mobility puts first are evaluated; every move costs 1% on FFO 53-58.
+    pub const FEW_EVALS_MAX_EMPTIES: u8 = 15;
+    pub const FEW_EVALS: usize = 3;
+}
+#[cfg(feature = "nnue-order")]
+mod order_tuning {
+    pub const SORT_STEPS: [u8; 3] = [17, 20, 29];
+    /// Per lookahead depth: the deeper the value, the less the mobility under it says.
+    pub const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 10, 8];
+    /// Per empty square beside the mover's discs.
+    pub const POTENTIAL_ORDER_WEIGHT: i32 = 7;
+    /// The lookahead's leaves count their mover's mobility too.
+    pub const LEAF_MOBILITY_WEIGHT: f32 = 1.0;
+    pub const FEW_EVALS_MAX_EMPTIES: u8 = 0;
+    pub const FEW_EVALS: usize = 3;
+}
+use order_tuning::*;
 /// A child's legal set is never all ones, so this marks "not known yet".
 const NO_LEGAL_HINT: u64 = u64::MAX;
 
@@ -43,34 +62,41 @@ fn legal_or(hint: u64, player: u64, opponent: u64, empties: u64) -> u64 {
         bitboard::mobility(player, opponent, empties)
     }
 }
-const EDGE_STABILITY_ORDER_WEIGHT: i32 = 1;
 const SORT_ALPHA_DELTA: i32 = 12;
 const PARALLEL_MIN_EMPTIES: u8 = 16;
 const SPEC_SPLIT_MAX_EMPTIES: u8 = 24;
 const STAB_MIN_EMPTIES: u8 = 4;
 const STABILITY_CUT_MARGIN: i32 = 8;
-const L4_BITS: u32 = 14;
+const L4_BITS: u32 = 13;
 const L56_BITS: u32 = 14;
 const L78_BITS: u32 = 15;
+const NULL_WINDOW_BITS: u32 = 14;
 
 /// The exact pass opens one notch around the warm-up score: a wide window lets a wrong first move be searched exactly.
 const EXACT_ASPIRATION_WIDTH: i32 = 1;
+#[cfg(not(feature = "nnue-order"))]
+const WARM_ASPIRATION_WIDTH: i32 = 2;
+#[cfg(feature = "nnue-order")]
 const WARM_ASPIRATION_WIDTH: i32 = 6;
 const ESTIMATE_DEPTH: u8 = 6;
-const SELECTIVE_MIN_EMPTIES: u8 = 10;
+const SELECTIVE_MIN_EMPTIES: u8 = 13;
 const SELECTIVE_PASS_MIN_EMPTIES: u8 = 18;
+#[cfg(not(feature = "nnue-order"))]
+const SELECTIVE_LADDER: [f32; 3] = [1.2, 2.4, 3.6];
+#[cfg(feature = "nnue-order")]
 const SELECTIVE_LADDER: [f32; 3] = [0.6, 1.1, 1.8];
-/// From this rung on, a cut solve plays the warm-up's move.
-const WARM_FALLBACK_T: f32 = 1.8;
-/// A probe runs only when the static evaluation already clears the bound by the margin less this.
+/// Rungs at least this confident are what a cut solve falls back to.
+const WARM_FALLBACK_T: f32 = SELECTIVE_LADDER[2];
+#[cfg(feature = "nnue-order")]
 const SELECTIVE_GATE_OFFSET: f32 = 4.0;
-/// Below this no cut is selective, so older entries stay exact rather than turning into seeds.
+/// Positions with fewer empties are searched without cuts on every rung, so their bounds hold on the next ones.
 const SEED_MIN_EMPTIES: u8 = if PVS_LIMIT > SELECTIVE_MIN_EMPTIES {
     PVS_LIMIT
 } else {
     SELECTIVE_MIN_EMPTIES
 };
-
+/// A null-window result at `PVS_LIMIT - 1` empties goes to the shared table when it cost this many nodes.
+const SHARE_MIN_NODES: u64 = 256;
 const VALUE_INF: i32 = i32::MAX / 2;
 const ABORTED: i32 = i32::MIN + 1;
 const CORNER_MASK: u64 = 0x8100_0000_0000_0081;
@@ -236,20 +262,22 @@ struct Scratch {
     l4: Vec<L4Entry>,
     l56: Vec<L4Entry>,
     l78: Vec<L4Entry>,
+    nw: Vec<L4Entry>,
 }
 
 impl Scratch {
-    fn new(l4_bits: u32) -> Scratch {
+    fn new() -> Scratch {
         let cache = |bits: u32| zeroed_vec::<L4Entry>(1usize << bits);
         Scratch {
-            l4: cache(l4_bits),
+            l4: cache(L4_BITS),
             l56: cache(L56_BITS),
             l78: cache(L78_BITS),
+            nw: cache(NULL_WINDOW_BITS),
         }
     }
 
     fn wipe(&mut self) {
-        for c in [&mut self.l4, &mut self.l56, &mut self.l78] {
+        for c in [&mut self.l4, &mut self.l56, &mut self.l78, &mut self.nw] {
             c.fill(L4_EMPTY);
         }
     }
@@ -265,10 +293,7 @@ impl ThreadBudget {
 
     fn take_scratch(&self) -> Scratch {
         let popped = self.scratch.lock().unwrap().pop();
-        popped.unwrap_or_else(|| {
-            let threads = self.pool.workers + 1;
-            Scratch::new(L4_BITS.saturating_sub(threads.ilog2()).max(13))
-        })
+        popped.unwrap_or_else(Scratch::new)
     }
 
     fn give_scratch(&self, s: Scratch) {
@@ -284,7 +309,7 @@ struct SplitPoint {
     selective: Option<Selectivity>,
     nnue: Option<NnueProbe>,
     tt: *const HashTable,
-    ev: *const Linear,
+    ev: *const OrderEval,
     group: *const AbortFlag<'static>,
     budget: *const ThreadBudget,
     cursor: std::sync::atomic::AtomicUsize,
@@ -346,7 +371,7 @@ unsafe fn help_split(sp: &SplitPoint) -> bool {
         w.selective = sp.selective;
         w.nnue = sp.nnue.clone();
         let mut child = m.child(&sp.board);
-        if let Some(e) = ev.filter(|_| child.empty_count() >= EVAL_ORDER_EMPTIES) {
+        if let Some(e) = ev.filter(|_| child.empty_count() >= PVS_LIMIT) {
             w.order_ix = e.indexer().init(child.black, child.white);
         }
         let ch = child_hash_of(&child);
@@ -518,17 +543,21 @@ impl EndPool {
 #[derive(Clone, Copy)]
 struct Selectivity {
     t: f32,
+    #[cfg(feature = "nnue-order")]
     deep_root: bool,
 }
 
 impl Selectivity {
+    #[cfg_attr(not(feature = "nnue-order"), allow(unused_variables))]
     fn new(t: f32, root: &Board) -> Selectivity {
         Selectivity {
             t,
+            #[cfg(feature = "nnue-order")]
             deep_root: root.empty_count() >= 25,
         }
     }
 
+    #[cfg(feature = "nnue-order")]
     fn probe_depth(self, empties: u8) -> u8 {
         match (self.deep_root, empties >= 20) {
             (false, _) => 3,
@@ -538,6 +567,7 @@ impl Selectivity {
     }
 }
 
+#[cfg(feature = "nnue-order")]
 fn selective_sigma(empties: u8, pc: u8) -> f32 {
     let e = (empties as f32).clamp(14.0, 30.0);
     let p = (pc as f32).clamp(2.0, 10.0);
@@ -547,8 +577,52 @@ fn selective_sigma(empties: u8, pc: u8) -> f32 {
     s.max(1.0)
 }
 
-const SORT_DEPTH_LADDER: [u8; 64] =
-    build_sort_ladder([DEEP_ORDER_EMPTIES, DEEP2_ORDER_EMPTIES, DEEP3_ORDER_EMPTIES]);
+/// Nodes with this many empties or fewer are cut on the endgame network's word, the rest on the NNUE's.
+#[cfg(not(feature = "nnue-order"))]
+const NET_CUT_MAX_EMPTIES: u8 = 20;
+#[cfg(not(feature = "nnue-order"))]
+const CUT_EPS: f32 = 1.0 / 256.0;
+
+/// How far an exact score lands from a two-ply value, fitted on the nodes the selective rungs visit.
+#[cfg(not(feature = "nnue-order"))]
+struct CutModel {
+    /// On one, the empties, odd empties and an expected cut node.
+    mean: [f32; 4],
+    ln_sigma: [f32; 4],
+    /// How far under the goal a static value is still worth a two-ply one, at an expected all and an expected cut node.
+    screen: [f32; 2],
+}
+
+#[cfg(not(feature = "nnue-order"))]
+const NET_CUT: CutModel = CutModel {
+    mean: [-0.4911, -0.0464, 0.7374, 1.9734],
+    ln_sigma: [2.1201, -0.0316, 0.0732, -0.0461],
+    screen: [9.4, 18.2],
+};
+#[cfg(not(feature = "nnue-order"))]
+const NNUE_CUT: CutModel = CutModel {
+    mean: [-0.3252, -0.0324, -0.3536, 3.6116],
+    ln_sigma: [1.3519, -0.0161, 0.1697, 0.3213],
+    screen: [6.8, 20.6],
+};
+
+#[cfg(not(feature = "nnue-order"))]
+impl CutModel {
+    /// What a two-ply value must clear the window by at confidence `t`, which grows with the empties: a wrong cut there
+    /// reaches the root more often.
+    fn margin(&self, t: f32, empties: u8, cut_node: bool) -> f32 {
+        let x = [
+            1.0,
+            empties as f32,
+            f32::from(empties & 1),
+            f32::from(u8::from(cut_node)),
+        ];
+        let dot = |w: &[f32; 4]| w.iter().zip(&x).map(|(a, b)| a * b).sum::<f32>();
+        (t * empties as f32 * (1.0 / 16.0) * dot(&self.ln_sigma).exp() - dot(&self.mean)).max(0.0)
+    }
+}
+
+const SORT_DEPTH_LADDER: [u8; 64] = build_sort_ladder(SORT_STEPS);
 
 const fn build_sort_ladder(steps: [u8; 3]) -> [u8; 64] {
     let mut t = [0u8; 64];
@@ -1078,7 +1152,8 @@ struct Worker<'a> {
     l4: Vec<L4Entry>,
     l56: Vec<L4Entry>,
     l78: Vec<L4Entry>,
-    order_ix: PatternIndices,
+    nw: Vec<L4Entry>,
+    order_ix: OrderIndices,
     tt: &'a HashTable,
     abort: &'a AbortFlag<'a>,
     budget: &'a ThreadBudget,
@@ -1095,6 +1170,7 @@ impl<'a> Worker<'a> {
             l4: self.l4,
             l56: self.l56,
             l78: self.l78,
+            nw: self.nw,
         }
     }
 
@@ -1111,10 +1187,11 @@ impl<'a> Worker<'a> {
             best: None,
             warm_score: None,
             selective: None,
-            order_ix: PatternIndices::ZERO,
+            order_ix: OrderIndices::ZERO,
             nnue: None,
             l56: sc.l56,
             l78: sc.l78,
+            nw: sc.nw,
             l4: sc.l4,
             budget,
             abort,
@@ -1235,7 +1312,7 @@ impl Solver {
     }
 
     /// The value of one selective rung alone (`t` as in `SELECTIVE_LADDER`), not an exact solve.
-    pub fn solve_selective(&mut self, board: &Board, t: f32, ev: &Linear) -> EndSolverResult {
+    pub fn solve_selective(&mut self, board: &Board, t: f32, ev: &OrderEval) -> EndSolverResult {
         self.only_rung = Some(t);
         let r = self.solve_with_eval(EndSolverMode::Perfect, board, Some(ev));
         self.only_rung = None;
@@ -1247,7 +1324,7 @@ impl Solver {
         &mut self,
         board: &Board,
         t: f32,
-        ev: &Linear,
+        ev: &OrderEval,
         center: i32,
     ) -> EndSolverResult {
         self.center = Some(center);
@@ -1261,7 +1338,7 @@ impl Solver {
         &mut self,
         board: &Board,
         t: f32,
-        ev: &Linear,
+        ev: &OrderEval,
         center: i32,
         width: i32,
     ) -> EndSolverResult {
@@ -1272,7 +1349,12 @@ impl Solver {
     }
 
     /// An exact solve that skips the selective warm-up, starting its window at `from`.
-    pub fn solve_exact_from(&mut self, board: &Board, ev: &Linear, from: i32) -> EndSolverResult {
+    pub fn solve_exact_from(
+        &mut self,
+        board: &Board,
+        ev: &OrderEval,
+        from: i32,
+    ) -> EndSolverResult {
         self.exact_from = Some(from);
         let r = self.solve_with_eval(EndSolverMode::Perfect, board, Some(ev));
         self.exact_from = None;
@@ -1284,7 +1366,7 @@ impl Solver {
         &mut self,
         mode: EndSolverMode,
         board: &Board,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> EndSolverResult {
         self.warm_rung = None;
         if !board.check_all() {
@@ -1315,7 +1397,7 @@ impl Solver {
 
         let t_clear = crate::time::Instant::now();
         let budget_arc = self.ensure_budget(self.threads - 1);
-        let mut root = self.scratch.take().unwrap_or_else(|| Scratch::new(L4_BITS));
+        let mut root = self.scratch.take().unwrap_or_else(Scratch::new);
         if std::mem::take(&mut self.wipe) {
             self.hash_table.wipe(self.threads);
             root.wipe();
@@ -1416,9 +1498,9 @@ impl Worker<'_> {
         &mut self,
         board: &Board,
         hash: u64,
-        ev: &Linear,
-        ix: &PatternIndexer,
-        indices: &mut PatternIndices,
+        ev: &OrderEval,
+        ix: &OrderIndexer,
+        indices: &mut OrderIndices,
         depth: u8,
         alpha: f32,
         beta: f32,
@@ -1430,7 +1512,7 @@ impl Worker<'_> {
             return v as f32;
         }
         if depth == 0 {
-            return ev.eval_indices(board, indices);
+            return board_value(ev, board, indices);
         }
 
         let mut tt_move: Option<Position> = None;
@@ -1480,7 +1562,7 @@ impl Worker<'_> {
             } else if depth >= 2 {
                 let saved = *indices;
                 ix.apply(indices, pos, flipped, mover);
-                let v = (ev.eval_indices(&child, indices) * 8.0) as i32;
+                let v = (board_value(ev, &child, indices) * 8.0) as i32;
                 *indices = saved;
                 v
             } else {
@@ -1535,7 +1617,7 @@ impl Worker<'_> {
         best_val
     }
 
-    fn perfect(&mut self, board: &mut Board, ev: Option<&Linear>) -> i32 {
+    fn perfect(&mut self, board: &mut Board, ev: Option<&OrderEval>) -> i32 {
         if let Some(score) = self.warm_score {
             return self.aspiration_width(board, score, EXACT_ASPIRATION_WIDTH, ev);
         }
@@ -1568,7 +1650,7 @@ impl Worker<'_> {
         val
     }
 
-    fn estimate_score(&mut self, board: &Board, e: &Linear) -> i32 {
+    fn estimate_score(&mut self, board: &Board, e: &OrderEval) -> i32 {
         let ix = e.indexer();
         let mut indices = ix.init(board.black, board.white);
         let hash = zobrist::board_hash(board.player_bb(), board.opponent_bb());
@@ -1593,7 +1675,7 @@ impl Worker<'_> {
         board: &mut Board,
         mut score: i32,
         width: i32,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> i32 {
         let mut left = width;
         let mut right = width;
@@ -1623,14 +1705,20 @@ impl Worker<'_> {
         self.pvs_root(board, -64, 64, ev)
     }
 
-    fn pvs_root(&mut self, board: &mut Board, alpha: i32, beta: i32, ev: Option<&Linear>) -> i32 {
+    fn pvs_root(
+        &mut self,
+        board: &mut Board,
+        alpha: i32,
+        beta: i32,
+        ev: Option<&OrderEval>,
+    ) -> i32 {
         let mut lower = alpha;
         let upper = beta;
         let hash = zobrist::board_hash(board.player_bb(), board.opponent_bb());
 
         self.nodes += 1;
 
-        if let Some(e) = ev.filter(|_| board.empty_count() >= EVAL_ORDER_EMPTIES) {
+        if let Some(e) = ev.filter(|_| board.empty_count() >= PVS_LIMIT) {
             self.order_ix = e.indexer().init(board.black, board.white);
         }
         let root_mover = board.player();
@@ -1713,7 +1801,7 @@ impl Worker<'_> {
         siblings: &[ScoredMove],
         lower: i32,
         upper: i32,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> Option<(i32, Option<Position>)> {
         use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 
@@ -1830,7 +1918,7 @@ impl Worker<'_> {
         beta: i32,
         passed: bool,
         cut_node: bool,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> i32 {
         let mut lower = alpha;
         let mut upper = beta;
@@ -1859,7 +1947,7 @@ impl Worker<'_> {
 
         if let (Some(sel), Some(e)) = (self.selective, ev) {
             if board.empty_count() >= SELECTIVE_MIN_EMPTIES && upper - lower <= 1 {
-                if let Some(v) = self.selective_cut(board, hash, e, sel, lower, upper) {
+                if let Some(v) = self.selective_cut(board, hash, e, sel, lower, upper, cut_node) {
                     return v;
                 }
             }
@@ -1895,7 +1983,11 @@ impl Worker<'_> {
             return 64;
         }
 
-        if board.empty_count() >= ETC_EMPTIES {
+        if board.empty_count() == PVS_LIMIT {
+            if let Some(v) = self.null_window_etc(player, opponent, &moves, lower, upper) {
+                return v;
+            }
+        } else if board.empty_count() > PVS_LIMIT {
             if let Some(v) = self.etc_cut(board, &moves, upper) {
                 return v;
             }
@@ -1913,7 +2005,14 @@ impl Worker<'_> {
             && moves.len() > 2
             && self.budget.pool.workers > 0
         {
-            self.score_moves(board, &mut moves, tt_best, ev, lower);
+            let by_mobility = self.expects_all(board, tt_best.is_some(), lower, ev);
+            self.score_moves(
+                board,
+                &mut moves,
+                tt_best,
+                ev.filter(|_| !by_mobility),
+                lower,
+            );
             moves.sort_unstable_by_key(|m| m.value);
             if let Some((val, bpos)) = self.split_siblings(board, &moves, lower, upper, ev) {
                 if val == ABORTED {
@@ -1944,7 +2043,10 @@ impl Worker<'_> {
             }
         }
 
-        self.score_moves(board, &mut moves, None, ev, lower);
+        let by_mobility = !cut_node
+            && upper - lower == 1
+            && self.expects_all(board, tt_best.is_some(), lower, ev);
+        self.score_moves(board, &mut moves, None, ev.filter(|_| !by_mobility), lower);
 
         let mut next = 0usize;
         if max == i32::MIN {
@@ -2019,13 +2121,13 @@ impl Worker<'_> {
     #[inline(always)]
     fn with_child_indices<R>(
         &mut self,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
         child_empties: u8,
         m: ScoredMove,
         mover: Color,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let Some(e) = ev.filter(|_| child_empties >= EVAL_ORDER_EMPTIES) else {
+        let Some(e) = ev.filter(|_| child_empties >= PVS_LIMIT) else {
             return f(self);
         };
         let saved = self.order_ix;
@@ -2043,7 +2145,7 @@ impl Worker<'_> {
         alpha: i32,
         beta: i32,
         cut_node: bool,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
         m: ScoredMove,
         mover: Color,
     ) -> i32 {
@@ -2059,7 +2161,7 @@ impl Worker<'_> {
         alpha: i32,
         beta: i32,
         cut_node: bool,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
         m: ScoredMove,
         mover: Color,
     ) -> i32 {
@@ -2076,7 +2178,7 @@ impl Worker<'_> {
         alpha: i32,
         beta: i32,
         cut_node: bool,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> i32 {
         if child.empty_count() >= PVS_LIMIT {
             let v = self.pvs(child, hash, alpha, beta, false, cut_node, ev);
@@ -2088,6 +2190,9 @@ impl Worker<'_> {
             let (player, opponent, empties) =
                 (child.player_bb(), child.opponent_bb(), child.empty_count());
             let parity = parity_of(player | opponent);
+            if empties >= NULL_WINDOW_MIN_EMPTIES && beta - alpha == 1 {
+                return -self.null_window_root(child, hash, alpha, parity);
+            }
             if empties >= MOVE_ORDERING_LIMIT {
                 -self.alpha_beta_ordered(
                     player,
@@ -2126,7 +2231,7 @@ impl Worker<'_> {
         lower: i32,
         upper: i32,
         cut_node: bool,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> i32 {
         let mut val = self.descend(child, hash, -lower - 1, -lower, cut_node, ev);
         if val == ABORTED {
@@ -2189,7 +2294,7 @@ impl Worker<'_> {
         alpha: i32,
         beta: i32,
         parity: u8,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
     ) -> i32 {
         let (cbp, cbo) = (opponent ^ m.flipped, player | m.flipped | m.pos.to_bit());
         let cp = parity ^ quadrant_id(m.pos.index());
@@ -2214,6 +2319,244 @@ impl Worker<'_> {
         }
     }
 
+    /// The caller's `[alpha, alpha + 1]` on a child; `PVS_LIMIT - 1` empties also go through the shared table.
+    fn null_window_root(&mut self, child: &Board, hash: u64, alpha: i32, parity: u8) -> i32 {
+        let (player, opponent, empties) =
+            (child.player_bb(), child.opponent_bb(), child.empty_count());
+        let shared = empties == PVS_LIMIT - 1;
+        if shared {
+            if let Some(e) = self
+                .tt
+                .get(child, hash)
+                .filter(|e| !e.is_seed(self.tt.date()))
+            {
+                if e.lower() > alpha {
+                    return e.lower();
+                }
+                if e.upper() <= alpha {
+                    return e.upper();
+                }
+            }
+        }
+        let before = self.nodes;
+        let legal = bitboard::mobility(player, opponent, bitboard::empty_bb(player, opponent));
+        let v = self.null_window(player, opponent, empties, alpha, legal, parity);
+        if shared && self.nodes - before >= SHARE_MIN_NODES {
+            self.tt.update(child, hash, alpha, alpha + 1, v, None);
+        }
+        v
+    }
+
+    /// `null_window` from its floor up, the plain search below it.
+    #[inline(always)]
+    fn null_window_child(
+        &mut self,
+        player: u64,
+        opponent: u64,
+        n_empties: u8,
+        alpha: i32,
+        legal: u64,
+        parity: u8,
+    ) -> i32 {
+        if n_empties >= NULL_WINDOW_MIN_EMPTIES {
+            -self.null_window(player, opponent, n_empties, alpha, legal, parity)
+        } else {
+            let hash = zobrist::board_hash(player, opponent);
+            -self.alpha_beta(
+                player,
+                opponent,
+                n_empties,
+                hash,
+                alpha,
+                alpha + 1,
+                false,
+                parity,
+                legal,
+            )
+        }
+    }
+
+    /// A null window below `PVS_LIMIT` empties, kept in the worker's own cache alone.
+    fn null_window(
+        &mut self,
+        player: u64,
+        opponent: u64,
+        n_empties: u8,
+        alpha: i32,
+        legal: u64,
+        parity: u8,
+    ) -> i32 {
+        #[derive(Clone, Copy)]
+        struct Child {
+            player: u64,
+            opponent: u64,
+            legal: u64,
+            value: i32,
+            sq: u8,
+        }
+        /// A reply count this low is searched at once, without scoring the rest.
+        const FORCED: u32 = 1;
+
+        self.nodes += 1;
+        let beta = alpha + 1;
+        if legal == 0 {
+            let reply = bitboard::mobility(opponent, player, bitboard::empty_bb(player, opponent));
+            if reply == 0 {
+                return final_score_bb(player, opponent);
+            }
+            return -self.null_window(opponent, player, n_empties, -beta, reply, parity);
+        }
+        let hash = zobrist::board_hash(player, opponent);
+        if let Some(v) = cache_cut(&self.nw, hash, player, opponent, alpha, beta) {
+            return v;
+        }
+        if let Some(bound) = stability_cut(player, opponent, n_empties, alpha) {
+            return bound;
+        }
+
+        let ctx = bitboard::FlipCtx::new(player, opponent);
+        let empties = bitboard::empty_bb(player, opponent);
+        let mut buf = [const { std::mem::MaybeUninit::<Child>::uninit() }; 16];
+        let mut n = 0usize;
+        let mut m = legal;
+        while m != 0 {
+            let sq = m.trailing_zeros() as u8;
+            m &= m - 1;
+            let f = ctx.flip(sq);
+            if f == opponent {
+                return 64;
+            }
+            debug_assert!(n < buf.len());
+            unsafe { buf.get_unchecked_mut(n) }.write(Child {
+                player: opponent ^ f,
+                opponent: player | f | (1u64 << sq),
+                legal: 0,
+                value: 0,
+                sq,
+            });
+            n += 1;
+        }
+        let children: &mut [Child] =
+            unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut Child, n) };
+        let mut best = i32::MIN;
+        let mut forced = 0usize;
+
+        if n == 1 {
+            let c = children[0];
+            let l = bitboard::mobility(c.player, c.opponent, empties & !(1u64 << c.sq));
+            best = self.null_window_child(
+                c.player,
+                c.opponent,
+                n_empties - 1,
+                -beta,
+                l,
+                parity ^ quadrant_id(c.sq),
+            );
+            forced = 1;
+        } else {
+            for k in 0..n {
+                let c = unsafe { children.get_unchecked_mut(k) };
+                let l = bitboard::mobility(c.player, c.opponent, empties & !(1u64 << c.sq));
+                let wm = l.count_ones() + (l & CORNER_MASK).count_ones();
+                c.legal = l;
+                if wm > FORCED {
+                    c.value = child_order_value(c.sq, c.opponent, wm as i32, parity);
+                    continue;
+                }
+                let c = *c;
+                children[k] = children[forced];
+                forced += 1;
+                let v = self.null_window_child(
+                    c.player,
+                    c.opponent,
+                    n_empties - 1,
+                    -beta,
+                    l,
+                    parity ^ quadrant_id(c.sq),
+                );
+                best = best.max(v);
+                if v > alpha {
+                    self.nodes += k as u64 + 1;
+                    cache_store(&mut self.nw, hash, player, opponent, alpha, beta, v, None);
+                    return v;
+                }
+            }
+            self.nodes += n as u64;
+        }
+        for i in forced..n {
+            let mut first = i;
+            for j in i + 1..n {
+                if unsafe { children.get_unchecked(j).value < children.get_unchecked(first).value }
+                {
+                    first = j;
+                }
+            }
+            let c = children[first];
+            children[first] = children[i];
+            let v = self.null_window_child(
+                c.player,
+                c.opponent,
+                n_empties - 1,
+                -beta,
+                c.legal,
+                parity ^ quadrant_id(c.sq),
+            );
+            if v > best {
+                best = v;
+                if v > alpha {
+                    break;
+                }
+            }
+        }
+        cache_store(
+            &mut self.nw,
+            hash,
+            player,
+            opponent,
+            alpha,
+            beta,
+            best,
+            None,
+        );
+        best
+    }
+
+    /// The cutoff by children at `PVS_LIMIT` empties, whose bounds are in the worker's own cache.
+    #[inline(always)]
+    fn null_window_etc(
+        &mut self,
+        player: u64,
+        opponent: u64,
+        moves: &MoveBuf,
+        lower: i32,
+        upper: i32,
+    ) -> Option<i32> {
+        if upper - lower != 1 {
+            return None;
+        }
+        for m in moves.iter() {
+            self.nodes += 1;
+            let (cp, co) = (opponent ^ m.flipped, player | m.flipped | m.pos.to_bit());
+            let e = cache_slot(&self.nw, zobrist::board_hash(cp, co));
+            if e.player == cp && e.opponent == co && i32::from(e.upper) <= -upper {
+                return Some(-i32::from(e.upper));
+            }
+        }
+        None
+    }
+
+    /// Whether a node's children are worth ordering only by mobility, since it is likely to visit all of them.
+    #[inline(always)]
+    fn expects_all(&self, board: &Board, tried: bool, lower: i32, ev: Option<&OrderEval>) -> bool {
+        if tried {
+            return true;
+        }
+        let Some(e) = ev.filter(|_| board.empty_count() >= EVAL_ORDER_EMPTIES) else {
+            return false;
+        };
+        board_value(e, board, &self.order_ix) + EXPECT_ALL_MARGIN < lower as f32
+    }
+
     fn alpha_beta_ordered(
         &mut self,
         player: u64,
@@ -2225,7 +2568,7 @@ impl Worker<'_> {
         beta: i32,
         passed: bool,
         parity: u8,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
         legal: u64,
     ) -> i32 {
         debug_assert!(alpha < beta, "alpha_beta_ordered needs a non-empty window");
@@ -3019,14 +3362,65 @@ impl Worker<'_> {
         (v, 2)
     }
 
+    /// A one-sided cut: the node is taken to fail high when a two-ply value clears the window by the model's margin.
+    #[cfg(not(feature = "nnue-order"))]
+    fn selective_cut(
+        &mut self,
+        board: &Board,
+        _hash: u64,
+        ev: &OrderEval,
+        sel: Selectivity,
+        lower: i32,
+        upper: i32,
+        cut_node: bool,
+    ) -> Option<i32> {
+        let empties = board.empty_count();
+        let net = empties <= NET_CUT_MAX_EMPTIES;
+        let model = if net { &NET_CUT } else { &NNUE_CUT };
+        let goal = lower as f32 + model.margin(sel.t, empties, cut_node);
+        if goal >= 64.0 {
+            return None;
+        }
+        let gate = goal - model.screen[usize::from(cut_node)];
+        if net {
+            if board_value(ev, board, &self.order_ix) < gate {
+                return None;
+            }
+            let ix = ev.indexer();
+            let mut indices = self.order_ix;
+            let v = shallow_search(
+                board,
+                ev,
+                ix,
+                &mut indices,
+                2,
+                goal - CUT_EPS,
+                goal,
+                &mut self.nodes,
+            );
+            return (v >= goal).then_some(upper);
+        }
+        let (nn, mtt) = self.nnue.clone()?;
+        let mut acc = nn.indices(board.black, board.white);
+        if nn.eval_from_indices(&acc, board) < gate {
+            return None;
+        }
+        let mut ms = crate::midgame::NnueSearch::new(nn, mtt);
+        let v = ms.negamax(board, &mut acc, 2, goal - CUT_EPS, goal);
+        self.nodes += ms.nodes;
+        (v >= goal).then_some(upper)
+    }
+
+    #[cfg(feature = "nnue-order")]
     fn selective_cut(
         &mut self,
         board: &Board,
         hash: u64,
-        ev: &Linear,
+        ev: &OrderEval,
         sel: Selectivity,
         lower: i32,
         upper: i32,
+        _cut_node: bool,
     ) -> Option<i32> {
         let empties = board.empty_count();
         let pd = sel.probe_depth(empties);
@@ -3109,7 +3503,7 @@ impl Worker<'_> {
         };
 
         out.len = n;
-        if n_empties > TT_MIN_EMPTIES {
+        if n_empties > PVS_LIMIT {
             for m in out.iter() {
                 self.tt.prefetch(zobrist::board_hash(
                     o ^ m.flipped,
@@ -3124,7 +3518,7 @@ impl Worker<'_> {
         board: &Board,
         moves: &mut [ScoredMove],
         tt_best: Option<Position>,
-        ev: Option<&Linear>,
+        ev: Option<&OrderEval>,
         alpha: i32,
     ) {
         let (player, opponent) = (board.player_bb(), board.opponent_bb());
@@ -3142,34 +3536,56 @@ impl Worker<'_> {
             -(alpha - SORT_ALPHA_DELTA) as f32
         };
         let sort_depth = SORT_DEPTH_LADDER[(board.empty_count() as usize).min(63)];
+        // Past the first few by mobility, a move keeps its mobility order behind the evaluated ones.
+        const UNEVALUATED: i32 = 1 << 20;
+        let few = board.empty_count() <= FEW_EVALS_MAX_EMPTIES && moves.len() > FEW_EVALS;
         for sm in moves.iter_mut() {
-            let (pos, flipped) = (sm.pos, sm.flipped);
-            let cp = opponent ^ flipped;
-            let co = player | flipped | pos.to_bit();
+            let cp = opponent ^ sm.flipped;
+            let co = player | sm.flipped | sm.pos.to_bit();
             sm.value = if cp == 0 {
                 i32::MIN
-            } else if Some(pos) == tt_best {
+            } else if Some(sm.pos) == tt_best {
                 i32::MIN + 1
             } else {
-                let saved = indices;
-                ix.apply(&mut indices, pos, flipped, mover);
-                let v = if sort_depth > 0 {
-                    let child = sm.child(board);
-                    let (lo, hi) = (f32::NEG_INFINITY, sort_hi);
-                    shallow_search(&child, e, ix, &mut indices, sort_depth, lo, hi, &mut scored)
-                } else {
-                    scored += 1;
-                    e.eval_order_bb(cp, co, mover.opponent(), &indices)
-                };
-                indices = saved;
-                let edge = corner_stability_bb(co) * 8;
                 let (wm, legal) = weighted_mobility(cp, co);
                 sm.legal = legal;
-                (v * 8.0) as i32
-                    + wm * MOBILITY_ORDER_WEIGHT[sort_depth as usize]
+                wm * MOBILITY_ORDER_WEIGHT[sort_depth as usize]
                     + potential_mobility(cp, co) * POTENTIAL_ORDER_WEIGHT
-                    - edge * EDGE_STABILITY_ORDER_WEIGHT
+                    - corner_stability_bb(co) * 8
             };
+        }
+        let mut evaluated = moves.len();
+        if few {
+            for i in 0..FEW_EVALS {
+                Self::select_next(moves, i);
+            }
+            evaluated = FEW_EVALS;
+        }
+        for (k, sm) in moves.iter_mut().enumerate() {
+            if sm.value <= i32::MIN + 1 {
+                continue;
+            }
+            if k >= evaluated {
+                sm.value += UNEVALUATED;
+                scored += 1;
+                continue;
+            }
+            let (pos, flipped) = (sm.pos, sm.flipped);
+            let saved = indices;
+            ix.apply(&mut indices, pos, flipped, mover);
+            let v = if sort_depth > 0 {
+                let child = sm.child(board);
+                let (lo, hi) = (f32::NEG_INFINITY, sort_hi);
+                shallow_search(&child, e, ix, &mut indices, sort_depth, lo, hi, &mut scored)
+            } else {
+                scored += 1;
+                let cp = opponent ^ flipped;
+                let co = player | flipped | pos.to_bit();
+                let wm = (sm.legal.count_ones() + (sm.legal & CORNER_MASK).count_ones()) as i32;
+                e.eval_order_bb(cp, co, mover.opponent(), &indices, wm)
+            };
+            indices = saved;
+            sm.value += (v * 8.0) as i32;
         }
         self.nodes += scored;
     }
@@ -3295,9 +3711,9 @@ const SHALLOW_TIERS: [u64; 13] = {
 
 fn shallow_search(
     board: &Board,
-    ev: &Linear,
-    ix: &PatternIndexer,
-    indices: &mut PatternIndices,
+    ev: &OrderEval,
+    ix: &OrderIndexer,
+    indices: &mut OrderIndices,
     depth: u8,
     alpha: f32,
     beta: f32,
@@ -3305,13 +3721,9 @@ fn shallow_search(
 ) -> f32 {
     *nodes += 1;
     if depth == 0 {
-        let v = ev.eval_order_bb(
-            board.player_bb(),
-            board.opponent_bb(),
-            board.player(),
-            indices,
-        );
-        let (wm, _) = weighted_mobility(board.player_bb(), board.opponent_bb());
+        let (p, o) = (board.player_bb(), board.opponent_bb());
+        let (wm, _) = weighted_mobility(p, o);
+        let v = ev.eval_order_bb(p, o, board.player(), indices, wm);
         return v + wm as f32 * LEAF_MOBILITY_WEIGHT;
     }
     let moves = board.movable();
@@ -3351,6 +3763,12 @@ fn shallow_search(
         }
     }
     best
+}
+
+/// The evaluator's value of a board for its side to move.
+fn board_value(ev: &OrderEval, board: &Board, indices: &OrderIndices) -> f32 {
+    let (p, o) = (board.player_bb(), board.opponent_bb());
+    ev.eval_order_bb(p, o, board.player(), indices, weighted_mobility(p, o).0)
 }
 
 #[inline]
@@ -3398,6 +3816,15 @@ fn score_moves_static(
         }
     }
     scored
+}
+
+/// `move_ordering_value` for a child whose mover has `wm` weighted mobility, off by a constant.
+#[inline(always)]
+fn child_order_value(sq: u8, co: u64, wm: i32, parity: u8) -> i32 {
+    wm * (1 << 15)
+        - SQUARE_VALUE[(sq & 63) as usize] as i32
+        - corner_stability_bb(co) * (1 << 11)
+        - (parity & quadrant_id(sq) != 0) as i32 * (1 << 8)
 }
 
 fn move_ordering_value(pos: Position, cp: u64, co: u64, parity: u8) -> (i32, u64) {
@@ -3505,6 +3932,7 @@ mod tests {
         assert!(wrong.is_empty(), "moves that miss their value: {wrong:?}");
     }
 
+    #[cfg(not(feature = "nnue-order"))]
     #[test]
     fn a_selective_solve_too_wide_to_cut_is_exact() {
         let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -3514,7 +3942,7 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let ev = Linear::new(crate::pattern::LINEAR_PATTERNS);
+        let ev = OrderEval::zeroed();
         let (mut sel, mut exact) = (Solver::new(16), Solver::new(16));
         let mut checked = 0;
         while checked < 40 {
@@ -3601,19 +4029,18 @@ mod tests {
     fn sort_ladder_steps_one_ply_at_a_time() {
         for (e, &d) in SORT_DEPTH_LADDER.iter().enumerate() {
             let e = e as u8;
-            let want = if e >= DEEP3_ORDER_EMPTIES {
+            let want = if e >= SORT_STEPS[2] {
                 3
-            } else if e >= DEEP2_ORDER_EMPTIES {
+            } else if e >= SORT_STEPS[1] {
                 2
-            } else if e >= DEEP_ORDER_EMPTIES {
+            } else if e >= SORT_STEPS[0] {
                 1
             } else {
                 0
             };
             assert_eq!(d, want, "sort depth at {e} empties");
         }
-        const _: () = assert!(DEEP_ORDER_EMPTIES < DEEP2_ORDER_EMPTIES);
-        const _: () = assert!(DEEP2_ORDER_EMPTIES < DEEP3_ORDER_EMPTIES);
+        const _: () = assert!(SORT_STEPS[0] < SORT_STEPS[1] && SORT_STEPS[1] < SORT_STEPS[2]);
     }
 
     fn corner_stability_loop(bb: u64) -> i32 {
