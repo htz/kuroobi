@@ -31,7 +31,7 @@ mod order_tuning {
     /// Per empty square beside the mover's discs.
     pub const POTENTIAL_ORDER_WEIGHT: i32 = 8;
     /// The lookahead's leaves count their mover's mobility too.
-    pub const LEAF_MOBILITY_WEIGHT: f32 = 0.15;
+    pub const LEAF_MOBILITY_WEIGHT: f32 = 0.30;
     /// At this many empties or fewer only the moves mobility puts first are evaluated; every move costs 1% on FFO 53-58.
     pub const FEW_EVALS_MAX_EMPTIES: u8 = 15;
     pub const FEW_EVALS: usize = 3;
@@ -595,15 +595,15 @@ struct CutModel {
 
 #[cfg(not(feature = "nnue-order"))]
 const NET_CUT: CutModel = CutModel {
-    mean: [-0.4911, -0.0464, 0.7374, 1.9734],
-    ln_sigma: [2.1201, -0.0316, 0.0732, -0.0461],
-    screen: [9.4, 18.2],
+    mean: [-1.1595, -0.0639, 1.3926, 2.6463],
+    ln_sigma: [2.1572, -0.0308, 0.0516, -0.0634],
+    screen: [8.8, 18.6],
 };
 #[cfg(not(feature = "nnue-order"))]
 const NNUE_CUT: CutModel = CutModel {
-    mean: [-0.3252, -0.0324, -0.3536, 3.6116],
-    ln_sigma: [1.3519, -0.0161, 0.1697, 0.3213],
-    screen: [6.8, 20.6],
+    mean: [-0.2628, -0.0272, -0.0022, 3.0642],
+    ln_sigma: [1.3766, -0.0135, 0.1673, 0.2679],
+    screen: [3.7, 20.6],
 };
 
 #[cfg(not(feature = "nnue-order"))]
@@ -3537,6 +3537,8 @@ impl Worker<'_> {
         let sort_depth = SORT_DEPTH_LADDER[(board.empty_count() as usize).min(63)];
         // Past the first few by mobility, a move keeps its mobility order behind the evaluated ones.
         const UNEVALUATED: i32 = 1 << 20;
+        // The web's networks evaluate every move: their limit is 0.
+        #[allow(clippy::absurd_extreme_comparisons)]
         let few = board.empty_count() <= FEW_EVALS_MAX_EMPTIES && moves.len() > FEW_EVALS;
         for sm in moves.iter_mut() {
             let cp = opponent ^ sm.flipped;

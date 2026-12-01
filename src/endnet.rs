@@ -209,94 +209,9 @@ pub struct EndNetWeights {
     pub mobility: Vec<f32>,
 }
 
-/// The read-outs' bucket for a position.
-pub fn bucket(empties: u8) -> usize {
-    (MAX_EMPTIES - empties) as usize / BUCKET_PLIES
-}
-
-/// What [`EndNetWeights::mobility`] multiplies: the mover's legal moves, corners counted twice.
-pub fn mobility_input(player: u64, opponent: u64) -> i32 {
-    const CORNERS: u64 = 0x8100_0000_0000_0081;
-    let m = crate::bitboard::mobility(player, opponent, !(player | opponent));
-    (m.count_ones() + (m & CORNERS).count_ones()) as i32
-}
-
-/// The table rows Black, to move on `(black, white)`, reads within its bucket.
-pub fn feature_rows(indexer: &EndIndexer, black: u64, white: u64) -> [usize; MASKS] {
-    let ix = indexer.init(black, white);
-    let mut at = 0usize;
-    let mut out = [0usize; MASKS];
-    for ((o, i), p) in out.iter_mut().zip(ix.idx).zip(NNUE_PATTERNS) {
-        *o = at + i as usize;
-        at += p.table_size();
-    }
-    out
-}
-
 /// Rows in one bucket's table.
 pub fn rows() -> usize {
     NNUE_PATTERNS.iter().map(|p| p.table_size()).sum()
-}
-
-impl EndNetWeights {
-    fn parts(&self) -> [&Vec<f32>; 5] {
-        [
-            &self.rows,
-            &self.bias,
-            &self.out,
-            &self.out_bias,
-            &self.mobility,
-        ]
-    }
-
-    /// Writes the f32 weights, which training goes on from.
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let tmp = path.with_extension("tmp");
-        let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-        for x in self.parts().into_iter().flatten() {
-            f.write_all(&x.to_le_bytes())?;
-        }
-        f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(&tmp, path)
-    }
-
-    pub fn load(path: &Path) -> std::io::Result<EndNetWeights> {
-        let data = std::fs::read(path)?;
-        let sizes = [
-            BUCKETS * rows() * WIDTH,
-            BUCKETS * WIDTH,
-            PLIES * WIDTH,
-            PLIES,
-            PLIES,
-        ];
-        if data.len() != 4 * sizes.iter().sum::<usize>() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "not an endgame network's f32 weights",
-            ));
-        }
-        let mut it = data.as_chunks().0.iter().map(|c| f32::from_le_bytes(*c));
-        let mut take = |n: usize| -> Vec<f32> { it.by_ref().take(n).collect() };
-        Ok(EndNetWeights {
-            rows: take(sizes[0]),
-            bias: take(sizes[1]),
-            out: take(sizes[2]),
-            out_bias: take(sizes[3]),
-            mobility: take(sizes[4]),
-        })
-    }
-
-    /// The NNUE's phase tables of the last 30 plies, with no read-out yet.
-    pub fn from_phase_tables(tables: &[f32], bias: &[f32]) -> EndNetWeights {
-        let (n, w) = (rows(), WIDTH);
-        EndNetWeights {
-            rows: tables[BUCKETS * n * w..].to_vec(),
-            bias: bias[BUCKETS * w..].to_vec(),
-            out: vec![0.0; PLIES * w],
-            out_bias: vec![0.0; PLIES],
-            mobility: vec![0.0; PLIES],
-        }
-    }
 }
 
 /// Row tables and read-outs in the integers the search runs.
@@ -325,6 +240,10 @@ impl AlignedBytes {
         AlignedBytes { buf, start }
     }
 
+    #[cfg(any(
+        target_arch = "aarch64",
+        all(target_arch = "x86_64", target_feature = "avx2")
+    ))]
     #[inline(always)]
     fn as_ptr(&self) -> *const i8 {
         unsafe { self.buf.as_ptr().add(self.start) }
