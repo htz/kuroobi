@@ -13,7 +13,7 @@
                       band: h('div', { style: { flex: 1, display: 'flex', justifyContent: 'center' } },
                         h(Segmented, { value: tab, onChange: setTab, options: tabs })) },
       h(KeyValue, { label: 'スレッド', value: '8 (自動)' }),
-      h(KeyValue, { label: 'NNUE 重み', value: '読み込み済み' }),
+      h(KeyValue, { label: '評価', value: '読み込み済み' }),
       h(KeyValue, { label: '定石', value: '読み込み済み' }));
   }
   ReactDOM.createRoot(document.getElementById('root')).render(

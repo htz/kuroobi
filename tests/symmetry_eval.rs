@@ -89,7 +89,7 @@ fn kifu_and_board_symmetries_agree() {
 #[ignore = "requires weights/ (not in git)"]
 fn eval_is_the_same_for_either_colour() {
     let mut nn = Nnue::new(NNUE_PATTERNS);
-    nn.load(std::path::Path::new("weights/nnue.bin"))
+    nn.load(std::path::Path::new("weights/eval.bin"))
         .expect("nnue");
     nn.quantize();
 

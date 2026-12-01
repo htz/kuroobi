@@ -60,9 +60,9 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Section" title="ファイル">
 <div style="display: flex; flex-direction: column">
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
-<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">NNUE 重み</span>
+<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">評価</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/weights/nnue.bin" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
+<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/weights/eval.bin" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
 <span style="font-size: var(--fs-6); color: var(--sub)">読み込み済み · 12.8 MB</span>
 </div>
 </div>
