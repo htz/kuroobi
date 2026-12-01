@@ -164,7 +164,7 @@ export function ExportKifu({ format, onFormat, names, onClose }: {
 }
 
 const kinds = (): [string, string][] => [
-  ['nnue', t('settings.file.nnue')],
+  ['eval', t('settings.file.eval')],
   ['endgame', t('settings.file.endgame')],
   ['book', t('settings.file.book')],
 ];

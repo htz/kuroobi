@@ -57,7 +57,7 @@ pub struct EngineConfig {
     pub midgame_hash_bits: u32,
     pub solver_hash_bits: u32,
     pub endgame: PathBuf,
-    pub nnue: PathBuf,
+    pub eval: PathBuf,
     pub book: PathBuf,
     pub use_book: bool,
     pub book_tolerance: f32,
@@ -86,7 +86,7 @@ impl Default for EngineConfig {
             midgame_hash_bits: 22,
             solver_hash_bits: 22,
             endgame: PathBuf::from("weights/endgame.bin"),
-            nnue: PathBuf::from("weights/nnue.bin"),
+            eval: PathBuf::from("weights/eval.bin"),
             book: PathBuf::from("weights/book.txt"),
             use_book: true,
             book_tolerance: 1.0,
@@ -186,8 +186,8 @@ pub struct EngineAssets {
 impl EngineAssets {
     pub fn load(config: &EngineConfig) -> Result<EngineAssets, String> {
         let mut nn = Nnue::new(NNUE_PATTERNS);
-        nn.load(&config.nnue)
-            .map_err(|e| format!("nnue {}: {e}", config.nnue.display()))?;
+        nn.load(&config.eval)
+            .map_err(|e| format!("eval {}: {e}", config.eval.display()))?;
         nn.quantize();
         let nnue = std::sync::Arc::new(nn);
         #[cfg(feature = "nnue-order")]
@@ -1060,7 +1060,7 @@ mod tests {
         let assets = EngineAssets::load(&EngineConfig::default()).expect("assets");
         let config = EngineConfig {
             endgame: PathBuf::from("/nonexistent/endgame.bin"),
-            nnue: PathBuf::from("/nonexistent/nnue.bin"),
+            eval: PathBuf::from("/nonexistent/eval.bin"),
             ..Default::default()
         };
         Engine::with_assets(assets, config).expect("built without touching disk");

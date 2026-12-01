@@ -94,7 +94,7 @@ fn parse_args() -> Result<(EngineConfig, u64), ExitCode> {
             "--no-mpc" => cfg.mpc = false,
             "--time-ms" => time_ms = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--endgame" => cfg.endgame = PathBuf::from(it.next().unwrap_or_default()),
-            "--nnue" => cfg.nnue = PathBuf::from(it.next().unwrap_or_default()),
+            "--eval" => cfg.eval = PathBuf::from(it.next().unwrap_or_default()),
             "--book" => {
                 cfg.book = PathBuf::from(it.next().unwrap_or_default());
                 cfg.use_book = true;

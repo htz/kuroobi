@@ -396,7 +396,7 @@ fn auto_pass(game: &mut Reversi) {
 /// Weights found by searching from the launch directory are pinned, so a launch from elsewhere finds them too.
 fn remember_found_weights() {
     let mut r = resources();
-    let unset = r.dir.is_none() && r.endgame.is_none() && r.nnue.is_none() && r.book.is_none();
+    let unset = r.dir.is_none() && r.endgame.is_none() && r.eval.is_none() && r.book.is_none();
     if unset && std::env::var_os("KUROOBI_WEIGHTS_DIR").is_none() {
         r.dir = Some(r.dir());
         let _ = r.save(&resources_path());
@@ -408,7 +408,7 @@ fn local_engine_cfg() -> EngineConfig {
     let res = resources();
     EngineConfig {
         endgame: res.endgame_path(),
-        nnue: res.nnue_path(),
+        eval: res.eval_path(),
         book: res.book_path(),
         threads: res.threads.unwrap_or_else(auto_threads),
         midgame_hash_bits: res.hash_mid_bits(),
@@ -449,11 +449,11 @@ fn preload_engine(
 
 fn setup_error(e: String) -> String {
     let shape = !e.contains("(os error");
-    let key = if e.starts_with("nnue ") {
+    let key = if e.starts_with("eval ") {
         if shape {
-            "err.nnue_weights_shape"
+            "err.eval_weights_shape"
         } else {
-            "err.nnue_weights_missing"
+            "err.eval_weights_missing"
         }
     } else if e.starts_with("endgame ") {
         "err.endgame_weights_missing"
@@ -900,7 +900,7 @@ async fn set_resource(
     match kind.as_str() {
         "dir" => r.dir = p,
         "endgame" => r.endgame = p,
-        "nnue" => r.nnue = p,
+        "eval" => r.eval = p,
         "book" => r.book = p,
         other => return Err(format!("err.unknown_resource|name={other}")),
     }
@@ -2457,12 +2457,12 @@ mod tests {
     #[test]
     fn shape_and_absence_are_different_errors() {
         assert_eq!(
-            setup_error("nnue weights/nnue-h64.bin: accumulator width mismatch".into()),
-            "err.nnue_weights_shape|path=weights/nnue-h64.bin"
+            setup_error("eval weights/nnue-h64.bin: accumulator width mismatch".into()),
+            "err.eval_weights_shape|path=weights/nnue-h64.bin"
         );
         assert_eq!(
-            setup_error("nnue weights/x.bin: No such file or directory (os error 2)".into()),
-            "err.nnue_weights_missing|path=weights/x.bin"
+            setup_error("eval weights/x.bin: No such file or directory (os error 2)".into()),
+            "err.eval_weights_missing|path=weights/x.bin"
         );
         assert_eq!(
             setup_error(

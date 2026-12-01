@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 pub struct Resources {
     pub dir: Option<PathBuf>,
     pub endgame: Option<PathBuf>,
-    pub nnue: Option<PathBuf>,
+    pub eval: Option<PathBuf>,
     pub book: Option<PathBuf>,
     pub threads: Option<usize>,
     pub hash_mid: Option<u32>,
@@ -22,7 +22,7 @@ pub fn default_dir() -> PathBuf {
     }
     for c in ["weights", "../weights", "../../weights"] {
         let p = PathBuf::from(c);
-        if p.join("nnue.bin").exists() {
+        if p.join("eval.bin").exists() {
             return p;
         }
     }
@@ -80,7 +80,7 @@ impl Resources {
             match k.trim() {
                 "dir" => r.dir = path(),
                 "endgame" => r.endgame = path(),
-                "nnue" => r.nnue = path(),
+                "eval" => r.eval = path(),
                 "book" => r.book = path(),
                 "threads" => r.threads = v.parse().ok(),
                 "hash_mid" => r.hash_mid = v.parse().ok(),
@@ -107,7 +107,7 @@ impl Resources {
         };
         put("dir", &self.dir);
         put("endgame", &self.endgame);
-        put("nnue", &self.nnue);
+        put("eval", &self.eval);
         put("book", &self.book);
         if let Some(n) = self.threads {
             out.push_str(&format!("threads={n}\n"));
@@ -139,10 +139,10 @@ impl Resources {
             .unwrap_or_else(|| self.dir().join("endgame.bin"))
     }
 
-    pub fn nnue_path(&self) -> PathBuf {
-        self.nnue
+    pub fn eval_path(&self) -> PathBuf {
+        self.eval
             .clone()
-            .unwrap_or_else(|| self.dir().join("nnue.bin"))
+            .unwrap_or_else(|| self.dir().join("eval.bin"))
     }
 
     pub fn book_path(&self) -> PathBuf {
@@ -154,7 +154,7 @@ impl Resources {
     pub fn detailed(&self) -> Vec<(&'static str, PathBuf, bool, u64, String)> {
         let items = [
             ("endgame", self.endgame_path()),
-            ("nnue", self.nnue_path()),
+            ("eval", self.eval_path()),
             ("book", self.book_path()),
         ];
         items
@@ -162,7 +162,7 @@ impl Resources {
             .map(|(name, p)| {
                 let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
                 let ok = p.exists();
-                let kind = if ok && name == "nnue" {
+                let kind = if ok && name == "eval" {
                     nnue_header(&p).unwrap_or_default()
                 } else {
                     String::new()
@@ -196,7 +196,7 @@ mod tests {
             dir: Some(PathBuf::from("/tmp/w")),
             ..Default::default()
         };
-        assert_eq!(r.nnue_path(), PathBuf::from("/tmp/w/nnue.bin"));
+        assert_eq!(r.eval_path(), PathBuf::from("/tmp/w/eval.bin"));
         assert_eq!(r.book_path(), PathBuf::from("/tmp/w/book.txt"));
     }
 

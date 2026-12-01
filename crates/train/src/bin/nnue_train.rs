@@ -383,7 +383,7 @@ fn parse_args() -> Result<Args, String> {
         limit: None,
         filter: Filter::NONE,
         policy: TeacherPolicy::DEFAULT,
-        out: PathBuf::from("weights/nnue.bin"),
+        out: PathBuf::from("weights/eval.bin"),
         val_files: Vec::new(),
         data_files: Vec::new(),
         max_examples: DEFAULT_MAX_EXAMPLES,

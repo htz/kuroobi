@@ -21,7 +21,7 @@ fn absorbs_a_game_and_biases_the_choice() {
 
     let cfg = EngineConfig {
         endgame: res.endgame_path(),
-        nnue: res.nnue_path(),
+        eval: res.eval_path(),
         book: book_path.clone(),
         depth: 6,
         solve_empties: 12,
@@ -106,7 +106,7 @@ fn repeated_matches_diverge_after_losses() {
 
     let mk = |dir: &Path, depth: u32, solve: u8| EngineConfig {
         endgame: res.endgame_path(),
-        nnue: res.nnue_path(),
+        eval: res.eval_path(),
         book: dir.join("book.txt"), // nonexistent (no book)
         depth,
         solve_empties: solve,
