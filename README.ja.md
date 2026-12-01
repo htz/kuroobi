@@ -159,6 +159,7 @@ src/
 ├── zobrist.rs         局面ハッシュ (CRC32C)
 ├── pattern.rs         評価パターン定義 (2 セット)
 ├── pattern_index.rs   差分パターンインデックス
+├── endnet.rs          終盤用の網 (i8 の表、NEON / AVX2)
 ├── linear.rs          線形パターン評価 + 教師あり学習
 ├── nnue.rs            NNUE 評価関数 (i16 の表 + i8 の層、NEON)
 ├── record.rs          学習レコード形式

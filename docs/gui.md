@@ -216,7 +216,7 @@ removes the game's import.
 
 Settings is a screen of its own; changes apply at once.
 
-- **Engine** — the files the engine uses (NNUE weights, linear eval,
+- **Engine** — the files the engine uses (the evaluation and endgame networks,
   book), each with **Choose…** and the load state, and **Reset to
   defaults** to forget the chosen locations. Without a choice,
   `weights/` is found by walking up. **Threads** (used by local games,

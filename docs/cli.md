@@ -11,14 +11,14 @@ Argument parsing is hand-rolled. Called without arguments most print
 their usage; `kuroobi-gtp` starts serving and `bookgen` reports the book it
 finds. Only `linear_train` has `--help`.
 
-Paths default relative to the working directory (`weights/nnue.bin`,
-`weights/linear.bin`, `weights/book.txt`), so run the tools from the
+Paths default relative to the working directory (`weights/eval.bin`,
+`weights/endgame.bin`, `weights/book.txt`), so run the tools from the
 repository root or pass the paths.
 
 | Purpose | Command |
 |---|---|
 | Training | [`linear_train`](#linear_train) [`nnue_train`](#nnue_train) |
-| Assembling a model | [`linear_stage_merge`](#linear_stage_merge) [`nnue_mpccalib`](#nnue_mpccalib) |
+| Assembling a model | [`linear_stage_merge`](#linear_stage_merge) [`nnue_mpccalib`](#nnue_mpccalib) [`endnet_from_nnue`](#endnet_from_nnue) |
 | Training data and runtime resources | [`gendata`](#gendata) [`bookgen`](#bookgen) |
 | Playing | [`kuroobi-gtp`](#kuroobi-gtp) [`kuroobi-ggs`](#kuroobi-ggs) [`kuroobi-flipsight`](#kuroobi-flipsight) |
 
@@ -163,8 +163,10 @@ Plus the shared target and filter options above.
 | `--start-epoch <n>` | 1 | Enter the cosine schedule at epoch n, for continuing trained weights |
 | `--train-stages <lo-hi>` | all | Train only the per-stage heads of that stage range, which has to cover whole 10-stage buckets (e.g. `50-59`). Needs `--wd 0` and no `--lookahead` |
 | `--order` | off | Train the far smaller network that orders the web's endgame solve instead of the engine's (`order-nnue` feature; recipe in [web/README.md](../web/README.md)) |
-| `--out <path>` | `weights/nnue.bin` | Where the best epoch's weights go. The latest epoch is always written beside it with the extension replaced by `.last.bin` (`nnue.bin` → `nnue.last.bin`) |
-| `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`nnue.bin` → `nnue.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
+| `--endgame` | off | Train the endgame network ([learning.md](learning.md#the-endgame-network-nnue_train---endgame)); `endnet_from_nnue` turns the output into `endgame.bin` |
+| `--init-from-nnue <path>` | — | With `--endgame`: start from this network's phase tables and their output weights |
+| `--out <path>` | `weights/eval.bin` | Where the best epoch's weights go. The latest epoch is always written beside it with the extension replaced by `.last.bin` (`eval.bin` → `eval.last.bin`) |
+| `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`eval.bin` → `eval.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
 | `--init <path>` | — | Initial weights. Restores weights only -- Adam starts cold |
 | `--init-from-web <path>` | — | Start from the leading lanes of a wider web model's tables, averaged over the masks that share a table; the per-stage heads start fresh. One of `--init`, `--init-from-web` and `--resume` at most |
 | `--checkpoint <path>` | — | Write weights, moments and loop state every epoch. The best epoch is copied beside it with the extension replaced by `.best.ckpt` |
@@ -220,10 +222,10 @@ off** -- the search is correct but much slower. Sigma belongs to the
 evaluator, so every new model needs its own.
 
 ```sh
-nnue_mpccalib [OPTIONS] <nnue.bin> <file.rec>...
+nnue_mpccalib [OPTIONS] <eval.bin> <file.rec>...
 
 nnue_mpccalib --threads 10 --max 6000 --write \
-  weights/nnue.bin data/records/egaroucid_v0002/train-d4/rand8.rec
+  weights/eval.bin data/records/egaroucid_v0002/train-d4/rand8.rec
 ```
 
 The source file has to span the empty counts the midgame searches; one
@@ -233,7 +235,7 @@ printed. Every argument that is not an option is taken as a file.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--write` | off | Store the result in `<nnue.bin>` |
+| `--write` | off | Store the result in `<eval.bin>` |
 | `--threads <n>` | cores | Search threads |
 | `--max <n>` | 2000 | Positions to measure |
 | `--stride <n>` | 997 | Step through the data n positions at a time |
@@ -254,7 +256,16 @@ the options above it takes `--threads`, `--stride` and `--write`.
 
 ```sh
 nnue_mpccalib --alpha --threads 8 --stride 7 --write \
-  weights/nnue.bin data/records/selfplay/dedup_00*.rec
+  weights/eval.bin data/records/selfplay/dedup_00*.rec
+```
+
+### endnet_from_nnue
+
+Writes the endgame network a `nnue_train --endgame` run trained, rows
+rounded to i8.
+
+```sh
+endnet_from_nnue <trained.bin> <endgame.bin>
 ```
 
 ## Data and the book
@@ -288,7 +299,7 @@ gendata --out-dir out-val --starts-ply 7 --starts data/records/openings/shard_00
 | `--solve-empties <n>` | 20 | Solve exactly from this many empties |
 | `--selective <list>` | `21:1.1,22:0.8,23:0.6,24:0.4` | `empties:t` pairs solved selectively at ProbCut confidence t (sigmas) instead of searched; `none` turns it off. Entries at or below `--solve-empties` are solved exactly |
 | `--hash-mid <n>` / `--hash-end <n>` | 22 / 22 | Midgame and endgame transposition table size (2^n), per job |
-| `--weights <path>` / `--nnue <path>` | `weights/linear.bin` / `weights/nnue.bin` | Evaluators |
+| `--endgame <path>` / `--eval <path>` | `weights/endgame.bin` / `weights/eval.bin` | Networks |
 | `--shard-size <n>` | 100000 | Records per `shard_WW_NNNN.rec` |
 | `--seed <n>` | random | Seed for the random moves; the one used is printed at start |
 | `--starts <file.rec>` | — | Start each game from a position of these records (repeatable) instead of the opening: no random moves, every distinct start played once, in an order shuffled by the seed. A restart skips the starts the transcripts in `--out-dir` already hold |
@@ -366,8 +377,8 @@ Engine options `kuroobi-gtp` and `kuroobi-ggs` share:
 | `--threads <n>` | Search threads |
 | `--solve-empties <n>` | Solve exactly from this many empties |
 | `--no-mpc` | Search without ProbCut |
-| `--weights <path>` | Linear weights (`weights/linear.bin`) |
-| `--nnue <path>` | NNUE weights (`weights/nnue.bin`) |
+| `--endgame <path>` | Endgame network (`weights/endgame.bin`) |
+| `--eval <path>` | Evaluation network (`weights/eval.bin`) |
 
 ### kuroobi-gtp
 
@@ -387,7 +398,7 @@ remaining time; without it the server deducts its own search time.
 `clear_board` restores both sides to the full `main`.
 
 ```sh
-kuroobi-gtp -l 12 -t 4 --nnue weights/nnue.bin
+kuroobi-gtp -l 12 -t 4 --eval weights/eval.bin
 ```
 
 | Option | Default | Meaning |
@@ -397,7 +408,7 @@ kuroobi-gtp -l 12 -t 4 --nnue weights/nnue.bin
 | `-t <n>` / `--threads <n>` | 4 | Search threads |
 | `--time-ms <n>` | off | Cut each `genmove` after n ms and play the best move found |
 | `--book <path>` | off | Play from this book (and the `book_learn.txt` beside it), choosing at random among near-best book moves |
-| `--no-mpc`, `--weights`, `--nnue` | | As above |
+| `--no-mpc`, `--endgame`, `--eval` | | As above |
 | `-gtp`, `-q`, `--quiet`, `-nobook`, `--no-book` | | Accepted and ignored, for drivers that pass them |
 
 ### kuroobi-ggs
@@ -446,7 +457,7 @@ kuroobi-ggs --serve [--depth N] [--solve-empties N]
 | `--solver-hash <n>` | 22 | Transposition table size for exact solving (2^n entries) |
 | `--midgame-hash <n>` | 22 | Transposition table size for the search on the clock (2^n entries) |
 | `--no-ponder` | off | Leave the threads idle while the opponent thinks instead of searching its position |
-| `--no-mpc`, `--weights`, `--nnue` | | As above |
+| `--no-mpc`, `--endgame`, `--eval` | | As above |
 
 Games are rated; set `KUROOBI_NO_RATED` in the environment to play
 unrated. `--play` and `--resume` ask once; with `--accept` or

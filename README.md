@@ -188,6 +188,7 @@ src/
 ├── zobrist.rs         position hashing (CRC32C)
 ├── pattern.rs         evaluation pattern definitions (2 sets)
 ├── pattern_index.rs   incremental pattern indices
+├── endnet.rs          endgame network (i8 tables, NEON / AVX2)
 ├── linear.rs          linear pattern evaluation + supervised learning
 ├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON)
 ├── record.rs          training record format

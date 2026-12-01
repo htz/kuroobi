@@ -9,7 +9,7 @@ Three searches and their transposition tables (one each):
 | Endgame exact solve | `solver.rs` | The end of a clocked game once the clock search has nothing left to widen, and the fixed levels from their solve empties |
 
 All three evaluate with the NNUE ([Evaluation function](eval.md)); the
-solver orders its moves with the linear pattern evaluation.
+solver orders its moves with the endgame network.
 
 ## Search on a clock (`clock.rs`)
 
@@ -266,51 +266,58 @@ depth left.
 
 | Empties | Strategy |
 |---|---|
-| 12 or more | PVS + the main transposition table, with ETC from 13, evaluation-based ordering from 14 and splitting across threads from 16 |
-| 7-11 | ordered αβ; the main table at 11, a private cache (`l78`) at 7-10 |
-| 5-6 | plain αβ over five move classes + a private cache (`l56`) |
+| 13 or more | PVS + the main transposition table, with ETC from 14, evaluation-based ordering from 14 and splitting across threads from 16 |
+| 6-12 | null windows run `null_window` on a private cache (`nw`); 12 empties also share the main table. Wider windows run ordered αβ, with the main table at 11 and a private cache (`l78`) at 7-10 |
+| 5 (and 6 in a wider window) | plain αβ over five move classes + a private cache (`l56`) |
 | 4 | a private cache (`l4`) in front of `last4` (specialised search in quadrant-parity order) |
 | 3/2/1 | `last3` / `last2` / `last1_value` (direct computation, no recursion) |
 
 Without the warm-up below, `perfect` first proves the sign with a ±1
 window and then the value, 8 discs at a time beyond it, then to ±64.
 
-### Staged move ordering
+### Null windows at 6-12 empties
 
-The more empties there are, the larger the subtree under one node, so
-the ordering gets more precise as the empty count grows:
+`null_window` searches a null window on the worker's own cache, never the
+shared table. A reply the opponent answers at most once is searched at
+once; the rest are ordered by opponent mobility, corner stability, an odd
+region and square value, as the static ordering does.
+
+Results at 12 empties that cost 256 nodes or more go to the main table
+and **are kept from rung to rung**: no rung cuts below 13 empties, so such
+a result is exact on every one.
+
+### Staged move ordering
 
 | Empties | Ordering |
 |---|---|
-| 29 or more | evaluation + **3-ply lookahead** (with pruning) |
-| 20 or more | evaluation + **2-ply lookahead** |
-| 17 or more | evaluation + **1-ply lookahead** |
-| 14 or more | evaluation (0 ply) |
+| 29 or more | evaluation + **2-ply lookahead** (with pruning) |
+| 20-28 | evaluation + **1-ply lookahead** |
+| 16-19 | evaluation (0 ply) |
+| 14-15 | evaluation of the three moves mobility puts first; the rest keep mobility order behind them |
 | below 14 | static: opponent mobility, then corner-anchored stable discs, then an odd region, then square value |
 
 With the evaluation the key is (smaller first)
 
     eval × 8
-    + opponent replies × (24, 16, 10, 8 for a lookahead of 0, 1, 2, 3 plies)
-    + potential mobility × 7
+    + opponent replies × (24, 16, 15 for a lookahead of 0, 1, 2 plies)
+    + potential mobility × 8
     − corner-anchored stable discs × 8
 
 A reply onto a corner counts twice; potential mobility is the empties
 beside the mover's discs, where the opponent may come to play. Below 14
 empties an odd region is a quadrant with an odd number of empties.
 
-The lookahead is not full width: it uses `shallow_search` with pruning
-and caps the value with the node's alpha (its sign flipped, as it runs
-from the child's point of view). Its leaves add one disc per reply to the
-evaluation, `LEAF_MOBILITY_WEIGHT`. Its nodes, the children the ordering
-scores and the children ETC probes all count as nodes.
+The evaluation is the [endgame network](eval.md#the-endgame-network-endnetrs)
+at 30 empties and fewer and the NNUE above. The lookahead is not full
+width: it uses `shallow_search` with pruning and caps the value with the
+node's alpha (its sign flipped, as it runs from the child's point of
+view). Its leaves add 0.3 disc per reply of their mover
+(`LEAF_MOBILITY_WEIGHT`). Its nodes, the children the ordering scores and
+the children ETC probes all count as nodes.
 
-The evaluation is the linear pattern evaluation over i8 tables
-(`eval_order_bb`), carried incrementally down the tree.
-
-At 5-6 empties the legal squares (one mobility call) are tried in five
-classes: a quadrant's only empty, odd corners, even corners, the odd
-rest, the even rest.
+**A null-window node the search expects to visit every child of is ordered
+by mobility alone**: the table already holds a move that did not cut it,
+or its value is 10 discs under the window.
 
 ### Quadrant parity
 
@@ -346,31 +353,35 @@ From 18 empties, when an evaluator is given, **the full-depth endgame
 search is first run with selectivity**. The point is not the warmed table
 but **the score it returns, which centres the exact pass's window**.
 
-- A 6-ply linear-evaluation search gives the first estimate
-- Three rungs, `t = 0.6`, `1.1`, `1.8`, each searched in a window ±6
-  around the previous score, widened on a fail. At null-window nodes a rung cuts when a
-  shallow NNUE midgame search clears the bound by `t × σ` (the solver's
-  own fitted σ(empties, probe depth); the probe runs only when the static
-  evaluation already clears it by the margin less 4). The probe depth is 3
-  for solves under 25 empties; from 25 it is 6 at 20 empties and above and
-  2 below
+- A 6-ply search with the evaluation gives the first estimate
+- Three rungs, `t = 1.2`, `2.4`, `3.6`, each searched in a window ±2 around
+  the previous score, widened on a fail. A rung cuts at null-window nodes
+  of 13 empties and up, and only where the node fails high: a two-ply value
+  must clear the window by `t × empties / 16 × σ − mean`, where the model's
+  mean and σ depend on the empties, their parity and whether the node is
+  expected to cut, fitted on the nodes the rungs visit. The value is the
+  endgame network's at 20 empties and fewer and the NNUE's above; a static
+  value far enough under the goal skips the two-ply search
 - After each rung the table's entries are **demoted to a treatment that
   trusts the best move only** (`demote_to_seed_shared`, a date bump:
-  entries at 12 or more empties from an earlier date keep only their
-  move; below 12 no cut is selective, so those stay exact). An exact
+  entries at 13 or more empties from an earlier date keep only their
+  move; below 13 no cut is selective, so those stay exact). An exact
   search must not believe estimated bounds, and without the demotion a
   careful rung trusts a coarse rung's entries and re-confirms a wrong
   value
 - The exact pass starts from a **±1 window** on the last rung's score
-  and widens only the side that failed, doubling each time. A wide window
-  lets a wrong first move be searched exactly against a bound far below
-  the value, which can cost more than the rest of the solve
+  and widens only the side that failed, doubling each time
 - The cheap first rung gives the next one its moves, which otherwise
   searches on a cold table
 - Below 18 empties the exact search is cheap enough that the pass does not
   pay for itself
 
-**A cut solve plays the last rung's move** when the 1.8 rung finished
+**A solve whose value is the answer** (`solve_selective`: a level's solve,
+gendata's) cuts both ways with an NNUE midgame probe instead, in a window
+±6: the one-sided cut strays further at the same nodes. Its `t` is in
+sigmas of `selective_sigma(empties, probe depth)`.
+
+**A cut solve plays the last rung's move** when the 3.6 rung finished
 (`Solver::warm_rung`); otherwise `Engine::choose_within`, when it has a
 deadline, plays a midgame search given 5% of the time before the solve
 started.
@@ -386,14 +397,14 @@ window at the shared lower bound and re-search on an improvement.
   empties after the first move (YBWC); and at expected All nodes of the
   null window between 16 and 24 empties, every sibling at once, the
   first included
-- **An exact cut node searches its second move alone** before splitting
+- **A cut node searches its second move alone** before splitting
   the rest: a cut node whose first move failed is usually cut by the next
 - **A helper's cut stops the owner's own child too**, through the split's
   abort flag, or the owner finishes a refuted subtree
 - **A waiting owner helps only splits under its own**; anything else
   could outlast the result it is waiting for. Idle helpers join the split
   nearest the root
-- Each thread has its own `l4` / `l56` / `l78` caches; the main table is
+- Each thread has its own `l4` / `l56` / `l78` / `nw` caches; the main table is
   shared under striped spin locks
 
 ---
