@@ -123,7 +123,6 @@ design system's built components (`window.KuroobiWeb`).
    values must match a reference negamax.
 8. **Suspect capacity before treating symptoms.**
 
-- `linear_train`'s MSE is the mean squared error, not mean absolute.
 - PGO training positions must include 30-empties problems.
 - PGO is for release builds and the measurements the docs publish; while
   developing, measure plain release builds, the other engines' too.

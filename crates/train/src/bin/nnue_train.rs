@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use kuroobi::linear::{Linear, STAGE_COUNT};
+use kuroobi::nnue::STAGE_COUNT;
 use kuroobi::nnue::{AdamState, Dims, GradSinkOf, MainDims, NnueOf};
 #[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
 use kuroobi::nnue::{EndDims, Nnue};
@@ -34,7 +34,7 @@ fn val_by_stage<D: Dims>(nn: &mut NnueOf<D>, val: &[Example]) -> Vec<StageVal> {
         let board = ex.board();
         let ix = nn.indices(ex.black, ex.white);
         let q = nn.eval_from_indices(&ix, &board);
-        let a = &mut acc[Linear::stage(&board)];
+        let a = &mut acc[kuroobi::nnue::stage(&board)];
         a.err.add(q as f64 - ex.score as f64);
         a.grid += (q - nn.eval_indices(&board, &ix)).abs() as f64;
     }
@@ -185,7 +185,7 @@ fn train_pass_minibatch<D: Dims>(
                         for ex in &chunk[lo..hi] {
                             let ex = sym.apply(ex, &mut rs);
                             let board = ex.board();
-                            let stage = Linear::stage(&board);
+                            let stage = kuroobi::nnue::stage(&board);
                             let mob = NnueOf::<D>::mob_index(&board);
                             let ix = nn_ref.indices(ex.black, ex.white);
                             s += nn_ref.grad_black_into(&ix, stage, mob, ex.score, sink) as f64;
@@ -227,7 +227,9 @@ struct CkptHeader {
     rng: u64,
 }
 
-const CKPT_MAGIC: &[u8; 8] = b"BBRVCK02";
+const CKPT_MAGIC: &[u8; 8] = b"BBRVCK03";
+/// Before the shared read-out's moments were kept.
+const CKPT_MAGIC_NO_FACTOR: &[u8; 8] = b"BBRVCK02";
 const CKPT_HEADER_LEN: usize = 512;
 
 fn write_checkpoint<D: Dims>(
@@ -284,7 +286,7 @@ fn read_checkpoint<D: Dims>(
     let mut r = std::io::BufReader::with_capacity(1 << 20, f);
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic)?;
-    if &magic != CKPT_MAGIC {
+    if &magic != CKPT_MAGIC && &magic != CKPT_MAGIC_NO_FACTOR {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "not a checkpoint",
@@ -316,7 +318,7 @@ fn read_checkpoint<D: Dims>(
     let mut bin = vec![0u8; bin_len];
     r.read_exact(&mut bin)?;
     nn.read_from(&mut &bin[..])?;
-    adam.read_state(&mut r)?;
+    adam.read_state(&mut r, &magic == CKPT_MAGIC)?;
     Ok(h)
 }
 
@@ -785,7 +787,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
                 }
             };
             if let Some((lo, hi)) = train_stages {
-                examples.retain(|ex| (lo..=hi).contains(&Linear::stage(&ex.board())));
+                examples.retain(|ex| (lo..=hi).contains(&kuroobi::nnue::stage(&ex.board())));
             }
             t_load += t_l.elapsed().as_secs_f64();
             let t_s = Instant::now();

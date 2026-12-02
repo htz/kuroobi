@@ -1411,7 +1411,7 @@ mod tests {
 
     fn scalar_discs(nn: &Nnue, board: &Board) -> f32 {
         let ix = nn.indices(board.black, board.white);
-        let stage = crate::linear::Linear::stage(board);
+        let stage = crate::nnue::stage(board);
         let rows = nn.features_black(&ix);
         let (ft, pa) = nn.sq.tables(nn, board.player(), stage);
         nn.sq.eval_scalar(
@@ -1462,7 +1462,7 @@ mod tests {
                 .collect();
             for w in kids.windows(2) {
                 let ((ba, ia), (bb, ib)) = (&w[0], &w[1]);
-                let stage = crate::linear::Linear::stage(ba);
+                let stage = crate::nnue::stage(ba);
                 let mobs = (Nnue::mob_index(ba), Nnue::mob_index(bb));
                 let (x, y) = nn.sq.eval_pair(&nn, (ia, ib), ba.player(), stage, mobs);
                 assert_eq!(

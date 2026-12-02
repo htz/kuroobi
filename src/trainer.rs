@@ -1,4 +1,4 @@
-//! Training examples: loading records, symmetric forms, and the linear evaluator's epoch loop.
+//! Training examples: loading records and their symmetric forms.
 
 use std::io;
 use std::path::Path;
@@ -6,7 +6,6 @@ use std::path::Path;
 use crate::bitboard::symmetry;
 use crate::board::Board;
 use crate::color::Color;
-use crate::linear::{Linear, Optimizer, STAGE_COUNT};
 use crate::record::{self, Filter, TeacherPolicy};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -117,48 +116,6 @@ pub fn load_examples_range_into(
     Ok(n)
 }
 
-#[derive(Debug, Clone)]
-pub struct EpochStats {
-    pub loss_sum: [f64; STAGE_COUNT],
-    pub samples: [u64; STAGE_COUNT],
-}
-
-impl Default for EpochStats {
-    fn default() -> Self {
-        EpochStats {
-            loss_sum: [0.0; STAGE_COUNT],
-            samples: [0; STAGE_COUNT],
-        }
-    }
-}
-
-impl EpochStats {
-    pub fn mse(&self) -> f64 {
-        let total: f64 = self.loss_sum.iter().sum();
-        let n: u64 = self.samples.iter().sum();
-        if n == 0 {
-            0.0
-        } else {
-            total / n as f64
-        }
-    }
-
-    pub fn add(&mut self, other: &EpochStats) {
-        for stage in 0..STAGE_COUNT {
-            self.loss_sum[stage] += other.loss_sum[stage];
-            self.samples[stage] += other.samples[stage];
-        }
-    }
-
-    pub fn stage_mse(&self, stage: usize) -> f64 {
-        if self.samples[stage] == 0 {
-            0.0
-        } else {
-            self.loss_sum[stage] / self.samples[stage] as f64
-        }
-    }
-}
-
 /// The held-out number that picks a snapshot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SelectBy {
@@ -235,74 +192,9 @@ impl ValError {
     }
 }
 
-const PROGRESS_INTERVAL: usize = 1 << 16;
-
-pub struct Trainer<O: Optimizer> {
-    pub linear: Linear,
-    pub optimizer: O,
-}
-
-impl<O: Optimizer> Trainer<O> {
-    pub fn new(linear: Linear, optimizer: O) -> Trainer<O> {
-        Trainer { linear, optimizer }
-    }
-
-    pub fn train_pass(
-        &mut self,
-        examples: &[Example],
-        mut progress: impl FnMut(usize, usize),
-    ) -> EpochStats {
-        let total = examples.len();
-        let mut stats = EpochStats::default();
-        for (i, ex) in examples.iter().enumerate() {
-            let board = ex.board();
-            let stage = Linear::stage(&board);
-            let mse = self.linear.train(&board, ex.score, &mut self.optimizer);
-            stats.loss_sum[stage] += mse as f64;
-            stats.samples[stage] += 1;
-
-            if (i + 1) & (PROGRESS_INTERVAL - 1) == 0 {
-                progress(i + 1, total);
-            }
-        }
-        progress(total, total);
-        stats
-    }
-
-    pub fn train_stage_epoch(
-        &mut self,
-        examples: &[Example],
-        stage: usize,
-        lr: f32,
-        mut progress: impl FnMut(usize, usize),
-    ) -> EpochStats {
-        let view = self.linear.weight_view();
-        let ev = &self.linear;
-        let total = examples.len();
-        let mut stats = EpochStats::default();
-        for (i, ex) in examples.iter().enumerate() {
-            let board = ex.board();
-            if Linear::stage(&board) != stage {
-                continue;
-            }
-            let mse = unsafe { ev.train_shared(&view, &board, ex.score, lr) };
-            stats.loss_sum[stage] += mse as f64;
-            stats.samples[stage] += 1;
-            if (i + 1) & (PROGRESS_INTERVAL - 1) == 0 {
-                progress(i + 1, total);
-            }
-        }
-        progress(total, total);
-        stats
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linear::{AdamOptimizer, SgdOptimizer};
-    use crate::pattern::LINEAR_PATTERNS;
-    use crate::position::Position;
     use crate::record::Record;
 
     #[test]
@@ -508,74 +400,5 @@ mod tests {
         assert_eq!(range, written[9_000..9_500]);
 
         std::fs::remove_file(&bin_path).ok();
-    }
-
-    #[test]
-    fn test_train_pass_does_not_advance_lr_schedule() {
-        let b = Board::new();
-        let examples = [Example {
-            black: b.black,
-            white: b.white,
-            score: 2.0,
-        }];
-        let mut trainer = Trainer::new(Linear::new(LINEAR_PATTERNS), SgdOptimizer::new(0.01, 0.5));
-        let before = trainer.optimizer.learning_rate;
-        trainer.train_pass(&examples, |_, _| {});
-        assert_eq!(trainer.optimizer.learning_rate, before, "pass holds lr");
-        trainer.optimizer.next_epoch();
-        assert!(
-            trainer.optimizer.learning_rate < before,
-            "an epoch decays lr"
-        );
-    }
-
-    #[test]
-    fn test_trainer_epoch_reduces_loss() {
-        let mut b = Board::new();
-        let mut examples = Vec::new();
-        for score in [4i8, -6, 10] {
-            let pos = Position::from_index(b.movable().trailing_zeros()).unwrap();
-            b.make_move_bits(pos);
-            let (black, white, score) = if b.player() == Color::Black {
-                (b.black, b.white, score)
-            } else {
-                (b.white, b.black, -score)
-            };
-            examples.push(Example {
-                black,
-                white,
-                score: f32::from(score),
-            });
-        }
-
-        let mut trainer = Trainer::new(Linear::new(LINEAR_PATTERNS), AdamOptimizer::new(0.01));
-        let stats: Vec<EpochStats> = (0..60)
-            .map(|_| {
-                let st = trainer.train_pass(&examples, |_, _| {});
-                trainer.optimizer.next_epoch();
-                st
-            })
-            .collect();
-        let first = stats.first().unwrap().mse();
-        let last = stats.last().unwrap().mse();
-        assert!(
-            last < first * 0.05,
-            "epoch training must reduce MSE by >95%: {first} -> {last}"
-        );
-    }
-
-    #[test]
-    fn test_trainer_stats_track_stages() {
-        let b = Board::new();
-        let examples = [Example {
-            black: b.black,
-            white: b.white,
-            score: 2.0,
-        }];
-        let mut trainer = Trainer::new(Linear::new(LINEAR_PATTERNS), AdamOptimizer::new(0.01));
-        let stats = trainer.train_pass(&examples, |_, _| {});
-        assert_eq!(stats.samples[0], 1, "initial position is stage 0");
-        assert_eq!(stats.samples[1..].iter().sum::<u64>(), 0);
-        assert!(stats.stage_mse(0) > 0.0, "first-epoch loss is nonzero");
     }
 }

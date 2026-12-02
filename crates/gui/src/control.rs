@@ -241,7 +241,7 @@ fn handle(app: &AppHandle, req: &Value) -> Result<Value, String> {
         "screen" => via_screens(app, "control-screen", req.clone()),
         "window" => window_number(app),
         other => Err(format!(
-            "unknown op `{other}`; one of status, commands, call, screen, quit"
+            "unknown op `{other}`; one of status, quit, call, screen, window"
         )),
     }
 }

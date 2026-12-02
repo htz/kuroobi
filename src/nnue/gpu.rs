@@ -42,6 +42,18 @@ trait Layout: Dims {
         + Self::SO_SIZES.3 / SO_STAGES
         + Self::SO_SIZES.4 / SO_STAGES
         + 1;
+
+    /// Where the read-out's tables lie in the dense buffer, in `SO_SIZES` order.
+    fn so_ranges() -> [(usize, usize); 6] {
+        [
+            (Self::D_L1W, Self::D_L1B),
+            (Self::D_L1B, Self::D_L2W),
+            (Self::D_L2W, Self::D_L2B),
+            (Self::D_L2B, Self::D_OW),
+            (Self::D_OW, Self::D_OB),
+            (Self::D_OB, Self::D_FTB),
+        ]
+    }
 }
 
 impl<D: Dims> Layout for D {}
@@ -1619,21 +1631,33 @@ impl<D: Dims> GpuTrainer<D> {
             &pack(&adam.v_so, &adam.v_ft_bias, &adam.v_pa_bias),
             sr,
         );
+        let mut la_primed = false;
         let la_slow = if lookahead.0 > 0 {
             let dst = st | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
-            let have = adam.la_slow.len() == 3;
-            let take = |i: usize, n: usize| -> Vec<f32> {
-                if have && adam.la_slow[i].len() == n {
-                    adam.la_slow[i].clone()
-                } else {
-                    vec![0.0; n]
+            let (ft, pa, dense) = match &adam.la_slow[..] {
+                // `NnueOf::trainable_tables` order.
+                [ft, ft_bias, pa, pa_bias, so @ ..] => {
+                    (ft.clone(), pa.clone(), pack(so, ft_bias, pa_bias))
                 }
+                // Checkpoints from before the GPU's state took the CPU's shape.
+                [ft, pa, dense] => (ft.clone(), pa.clone(), dense.clone()),
+                _ => Default::default(),
             };
-            [
-                upload("ft_slow", &take(0, nn.ft.len()), dst),
-                upload("pa_slow", &take(1, nn.pa.len()), dst),
-                upload("dense_slow", &take(2, D::N_DENSE), dst),
-            ]
+            la_primed =
+                ft.len() == nn.ft.len() && pa.len() == nn.pa.len() && dense.len() == D::N_DENSE;
+            if la_primed {
+                [
+                    upload("ft_slow", &ft, dst),
+                    upload("pa_slow", &pa, dst),
+                    upload("dense_slow", &dense, dst),
+                ]
+            } else {
+                [
+                    zeros("ft_slow", nn.ft.len(), dst),
+                    zeros("pa_slow", nn.pa.len(), dst),
+                    zeros("dense_slow", D::N_DENSE, dst),
+                ]
+            }
         } else {
             [
                 zeros("ft_slow", 1, st),
@@ -1704,9 +1728,16 @@ impl<D: Dims> GpuTrainer<D> {
         };
         let rb_ft = rb("rb_ft", nn.ft.len());
         let rb_pa = rb("rb_pa", nn.pa.len());
+        let moment = |label: &str, held: &[f32]| {
+            if factors.heads && held.len() == D::FACTOR_LEN {
+                upload(label, held, st | wgpu::BufferUsages::COPY_SRC)
+            } else {
+                zeros(label, D::FACTOR_LEN, st | wgpu::BufferUsages::COPY_SRC)
+            }
+        };
         let b_factor = [
-            zeros("factor_m", D::FACTOR_LEN, st),
-            zeros("factor_v", D::FACTOR_LEN, st),
+            moment("factor_m", &adam.m_factor),
+            moment("factor_v", &adam.v_factor),
             zeros("factor_step", D::FACTOR_LEN, st),
         ];
         let rb_dense = rb("rb_dense", D::N_DENSE);
@@ -1837,7 +1868,7 @@ impl<D: Dims> GpuTrainer<D> {
             la_k: lookahead.0,
             la_alpha: lookahead.1,
             la_step: adam.la_step,
-            la_primed: !adam.la_slow.is_empty(),
+            la_primed,
             pending: Default::default(),
             batches: [mk_batch(), mk_batch()],
             scratch: vec![0; batch * in_stride],
@@ -1892,7 +1923,7 @@ impl<D: Dims> GpuTrainer<D> {
                     for (ex, o) in exs.iter().zip(out.chunks_mut(stride)) {
                         let ex = sym.apply(ex, &mut rs);
                         let board = ex.board();
-                        let stage = crate::linear::Linear::stage(&board);
+                        let stage = crate::nnue::stage(&board);
                         let ix = nn.indices(ex.black, ex.white);
                         let f = nn.features_black(&ix);
                         o[..nm].copy_from_slice(&f[..nm]);
@@ -2702,29 +2733,38 @@ impl<D: Dims> GpuTrainer<D> {
             ),
         ] {
             self.read_back(src, &self.rb_dense, &mut d);
-            for (t, (lo, hi)) in [
-                (D::D_L1W, D::D_L1B),
-                (D::D_L1B, D::D_L2W),
-                (D::D_L2W, D::D_L2B),
-                (D::D_L2B, D::D_OW),
-                (D::D_OW, D::D_OB),
-                (D::D_OB, D::D_FTB),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (t, (lo, hi)) in D::so_ranges().into_iter().enumerate() {
                 so[t].copy_from_slice(&d[lo..hi]);
             }
             bias_ft.copy_from_slice(&d[D::D_FTB..D::D_PAB]);
             bias_pa.copy_from_slice(&d[D::D_PAB..D::N_DENSE]);
         }
-        if self.la_k > 0 {
+        let n = if self.factors.heads { D::FACTOR_LEN } else { 0 };
+        for (src, held) in [
+            (&self.b_factor[0], &mut adam.m_factor),
+            (&self.b_factor[1], &mut adam.v_factor),
+        ] {
+            held.resize(n, 0.0);
+            if n > 0 {
+                self.read_back(src, &self.rb_dense, held);
+            }
+        }
+        adam.la_slow.clear();
+        // Before the first sync there is nothing to keep: the buffers are still zero.
+        if self.la_primed {
             let mut ft = vec![0f32; nn.ft.len()];
             let mut pa = vec![0f32; nn.pa.len()];
             self.read_back(&self.la_slow[0], &self.rb_ft, &mut ft);
             self.read_back(&self.la_slow[1], &self.rb_pa, &mut pa);
             self.read_back(&self.la_slow[2], &self.rb_dense, &mut d);
-            adam.la_slow = vec![ft, pa, d.clone()];
+            adam.la_slow = vec![
+                ft,
+                d[D::D_FTB..D::D_PAB].to_vec(),
+                pa,
+                d[D::D_PAB..D::N_DENSE].to_vec(),
+            ];
+            adam.la_slow
+                .extend(D::so_ranges().map(|(lo, hi)| d[lo..hi].to_vec()));
         }
         adam.t = self.t;
         adam.la_step = self.la_step;
@@ -2792,7 +2832,7 @@ mod tests {
         sink.clear();
         for ex in exs {
             let board = ex.board();
-            let stage = crate::linear::Linear::stage(&board);
+            let stage = crate::nnue::stage(&board);
             let ix = nn.indices(ex.black, ex.white);
             nn.grad_black_into(&ix, stage, Nnue::mob_index(&board), ex.score, &mut sink);
         }
@@ -2859,6 +2899,74 @@ mod tests {
         );
     }
 
+    /// A lookahead run must carry on from the state another left, the CPU's or the GPU's.
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn a_lookahead_run_carries_on_across_devices() {
+        let _gpu = gpu_lock();
+        let exs = batch(8192);
+        let (a, b) = (&exs[..2048], &exs[2048..4096]);
+        let (lr, wd, la) = (0.001f32, 0.01f32, (2u32, 0.5f32));
+        let fresh = || {
+            let mut nn = Nnue::new(crate::nnue::test_patterns());
+            nn.init_weights();
+            let mut ad = AdamState::new(&nn);
+            ad.set_lookahead(la.0, la.1);
+            (nn, ad)
+        };
+        let gpu = |nn: &mut Nnue, ad: &mut AdamState, chunks: &[&[Example]]| {
+            let mut g = GpuTrainer::new(nn, 2048, ad, la, Factors::default());
+            let plain = SymPlan {
+                seed: 0,
+                fixed: None,
+            };
+            for c in chunks {
+                g.train_shard(nn, c, 1, &mut || lr, wd, plain);
+            }
+            g.download_state(nn, ad);
+            nn.settle_adam(ad, lr, wd);
+        };
+        let cpu = |nn: &mut Nnue, ad: &mut AdamState, chunks: &[&[Example]]| {
+            for c in chunks {
+                cpu_step(nn, ad, c, lr, wd);
+            }
+            nn.settle_adam(ad, lr, wd);
+        };
+        let (mut want, mut ad) = fresh();
+        cpu(&mut want, &mut ad, &[a, b, a, b]);
+        assert_eq!(ad.la_slow.len(), 10);
+
+        let mut short = fresh();
+        gpu(&mut short.0, &mut short.1, &[a]);
+        assert!(short.1.la_slow.is_empty(), "nothing has been synced yet");
+
+        for first_on_gpu in [true, false] {
+            let (mut nn, mut ad) = fresh();
+            if first_on_gpu {
+                gpu(&mut nn, &mut ad, &[a, b]);
+                cpu(&mut nn, &mut ad, &[a, b]);
+            } else {
+                cpu(&mut nn, &mut ad, &[a, b]);
+                gpu(&mut nn, &mut ad, &[a, b]);
+            }
+            let worst = |x: &[f32], y: &[f32]| {
+                x.iter()
+                    .zip(y)
+                    .map(|(p, q)| (p - q).abs())
+                    .fold(0.0f32, f32::max)
+            };
+            for (x, y) in [
+                (&nn.ft, &want.ft),
+                (&nn.pa, &want.pa),
+                (&nn.so_l1_w, &want.so_l1_w),
+                (&nn.ft_bias, &want.ft_bias),
+            ] {
+                let d = worst(x, y);
+                assert!(d <= lr * 0.05, "first on gpu {first_on_gpu}: off by {d}");
+            }
+        }
+    }
+
     /// A lookahead sync must land where the CPU's does.
     #[test]
     #[ignore = "requires a GPU"]
@@ -2913,6 +3021,43 @@ mod tests {
             .sum();
         let rel = (gpu_sq - cpu_sq).abs() / cpu_sq;
         assert!(rel < 1e-3, "gpu {gpu_sq} cpu {cpu_sq}");
+    }
+
+    /// A trainer rebuilt from the state another left must go on as that one would have.
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn a_resumed_trainer_takes_the_steps_the_first_would_have() {
+        let _gpu = gpu_lock();
+        let exs = batch(4096);
+        let factors = Factors { heads: true };
+        let plain = SymPlan {
+            seed: 0,
+            fixed: None,
+        };
+        let mut lr_fn = || 0.001f32;
+        let mut nn = Nnue::new(crate::nnue::test_patterns());
+        nn.init_weights();
+        let mut ad = AdamState::new(&nn);
+        let mut first = GpuTrainer::new(&nn, 2048, &ad, (0, 0.0), factors);
+        first.train_shard(&nn, &exs, 1, &mut lr_fn, 0.01, plain);
+        first.download_state(&mut nn, &mut ad);
+        assert!(ad.v_factor.iter().any(|&v| v > 0.0), "nothing was trained");
+        let mut resumed = GpuTrainer::new(&nn, 2048, &ad, (0, 0.0), factors);
+        let (mut a, mut b) = (
+            Nnue::new(crate::nnue::test_patterns()),
+            Nnue::new(crate::nnue::test_patterns()),
+        );
+        first.train_shard(&nn, &exs, 1, &mut lr_fn, 0.01, plain);
+        resumed.train_shard(&nn, &exs, 1, &mut lr_fn, 0.01, plain);
+        first.download(&mut a);
+        resumed.download(&mut b);
+        let worst = a
+            .so_out_w
+            .iter()
+            .zip(&b.so_out_w)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst <= 1e-6, "the read-out diverges by {worst}");
     }
 
     #[test]

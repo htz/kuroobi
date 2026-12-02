@@ -1169,7 +1169,7 @@ fn wait_for_connect(ctx: &mut Ctx, rx: &Receiver<Cmd>) -> Option<(String, String
     }
 }
 
-/// A setting kept in `ggs_settings.json`; false for any other command.
+/// Stores a setting that is one value and nothing to send; false for any other command.
 fn set_pref(ctx: &mut Ctx, cmd: &Cmd) -> bool {
     match *cmd {
         Cmd::SetAutoPlay(b) => ctx.snap.lock().unwrap().auto_play = b,
@@ -1388,10 +1388,7 @@ fn on_lost(ctx: &mut Ctx, login_fails: &mut u32, logged_in: bool) -> bool {
         &crate::i18n::t("backend.notify.disconnected_title"),
         &crate::i18n::t("backend.notify.disconnected_body"),
     );
-    ctx.log(
-        "info",
-        "disconnected — reconnecting in 10s and resuming games",
-    );
+    ctx.log("info", "disconnected — reconnecting in 10s");
     ctx.emit(true);
     std::thread::sleep(Duration::from_secs(10));
     false
@@ -3563,7 +3560,8 @@ fn handle_match_end(
     ctx.log("info", &format!("game over: {rest}"));
     ctx.emit(true);
 
-    if !ctx.snap.lock().unwrap().engine.learn || local_server() {
+    // An adjourned or aborted game has no result to learn; a resumed one is learned when it ends.
+    if kind != "finished" || !ctx.snap.lock().unwrap().engine.learn || local_server() {
         return;
     }
     for (_, lm) in &dropped {

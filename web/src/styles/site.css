@@ -105,9 +105,6 @@ a:hover { color: var(--text); }
 @media (max-width: 760px) {
   .w-hide-phone { display: none !important; }
 }
-@media (min-width: 761px) {
-  .w-only-phone { display: none !important; }
-}
 /* A narrow phone gives up the room round a mode's name before its line: the tools stand on the same row. */
 .w-seg { padding: 0 18px; }
 @media (max-width: 560px) { .w-seg { padding: 0 12px; } }

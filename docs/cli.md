@@ -9,7 +9,7 @@ the direct call to the binary in `target/release/`).
 
 Argument parsing is hand-rolled. Called without arguments most print
 their usage; `kuroobi-gtp` starts serving, `gendata` starts generating and
-`bookgen` reports the book it finds. Only `linear_train` has `--help`.
+`bookgen` reports the book it finds. None has `--help`.
 
 Paths default relative to the working directory (`weights/eval.bin`,
 `weights/endgame.bin`, `weights/book.txt`), so run the tools from the
@@ -17,8 +17,8 @@ repository root or pass the paths.
 
 | Purpose | Command |
 |---|---|
-| Training | [`linear_train`](#linear_train) [`nnue_train`](#nnue_train) |
-| Assembling a model | [`linear_stage_merge`](#linear_stage_merge) [`nnue_mpccalib`](#nnue_mpccalib) [`endnet_from_nnue`](#endnet_from_nnue) |
+| Training | [`nnue_train`](#nnue_train) |
+| Assembling a model | [`nnue_mpccalib`](#nnue_mpccalib) [`endnet_from_nnue`](#endnet_from_nnue) |
 | Training data and runtime resources | [`gendata`](#gendata) [`bookgen`](#bookgen) |
 | Playing | [`kuroobi-gtp`](#kuroobi-gtp) [`kuroobi-ggs`](#kuroobi-ggs) [`kuroobi-flipsight`](#kuroobi-flipsight) |
 
@@ -27,10 +27,9 @@ repository root or pass the paths.
 
 ## Training
 
-The trainers read `.rec` files in the training record format (see
-[learning.md](learning.md)). The target and the filters below are
-shared by `linear_train`, `nnue_train` and `linear_stage_merge`;
-held-out numbers only compare when they match.
+`nnue_train` reads `.rec` files in the training record format (see
+[learning.md](learning.md)). Held-out numbers only compare when the
+target and the filters below match.
 
 | Option | Meaning |
 |---|---|
@@ -41,78 +40,11 @@ held-out numbers only compare when they match.
 | `--min-ply <n>` | Drop positions before ply n |
 | `--max-ply <n>` | Drop positions after ply n |
 
-### linear_train
-
-Supervised training of the pattern (linear) evaluator. **Data that does
-not fit is trained in shards** -- whole files are grouped up to
-`--max-examples`, and every epoch loads and drops one shard at a time.
-
-```sh
-linear_train [OPTIONS] <file.rec>...
-```
-
-**The default optimizer, SGD, trains one stage per run** and refuses a
-run without `--stage`; cover several stages with one process each.
-Adam (`--optimizer adam`) trains many stages in one run: every stage on
-the CPU, any range of them with `--gpu`.
-
-```sh
-# One stage with SGD
-linear_train --stage 40 --epochs 20 --weights weights/linear.bin \
-      --val data/val/val_v0002-d4.rec \
-      data/records/egaroucid_v0002/train-d4/*.rec
-
-# Every stage with Adam on the GPU
-linear_train --optimizer adam --gpu --cosine --epochs 20 \
-      --weights weights/linear.bin --val data/val/val_v0002-d4.rec \
-      data/records/egaroucid_v0002/train-d4/*.rec
-```
-
-**Data, optimizer and saving**
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--epochs <n>` | 10 | Passes over all the data |
-| `--stage <n>` | — | The one stage (0-60, by moves played: stage 40 is 20 empties) this run trains. Required for SGD |
-| `--stages <a[-b]>` | 0-60 | Train only these stages (`--gpu`). Every other stage stays as loaded; Adam on the CPU still trains every stage, and the range only picks the val positions |
-| `--optimizer <k>` | `sgd` | `sgd` / `adam` |
-| `--lr <f>` | 0.002 (sgd) / 0.01 (adam) | Learning rate |
-| `--decay <f>` | 0.95 | SGD per-epoch rate decay |
-| `--cosine` | off | Anneal the rate from `--lr` to ~0 over the run, stepped once per shard (Adam) |
-| `--gpu` | off | Minibatch Adam on the GPU (`gpu` feature; needs `--optimizer adam`) |
-| `--minibatch <n>` | 8192 | Positions per GPU step |
-| `--threads <n>` | 1 | Workers for shuffling a loaded shard |
-| `--weights <path>` | `weights/weights.bin` | Loaded if it exists, and **saved every epoch** (and on Ctrl-C) |
-| `--limit <n>` | all | Cap on the examples used per file |
-| `--max-examples <n>` | 64000000 | Examples held in RAM at once (`0` = all) |
-| `--log <path>` | — | Append per-epoch, per-stage loss as CSV (with `--gpu` only the total, under stage 0) |
-
-**Validation and stopping**
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--val <path>` | — | Held-out file scored after every epoch (repeatable). The epoch with the best val MSE also goes to `<weights>.best` |
-| `--per-stage-best` | off | Keep each stage's best-scoring weights and save the assembled model to `<weights>.stagebest` |
-| `--select-by <k>` | `mae` | The per-stage number that decides those snapshots: `mae` / `mse` / `spread` (the error with the stage's constant offset taken out) |
-| `--plateau <n>` | off | Lower the rate after n epochs without progress (SGD and `--gpu`); overrides `--decay` and `--cosine`. Needs `--per-stage-best` |
-| `--plateau-frac <f>` | 0.2 | Share of stages that must improve for an epoch to count as progress |
-| `--plateau-factor <f>` | 0.5 | Multiplier applied on a stall |
-| `--plateau-min <f>` | 1e-6 | Rate floor; the run ends below it |
-| `--patience <n>` | off | Stop a stage after n epochs that neither beat its best nor improved on the epoch before. Needs `--per-stage-best` |
-| `--restore-on-halve` | off | On a rate drop, put the stage back on its best weights first |
-| `--warmup <n>` | off | Start at a fifth of the rate and climb to it over n epochs (SGD) |
-| `--cell-lr` | off | Divide each cell's step by how often it appears in the data; skip cells that never appear (SGD) |
-| `--min-appear <n>` | 0 | With `--cell-lr`, leave cells seen n times or fewer alone |
-| `--lr-smooth` | off | After each rate drop, smooth every stage's rate with its two neighbours |
-
-Plus the shared target and filter options above.
-
 ### nnue_train
 
-NNUE training. Reads the same record files as `linear_train`. **Every
-epoch it freezes the weights, measures the held-out set and prints it**
--- that number, not the training MSE, is the one to compare against the
-linear evaluator. `--adam` and `--minibatch` are required.
+NNUE training. **Every epoch it freezes the weights, measures the
+held-out set and prints it** -- that number, not the training MSE, is
+the one to compare runs by. `--adam` and `--minibatch` are required.
 
 ```sh
 nnue_train [OPTIONS] <file.rec>...
@@ -136,7 +68,7 @@ nnue_train --adam --minibatch 65536 --lr 0.0001 --cosine --epochs 30 \
 | `--sym-train` | off | Draw one of the eight symmetric forms per example per epoch |
 | `--sym-all` | off | Train every example in all eight forms, as eight separate passes |
 
-Plus the shared target and filter options above.
+Plus the target and filter options above.
 
 **Optimizer**
 
@@ -171,7 +103,7 @@ Plus the shared target and filter options above.
 | `--init <path>` | — | Initial weights. Restores weights only -- Adam starts cold |
 | `--init-from-web <path>` | — | Start from the leading lanes of a wider web model's tables, averaged over the masks that share a table; the per-stage heads start fresh. One of `--init`, `--init-from-web` and `--resume` at most |
 | `--checkpoint <path>` | the `--resume` path | Write weights, moments and loop state every epoch. The best epoch is copied beside it with the extension replaced by `.best.ckpt` |
-| `--resume <path>` | — | Pick a checkpoint up. Indistinguishable from an uninterrupted run, except that the `--factor-heads` read-out's moments start cold |
+| `--resume <path>` | — | Pick a checkpoint up. Indistinguishable from an uninterrupted run |
 
 A GPU run checkpoints and resumes like any other: the device hands back
 Adam's moments (all but the `--factor-heads` read-out's), the per-row stamps the sparse step replays from and the lookahead copy, and
@@ -188,32 +120,6 @@ takes them all again at construction.
 | `--select-stages <lo-hi>` | all | Decide it by the mean of that number over these stages rather than over the whole held-out set |
 
 ## Assembling a model
-
-### linear_stage_merge
-
-Take each stage from whichever input scores best on a held-out set.
-The stages are independent tables -- a position only ever reads
-`weights[stage]` -- so a run that improved half the board and lost the
-other half is not a wash: the half it improved is keepable on its own.
-
-Pass the same target and filter flags the inputs were trained under, or
-the choice is made on a target nothing was aiming at.
-
-```sh
-linear_stage_merge --out weights/linear.bin --select-by mae \
-  --val data/val/val_v0002-d4.rec --val data/val/val_openings.rec \
-  --search-value-to-ply 32 --drop-random --keep-above-ply 50 \
-  weights/linear.bin out/stage_*.bin
-```
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--out <path>` | — | Where the merged model goes; required |
-| `--val <file>` | — | Held-out set (repeatable); at least one required |
-| `--select-by <k>` | `mae` | `mae` / `mse` / `spread` |
-
-Plus the shared target and filter options. A stage the held-out set
-never reaches is taken from the first input.
 
 ### nnue_mpccalib
 
@@ -368,9 +274,9 @@ entries below ~48 empties are four fifths of the file and 4% of the
 recorded visits.
 
 The format is `KUROOBI_BOOK_3`; older files are rejected rather than
-guessed at: the engine plays without one, and `bookgen` starts from an
-empty book and writes over it. Rebuild with `--scan` and top up with
-`--deepen --all-moves`.
+guessed at: the engine says so and plays without one, and neither
+`bookgen` nor learning writes over it. Move it away, rebuild with `--scan`
+and top up with `--deepen --all-moves`.
 
 ## Playing
 

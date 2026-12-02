@@ -71,14 +71,6 @@ impl Challenge {
             Challenge::Ids(_) => "ids",
         }
     }
-
-    pub fn from_key(k: &str) -> Challenge {
-        match k {
-            "builtin" => Challenge::Builtin,
-            "stronger" => Challenge::Stronger,
-            _ => Challenge::None,
-        }
-    }
 }
 
 /// What may change while the bot runs.
