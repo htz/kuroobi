@@ -1,9 +1,10 @@
 // Bundle the web's components into one classic script, window.KuroobiWeb, reading window.React, and the
 // site's style layer into bundle.css: what the canvas (design/web) mounts.
 import { rolldown } from '../../../web/node_modules/rolldown/dist/index.mjs';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const OUT = new URL('../project/components/', import.meta.url);
+mkdirSync(OUT, { recursive: true });
 const HOOKS = ['useState','useEffect','useRef','useMemo','useCallback','useLayoutEffect','useSyncExternalStore','useContext','createContext','Fragment','createElement','forwardRef','memo','useId','useReducer'];
 const shims = {
   react: `const R = window.React; export default R; export const { ${HOOKS.join(', ')} } = R;`,

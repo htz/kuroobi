@@ -287,7 +287,8 @@ the search value at the end) is written back to the root with negamax.
 
 GGS games, FlipSight games and games finished in Play are imported; a
 record that was merely loaded, a game in Play that does not start from
-the initial position, and games on a server not marked Public are not. A
+the initial position, games on a server not marked Public, and a GGS game
+adjourned or aborted are not (one that is resumed counts once it ends). A
 GGS game is imported from the position it started from, a random opening
 included. A FlipSight game is taken from the site's record of it, the opening
 included, so both games of a match against a bot and the single game

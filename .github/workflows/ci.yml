@@ -124,7 +124,7 @@ jobs:
         run: npm run build
 
   gui-app:
-    name: GUI app (fmt / clippy / test / build)
+    name: GUI app (clippy / test / build)
     runs-on: macos-latest
     needs: gui-ui
     steps:

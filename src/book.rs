@@ -220,6 +220,14 @@ impl Book {
         std::fs::rename(tmp, path)
     }
 
+    /// An absent file is an empty book; one that cannot be read is an error, so nothing is written over it.
+    pub fn load_or_new(path: &Path) -> std::io::Result<Book> {
+        match Book::load(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Book::new()),
+            r => r,
+        }
+    }
+
     pub fn load(path: &Path) -> std::io::Result<Book> {
         let f = BufReader::new(std::fs::File::open(path)?);
         let mut book = Book::new();
@@ -386,6 +394,17 @@ mod tests {
             "outside-tolerance moves must be excluded (got {})",
             seen.len()
         );
+    }
+
+    #[test]
+    fn only_an_absent_file_is_an_empty_book() {
+        let dir = std::env::temp_dir();
+        let absent = dir.join("kuroobi_book_absent.txt");
+        assert!(Book::load_or_new(&absent).unwrap().is_empty());
+        let old = dir.join("kuroobi_book_old_format.txt");
+        std::fs::write(&old, "KUROOBI_BOOK_2\n").unwrap();
+        assert!(Book::load_or_new(&old).is_err());
+        std::fs::remove_file(&old).unwrap();
     }
 
     #[test]

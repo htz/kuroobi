@@ -2,7 +2,6 @@
 
 use crate::board::Board;
 use crate::color::Color;
-use crate::linear::STAGE_COUNT;
 use crate::pattern::Pattern;
 use crate::pattern_index::{PatternIndexer, PatternIndices, MAX_MASKS};
 use crate::position::Position;
@@ -11,6 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 #[cfg(feature = "gpu")]
 pub mod gpu;
 mod stack_q;
+
+/// One stage per disc count from the opening (0) to the full board (60).
+pub const STAGE_COUNT: usize = 61;
+
+pub fn stage(board: &Board) -> usize {
+    60usize
+        .saturating_sub(board.empty_count() as usize)
+        .min(STAGE_COUNT - 1)
+}
 
 #[cfg(not(feature = "nnue-web"))]
 pub const H: usize = 128;
@@ -380,6 +388,9 @@ pub struct AdamState {
     la_alpha: f32,
     la_step: u32,
     la_slow: Vec<Vec<f32>>,
+    /// Moments of the read-out every stage shares; empty without one.
+    m_factor: Vec<f32>,
+    v_factor: Vec<f32>,
     stamp_cur: u32,
     ft_touched: Vec<Vec<u32>>,
 }
@@ -434,10 +445,13 @@ impl AdamState {
             }};
         }
         adam_nested_tables!(me, put_nested);
+        put!(me.m_factor);
+        put!(me.v_factor);
         Ok(())
     }
 
-    pub fn read_state(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
+    /// `factor`: the state was written with the shared read-out's moments at its end.
+    pub fn read_state(&mut self, r: &mut impl std::io::Read, factor: bool) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind, Read};
         fn word(r: &mut dyn Read) -> std::io::Result<[u8; 4]> {
             let mut b = [0u8; 4];
@@ -500,6 +514,13 @@ impl AdamState {
         adam_flat_tables!(me, get);
         fill(r, &mut me.ft_last, u32::from_le_bytes)?;
         fill(r, &mut me.pa_last, u32::from_le_bytes)?;
+        macro_rules! get_sized {
+            ($t:expr) => {{
+                let n = take_len(r)?;
+                $t.resize(n, 0.0);
+                cells(r, &mut $t[..], f32::from_le_bytes)?;
+            }};
+        }
         macro_rules! get_nested {
             ($t:expr) => {{
                 let outer = take_len(r)?;
@@ -507,15 +528,15 @@ impl AdamState {
                     $t.resize(outer, Vec::new());
                 }
                 for inner in $t.iter_mut() {
-                    let n = take_len(r)?;
-                    if inner.len() != n {
-                        inner.resize(n, 0.0);
-                    }
-                    cells(r, inner, f32::from_le_bytes)?;
+                    get_sized!(inner);
                 }
             }};
         }
         adam_nested_tables!(me, get_nested);
+        if factor {
+            get_sized!(me.m_factor);
+            get_sized!(me.v_factor);
+        }
         Ok(())
     }
 
@@ -554,6 +575,8 @@ impl AdamState {
             la_alpha: 0.5,
             la_step: 0,
             la_slow: Vec::new(),
+            m_factor: Vec::new(),
+            v_factor: Vec::new(),
             stamp_cur: 0,
             ft_touched: Vec::new(),
         }
@@ -1339,11 +1362,11 @@ impl Nnue {
         let (sb, tb) = self.cache_slot(b.1);
         let ha = sa.get(a.1.black, a.1.white, ta);
         let hb = sb.get(b.1.black, b.1.white, tb);
-        let stage = crate::linear::Linear::stage(a.1);
+        let stage = crate::nnue::stage(a.1);
         if ha.is_some()
             || hb.is_some()
             || a.1.player() != b.1.player()
-            || stage != crate::linear::Linear::stage(b.1)
+            || stage != crate::nnue::stage(b.1)
         {
             return (
                 ha.unwrap_or_else(|| self.eval_into(a.0, a.1, sa, ta)),
@@ -1374,7 +1397,7 @@ impl<D: Dims> NnueOf<D> {
     pub fn eval_from_indices(&self, indices: &PatternIndices, board: &Board) -> f32 {
         // The order network computes faster than eight threads share a cache line: 2-3% faster solves without it.
         if !D::CACHED {
-            let stage = crate::linear::Linear::stage(board);
+            let stage = crate::nnue::stage(board);
             return self
                 .sq
                 .eval(self, indices, board.player(), stage, Self::mob_index(board));
@@ -1389,7 +1412,7 @@ impl<D: Dims> NnueOf<D> {
     /// Evaluates `board`, whose slot missed, and fills the slot.
     #[inline(always)]
     fn eval_into(&self, indices: &PatternIndices, board: &Board, slot: &EvalSlot, tag: u64) -> f32 {
-        let stage = crate::linear::Linear::stage(board);
+        let stage = crate::nnue::stage(board);
         let v = self
             .sq
             .eval(self, indices, board.player(), stage, Self::mob_index(board));
@@ -1406,7 +1429,7 @@ impl<D: Dims> NnueOf<D> {
 
     /// The f32 network the trainer descends on.
     pub fn eval_indices(&self, board: &Board, indices: &PatternIndices) -> f32 {
-        let stage = crate::linear::Linear::stage(board);
+        let stage = crate::nnue::stage(board);
         let feats = self.features_player(indices, board.player());
         self.forward(&feats, Self::mob_index(board), stage)
     }
@@ -2480,23 +2503,33 @@ mod tests {
             *x = 1.0 / (i as f32 + 2.0);
         }
         a.ft_last[3] = 99;
+        a.m_factor = vec![0.25, -1.0];
+        a.v_factor = vec![0.5, 2.0];
         let mut buf: Vec<u8> = Vec::new();
         a.write_state(&mut buf).unwrap();
 
         let mut b = AdamState::new(&nn);
-        b.read_state(&mut &buf[..]).unwrap();
+        b.read_state(&mut &buf[..], true).unwrap();
         assert_eq!(b.t, 4321);
         assert_eq!(b.stamp_cur, 77);
         assert_eq!(b.wd, 0.0125);
         assert_eq!(b.ft_last[3], 99);
         assert_eq!(&b.m_ft[..64], &a.m_ft[..64]);
         assert_eq!(&b.v_ft_bias[..16], &a.v_ft_bias[..16]);
+        assert_eq!(b.m_factor, a.m_factor);
+        assert_eq!(b.v_factor, a.v_factor);
+
+        let before_factor = &buf[..buf.len() - 2 * (8 + 2 * 4)];
+        let mut old = AdamState::new(&nn);
+        old.read_state(&mut &before_factor[..], false).unwrap();
+        assert_eq!(old.ft_last[3], 99);
+        assert!(old.m_factor.is_empty());
 
         let mut other = Nnue::new(&test_patterns()[1..]);
         other.init_weights();
         let mut c = AdamState::new(&other);
         assert!(
-            c.read_state(&mut &buf[..]).is_err(),
+            c.read_state(&mut &buf[..], true).is_err(),
             "moments from another model shape must be refused"
         );
     }
@@ -2524,7 +2557,7 @@ mod tests {
 
         let board = Board::new();
         let ix = nn.indices(board.black, board.white);
-        let stage = crate::linear::Linear::stage(&board);
+        let stage = crate::nnue::stage(&board);
         let mob = 3usize;
 
         let evaluated = nn.forward(&nn.features_black(&ix), mob, stage);
@@ -2594,7 +2627,7 @@ mod tests {
             board.make_move(pos).unwrap();
         }
         let ix = nn.indices(board.black, board.white);
-        let stage = crate::linear::Linear::stage(&board);
+        let stage = crate::nnue::stage(&board);
         let mob = Nnue::mob_index(&board);
         let target = 7.0f32;
 

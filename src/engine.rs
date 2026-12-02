@@ -157,7 +157,7 @@ impl Progress {
 }
 
 pub struct Engine {
-    linear: std::sync::Arc<OrderEval>,
+    order: std::sync::Arc<OrderEval>,
     search: NnueSearch,
     /// Built on the first move played on a clock.
     clock: Option<ClockSearch>,
@@ -172,6 +172,8 @@ pub struct Engine {
     learned_gen: u64,
     book_base: Option<Book>,
     learn_path: std::path::PathBuf,
+    /// The learned file is there but could not be read: never written over.
+    learned_unread: bool,
     /// Nodes outside the midgame search: the solver's and the clock search's.
     other_nodes: u64,
     progress: std::sync::Arc<Progress>,
@@ -179,7 +181,7 @@ pub struct Engine {
 
 #[derive(Clone)]
 pub struct EngineAssets {
-    linear: std::sync::Arc<OrderEval>,
+    order: std::sync::Arc<OrderEval>,
     nnue: std::sync::Arc<Nnue>,
 }
 
@@ -191,16 +193,16 @@ impl EngineAssets {
         nn.quantize();
         let nnue = std::sync::Arc::new(nn);
         #[cfg(feature = "nnue-order")]
-        let linear = OrderEval::new(nnue.clone());
+        let order = OrderEval::new(nnue.clone());
         #[cfg(not(feature = "nnue-order"))]
-        let linear = {
+        let order = {
             let path = &config.endgame;
             let net = crate::endnet::EndNet::load(path)
                 .map_err(|e| format!("endgame {}: {e}", path.display()))?;
             OrderEval::new(std::sync::Arc::new(net), nnue.clone())
         };
         Ok(EngineAssets {
-            linear: std::sync::Arc::new(linear),
+            order: std::sync::Arc::new(order),
             nnue,
         })
     }
@@ -209,7 +211,7 @@ impl EngineAssets {
     #[cfg(feature = "nnue-order")]
     pub fn from_nnue(nnue: std::sync::Arc<Nnue>) -> EngineAssets {
         EngineAssets {
-            linear: std::sync::Arc::new(OrderEval::new(nnue.clone())),
+            order: std::sync::Arc::new(OrderEval::new(nnue.clone())),
             nnue,
         }
     }
@@ -221,7 +223,7 @@ impl EngineAssets {
         order: std::sync::Arc<crate::nnue::OrderNnue>,
     ) -> EngineAssets {
         EngineAssets {
-            linear: std::sync::Arc::new(OrderEval::with_order_nnue(nnue.clone(), order)),
+            order: std::sync::Arc::new(OrderEval::with_order_nnue(nnue.clone(), order)),
             nnue,
         }
     }
@@ -259,6 +261,13 @@ pub fn next_hint_depth(depth: u32, full: u32) -> u32 {
     }
 }
 
+/// `None`, said on stderr, when the file is there but cannot be read.
+fn read_book(path: &std::path::Path) -> Option<Book> {
+    Book::load_or_new(path)
+        .inspect_err(|e| eprintln!("book not used: {e}"))
+        .ok()
+}
+
 fn merged_book(base: Option<Book>, learned: &Book) -> Option<Book> {
     let mut book = base.filter(|b| !b.is_empty());
     if !learned.is_empty() {
@@ -275,7 +284,7 @@ impl Engine {
 
     /// Builds an engine on weights already loaded, so many engines share one copy.
     pub fn with_assets(assets: EngineAssets, config: EngineConfig) -> Result<Engine, String> {
-        let (linear, nn) = (assets.linear, assets.nnue);
+        let (order, nn) = (assets.order, assets.nnue);
         let tt = std::sync::Arc::new(SharedTt::new(config.midgame_hash_bits));
         let progress = std::sync::Arc::new(Progress::default());
         let mut search = NnueSearch::new(nn.clone(), tt.clone());
@@ -290,13 +299,15 @@ impl Engine {
         search.set_stop(Some(stop.clone()));
         solver.set_stop(Some(stop.clone()));
         let learn_path = config.book.with_file_name("book_learn.txt");
-        let book_base = Book::load(&config.book).ok().filter(|b| !b.is_empty());
+        let book_base = read_book(&config.book).filter(|b| !b.is_empty());
         let learned_gen = crate::learn::learned_gen();
-        let learned = Book::load(&learn_path).unwrap_or_default();
+        let learned = read_book(&learn_path);
+        let learned_unread = learned.is_none();
+        let learned = learned.unwrap_or_default();
         let book = merged_book(book_base.clone(), &learned).map(std::sync::Arc::new);
         let book_rand = crate::time::seed();
         Ok(Engine {
-            linear,
+            order,
             search,
             clock: None,
             nnue,
@@ -309,6 +320,7 @@ impl Engine {
             learned,
             learned_gen,
             learn_path,
+            learned_unread,
             other_nodes: 0,
             progress,
         })
@@ -363,7 +375,7 @@ impl Engine {
         let backup = deadline.map(|d| self.backup_move(board, d));
         self.progress.set_kind(kind);
         let watcher = self.watch_deadline(deadline);
-        let r = solve(&mut self.solver, &self.linear);
+        let r = solve(&mut self.solver, &self.order);
         self.other_nodes += r.nodes;
         let cut = self.stop_watch_done(watcher);
         let backup = backup
@@ -400,7 +412,9 @@ impl Engine {
 
     pub fn reload_learned(&mut self) {
         self.learned_gen = crate::learn::learned_gen();
-        self.learned = Book::load(&self.learn_path).unwrap_or_default();
+        let learned = read_book(&self.learn_path);
+        self.learned_unread = learned.is_none();
+        self.learned = learned.unwrap_or_default();
         self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
     }
 
@@ -593,7 +607,7 @@ impl Engine {
             let watcher = self.watch_deadline(Some(c.deadline));
             let r = self
                 .solver
-                .solve_with_eval(EndSolverMode::Perfect, board, Some(&*self.linear));
+                .solve_with_eval(EndSolverMode::Perfect, board, Some(&*self.order));
             self.other_nodes += r.nodes;
             out.cut = self.stop_watch_done(watcher);
             if !out.cut && r.best_move.is_some() {
@@ -659,8 +673,8 @@ impl Engine {
         }
         if let Some(t) = selective_t(c, board.empty_count()) {
             let (r, cut, backup) =
-                self.solve_within(board, deadline, Progress::SOLVE, |solver, linear| {
-                    solver.solve_selective(board, t, linear)
+                self.solve_within(board, deadline, Progress::SOLVE, |solver, order| {
+                    solver.solve_selective(board, t, order)
                 });
             if let Some(backup) = backup {
                 return backup;
@@ -675,8 +689,8 @@ impl Engine {
             }
         } else if board.empty_count() <= c.solve_empties {
             let (r, cut, backup) =
-                self.solve_within(board, deadline, Progress::SOLVE, |solver, linear| {
-                    solver.solve_with_eval(EndSolverMode::Perfect, board, Some(linear))
+                self.solve_within(board, deadline, Progress::SOLVE, |solver, order| {
+                    solver.solve_with_eval(EndSolverMode::Perfect, board, Some(order))
                 });
             if cut {
                 if let Some((value, pos)) = self.solver.warm_rung.filter(|(_, p)| p.is_some()) {
@@ -715,8 +729,8 @@ impl Engine {
     pub fn solve_selective(&mut self, board: &Board, t: f32) -> MoveEval {
         self.stop.reset();
         self.progress.clear();
-        let (r, cut, _) = self.solve_within(board, None, Progress::SOLVE, |solver, linear| {
-            solver.solve_selective(board, t, linear)
+        let (r, cut, _) = self.solve_within(board, None, Progress::SOLVE, |solver, order| {
+            solver.solve_selective(board, t, order)
         });
         MoveEval {
             pos: r.best_move,
@@ -795,7 +809,7 @@ impl Engine {
             JobStep::Done(out) => Some(out),
         };
         let save = if done.is_some() {
-            learned.save(&self.learn_path)
+            self.save_learned(&learned)
         } else {
             Ok(())
         };
@@ -804,8 +818,20 @@ impl Engine {
         }
         self.book = (!base.is_empty()).then(|| std::sync::Arc::new(base));
         self.learned = learned;
-        save.map_err(|e| format!("saving learned book {}: {e}", self.learn_path.display()))?;
+        save?;
         Ok(done)
+    }
+
+    fn save_learned(&self, learned: &Book) -> Result<(), String> {
+        let path = self.learn_path.display();
+        if self.learned_unread {
+            return Err(format!(
+                "learned book {path} could not be read; not overwriting it"
+            ));
+        }
+        learned
+            .save(&self.learn_path)
+            .map_err(|e| format!("saving learned book {path}: {e}"))
     }
 
     pub fn undo_learn(
@@ -815,9 +841,7 @@ impl Engine {
         changes: &[crate::learn::BackupChange],
     ) -> Result<usize, String> {
         let n = crate::learn::undo_backup(&mut self.learned, start, kifu, changes)?;
-        self.learned
-            .save(&self.learn_path)
-            .map_err(|e| format!("saving learned book {}: {e}", self.learn_path.display()))?;
+        self.save_learned(&self.learned)?;
         self.learned_gen = crate::learn::learned_written();
         self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
         Ok(n)
@@ -837,7 +861,7 @@ impl Engine {
             };
         }
         if let Some(t) = selective_t(&self.config, board.empty_count()) {
-            let r = self.solver.solve_selective(board, t, &self.linear);
+            let r = self.solver.solve_selective(board, t, &self.order);
             return MoveEval {
                 pos: r.best_move,
                 value: stone_scale(r.value as f32),
@@ -849,7 +873,7 @@ impl Engine {
         if board.empty_count() <= self.config.solve_empties {
             let r = self
                 .solver
-                .solve_with_eval(EndSolverMode::Perfect, board, Some(&*self.linear));
+                .solve_with_eval(EndSolverMode::Perfect, board, Some(&*self.order));
             MoveEval {
                 pos: r.best_move,
                 value: stone_scale(r.value as f32),
@@ -898,7 +922,7 @@ impl Engine {
                     let r = self.solver.solve_with_eval(
                         EndSolverMode::Perfect,
                         &child,
-                        Some(&*self.linear),
+                        Some(&*self.order),
                     );
                     self.other_nodes += r.nodes;
                     MoveEval {

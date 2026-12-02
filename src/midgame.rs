@@ -153,15 +153,50 @@ fn tt_level(depth: u8, relax: u8) -> u32 {
 }
 
 pub struct SharedTt {
-    buckets: std::cell::UnsafeCell<Vec<TtBucket>>,
+    buckets: Vec<TtBucket>,
     mask: u64,
     epoch: std::sync::atomic::AtomicU8,
 }
-unsafe impl Sync for SharedTt {}
 
 #[repr(C, align(64))]
-#[derive(Clone, Copy)]
-struct TtBucket([TtEntry; TT_WAYS]);
+#[derive(Default)]
+struct TtBucket([TtSlot; TT_WAYS]);
+
+/// A `TtEntry` in three words, the key mixed with the other two: a read that caught two writes matches no position.
+#[derive(Default)]
+struct TtSlot([std::sync::atomic::AtomicU64; 3]);
+
+impl TtSlot {
+    #[inline(always)]
+    fn load(&self) -> TtEntry {
+        use std::sync::atomic::Ordering::Relaxed;
+        let [k, bounds, meta] = &self.0;
+        let (bounds, meta) = (bounds.load(Relaxed), meta.load(Relaxed));
+        let [best, best2, depth, flag, relax, epoch, ..] = meta.to_le_bytes();
+        TtEntry {
+            key: k.load(Relaxed) ^ bounds ^ meta.rotate_left(16),
+            lower: f32::from_bits(bounds as u32),
+            upper: f32::from_bits((bounds >> 32) as u32),
+            best,
+            best2,
+            depth,
+            flag,
+            relax,
+            epoch,
+        }
+    }
+
+    #[inline(always)]
+    fn store(&self, e: TtEntry) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let bounds = e.lower.to_bits() as u64 | (e.upper.to_bits() as u64) << 32;
+        let meta = u64::from_le_bytes([e.best, e.best2, e.depth, e.flag, e.relax, e.epoch, 0, 0]);
+        let [k, b, m] = &self.0;
+        k.store(e.key ^ bounds ^ meta.rotate_left(16), Relaxed);
+        b.store(bounds, Relaxed);
+        m.store(meta, Relaxed);
+    }
+}
 
 impl SharedTt {
     /// The bytes the table takes at `bits`.
@@ -172,7 +207,7 @@ impl SharedTt {
     pub fn new(bits: u32) -> SharedTt {
         let n = 1usize << bits.saturating_sub(2);
         SharedTt {
-            buckets: std::cell::UnsafeCell::new(vec![TtBucket([TtEntry::EMPTY; TT_WAYS]); n]),
+            buckets: (0..n).map(|_| TtBucket::default()).collect(),
             mask: (n - 1) as u64,
             epoch: std::sync::atomic::AtomicU8::new(1),
         }
@@ -183,19 +218,10 @@ impl SharedTt {
         self.epoch.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    #[allow(clippy::mut_from_ref)]
     #[inline]
-    fn bucket(&self, hash: u64) -> &mut TtBucket {
-        unsafe {
-            let v = &mut *self.buckets.get();
-            v.get_unchecked_mut((hash & self.mask) as usize)
-        }
-    }
-
-    #[allow(clippy::mut_from_ref)]
-    #[inline]
-    fn slot(&self, hash: u64, i: u64) -> &mut TtEntry {
-        unsafe { self.bucket(hash).0.get_unchecked_mut(i as usize) }
+    fn bucket(&self, hash: u64) -> &TtBucket {
+        // The mask is the bucket count less one.
+        unsafe { self.buckets.get_unchecked((hash & self.mask) as usize) }
     }
 
     #[inline]
@@ -207,9 +233,10 @@ impl SharedTt {
     fn get(&self, hash: u64) -> TtEntry {
         let b = self.bucket(hash);
         let now = self.epoch();
-        for e in b.0.iter() {
+        for slot in b.0.iter() {
+            let e = slot.load();
             if e.key == hash && e.flag != 0 && e.epoch == now {
-                return *e;
+                return e;
             }
         }
         TtEntry::EMPTY
@@ -249,43 +276,45 @@ impl SharedTt {
             f32::NEG_INFINITY
         };
         let now = self.epoch();
-        for i in 0..TT_WAYS {
-            let slot = self.slot(hash, i as u64);
-            if slot.key == hash && slot.flag != 0 && slot.epoch == now {
-                let slot_level = tt_level(slot.depth, slot.relax);
+        let bucket = self.bucket(hash);
+        for slot in &bucket.0 {
+            let mut e = slot.load();
+            if e.key == hash && e.flag != 0 && e.epoch == now {
+                let slot_level = tt_level(e.depth, e.relax);
                 if slot_level > level {
                     return;
                 }
                 if slot_level == level {
-                    if value < beta && value < slot.upper {
-                        slot.upper = value;
-                        if value > alpha && value < slot.lower {
-                            slot.lower = value;
+                    if value < beta && value < e.upper {
+                        e.upper = value;
+                        if value > alpha && value < e.lower {
+                            e.lower = value;
                         }
                     }
-                    if value > alpha && slot.lower < value {
-                        slot.lower = value;
-                        if value < beta && slot.upper < value {
-                            slot.upper = value;
+                    if value > alpha && e.lower < value {
+                        e.lower = value;
+                        if value < beta && e.upper < value {
+                            e.upper = value;
                         }
                     }
                 } else {
-                    slot.lower = lower;
-                    slot.upper = upper;
-                    slot.depth = depth;
-                    slot.relax = relax;
+                    e.lower = lower;
+                    e.upper = upper;
+                    e.depth = depth;
+                    e.relax = relax;
                 }
-                if value > alpha && best_move < 64 && slot.best != best_move {
-                    slot.best2 = slot.best;
-                    slot.best = best_move;
+                if value > alpha && best_move < 64 && e.best != best_move {
+                    e.best2 = e.best;
+                    e.best = best_move;
                 }
+                slot.store(e);
                 return;
             }
         }
-        for i in 0..TT_WAYS {
-            let slot = self.slot(hash, i as u64);
-            if slot.flag == 0 || slot.epoch != now || tt_level(slot.depth, slot.relax) <= level {
-                *slot = TtEntry {
+        for slot in &bucket.0 {
+            let e = slot.load();
+            if e.flag == 0 || e.epoch != now || tt_level(e.depth, e.relax) <= level {
+                slot.store(TtEntry {
                     key: hash,
                     lower,
                     upper,
@@ -295,7 +324,7 @@ impl SharedTt {
                     flag: 1,
                     relax,
                     epoch: now,
-                };
+                });
                 return;
             }
         }
@@ -307,12 +336,8 @@ impl SharedTt {
             self.epoch.store(next, std::sync::atomic::Ordering::Relaxed);
             return;
         }
-        unsafe {
-            for b in (*self.buckets.get()).iter_mut() {
-                for e in b.0.iter_mut() {
-                    *e = TtEntry::EMPTY;
-                }
-            }
+        for slot in self.buckets.iter().flat_map(|b| &b.0) {
+            slot.store(TtEntry::EMPTY);
         }
         self.epoch.store(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1845,6 +1870,43 @@ mod deadline_tests {
 #[cfg(test)]
 mod seed_tests {
     use super::*;
+
+    #[test]
+    fn a_slot_torn_between_two_writes_matches_neither_key() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let entry = |key, lower, best, depth| TtEntry {
+            key,
+            lower,
+            upper: 7.5,
+            best,
+            best2: 3,
+            depth,
+            flag: 1,
+            relax: 2,
+            epoch: 9,
+        };
+        let (x, y) = (
+            entry(0x1234, -1.0, 19, 8),
+            entry(0xABCD_0000_0000_4321, 4.0, 26, 11),
+        );
+        let (sx, sy) = (TtSlot::default(), TtSlot::default());
+        sx.store(x);
+        sy.store(y);
+        let r = sx.load();
+        assert_eq!(
+            (r.key, r.lower, r.upper, r.best, r.best2, r.depth, r.flag, r.relax, r.epoch),
+            (x.key, x.lower, x.upper, x.best, x.best2, x.depth, x.flag, x.relax, x.epoch)
+        );
+        for mask in 1..7 {
+            let torn = TtSlot::default();
+            for i in 0..3 {
+                let from = if mask >> i & 1 == 1 { &sx } else { &sy };
+                torn.0[i].store(from.0[i].load(Relaxed), Relaxed);
+            }
+            let k = torn.load().key;
+            assert!(k != x.key && k != y.key, "words {mask:03b} read as a key");
+        }
+    }
 
     #[test]
     fn a_seeded_move_carries_no_bounds() {

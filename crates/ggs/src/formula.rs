@@ -51,8 +51,6 @@ enum Node {
 struct Expr {
     node: Node,
     ty: Ty,
-    /// Byte range in the formula text.
-    span: (usize, usize),
 }
 
 const VARS: [(&str, Ty); 31] = [
@@ -126,11 +124,9 @@ impl<'a> Parser<'a> {
     }
 
     fn bin(op: Op, ty: Ty, a: Expr, b: Expr) -> Expr {
-        let span = (a.span.0, b.span.1);
         Expr {
             node: Node::Bin(op, Box::new(a), Box::new(b)),
             ty,
-            span,
         }
     }
 
@@ -195,13 +191,11 @@ impl<'a> Parser<'a> {
     }
 
     fn e5(&mut self) -> PResult {
-        let start = self.at;
         for (name, ty) in VARS {
             if self.token(name) {
                 return Ok(Expr {
                     node: Node::Var(name),
                     ty,
-                    span: (start, start + name.len()),
                 });
             }
         }
@@ -211,12 +205,10 @@ impl<'a> Parser<'a> {
                 if !self.rest().starts_with(')') {
                     return Err("')' expected".into());
                 }
-                let end = self.at + 1;
                 self.token(")");
                 return Ok(Expr {
                     node: Node::Call(name.trim_end_matches('('), Box::new(arg)),
                     ty,
-                    span: (start, end),
                 });
             }
         }
@@ -225,12 +217,10 @@ impl<'a> Parser<'a> {
         }
         if self.token("-") || self.token("!") {
             let a = self.e5()?;
-            let span = (start, a.span.1);
             let ty = a.ty;
             return Ok(Expr {
                 node: Node::Neg(Box::new(a)),
                 ty,
-                span,
             });
         }
         if self.token("(") {
@@ -238,26 +228,20 @@ impl<'a> Parser<'a> {
             if !self.rest().starts_with(')') {
                 return Err("')' expected".into());
             }
-            let end = self.at + 1;
             self.token(")");
-            return Ok(Expr {
-                span: (start, end),
-                ..a
-            });
+            return Ok(a);
         }
-        self.literal(start)
+        self.literal()
     }
 
-    fn literal(&mut self, start: usize) -> PResult {
+    fn literal(&mut self) -> PResult {
         let r = self.rest();
         let lit = |p: &mut Self, len: usize, v: Val, ty: Ty| {
             p.at += len;
-            let end = p.at;
             p.skip_ws();
             Ok(Expr {
                 node: Node::Lit(v),
                 ty,
-                span: (start, end),
             })
         };
         match r.chars().next() {

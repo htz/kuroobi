@@ -424,7 +424,8 @@ const OWNER_POLL: std::time::Duration = std::time::Duration::from_micros(200);
 
 struct EndPool {
     /// Guards the sleep: workers wait under it, and whoever publishes a split takes it before waking them.
-    sleep: std::sync::Mutex<()>,
+    /// Counts the splits published, so a worker that looked before the latest one does not sleep through it.
+    sleep: std::sync::Mutex<u64>,
     cv: std::sync::Condvar,
     split_ptr: [std::sync::atomic::AtomicPtr<SplitPoint>; SPLIT_SLOTS],
     split_guard: [std::sync::atomic::AtomicUsize; SPLIT_SLOTS],
@@ -437,7 +438,7 @@ struct EndPool {
 impl EndPool {
     fn new(workers: usize) -> EndPool {
         EndPool {
-            sleep: std::sync::Mutex::new(()),
+            sleep: std::sync::Mutex::new(0),
             cv: std::sync::Condvar::new(),
             split_ptr: [const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) };
                 SPLIT_SLOTS],
@@ -464,7 +465,7 @@ impl EndPool {
                 .compare_exchange(std::ptr::null_mut(), p, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
             {
-                drop(self.sleep.lock().unwrap());
+                *self.sleep.lock().unwrap() += 1;
                 self.cv.notify_all();
                 return Some(i);
             }
@@ -537,10 +538,11 @@ impl EndPool {
             if self.stop.load(Ordering::Relaxed) {
                 return;
             }
+            let published = *q;
             drop(q);
             let helped = self.try_help_splits();
             q = self.sleep.lock().unwrap();
-            if helped {
+            if helped || *q != published {
                 continue;
             }
             if self.stop.load(Ordering::Relaxed) {

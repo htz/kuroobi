@@ -325,7 +325,13 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    let mut book = Book::load(&a.out).unwrap_or_else(|_| Book::new());
+    let mut book = match Book::load_or_new(&a.out) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("not overwriting a book that cannot be read: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     eprintln!("book: {} positions ({})", book.len(), a.out.display());
 
     if let Some(dir) = &a.scan {

@@ -1,8 +1,8 @@
-//! Core-operation benchmarks: bitboard primitives, perft, evaluation and the endgame solver.
+//! Core-operation benchmarks: bitboard primitives, perft and the endgame solver.
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
 
-use kuroobi::{bitboard, Board, EndSolverMode, Linear, Position, Solver, LINEAR_PATTERNS};
+use kuroobi::{bitboard, Board, EndSolverMode, Position, Solver};
 
 /// Deterministic mid-game position (see tests/solver_integration.rs).
 fn position_with_empties(empties: u8, seed: u64) -> Board {
@@ -111,32 +111,6 @@ fn bench_solver(c: &mut Criterion) {
     });
 }
 
-fn bench_evaluator() -> Linear {
-    let mut e = Linear::new(LINEAR_PATTERNS);
-    let mut state = 0x9e3779b97f4a7c15u64;
-    for stage in 0..kuroobi::STAGE_COUNT {
-        for (pi, p) in LINEAR_PATTERNS.iter().enumerate() {
-            for idx in 0..p.table_size() {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                let w = ((state >> 40) as i32 % 256) as f32 / 32.0;
-                e.set_weight(stage, pi, idx, w);
-            }
-        }
-    }
-    e
-}
-
-fn bench_eval(c: &mut Criterion) {
-    let e = bench_evaluator();
-    let mid = position_with_empties(30, 3);
-    let mut group = c.benchmark_group("eval");
-    group.throughput(Throughput::Elements(1));
-    group.bench_function("eval_30_empties", |b| b.iter(|| e.eval(black_box(&mid))));
-    group.finish();
-}
-
 fn bench_solver_nps(c: &mut Criterion) {
     let mut group = c.benchmark_group("solver_nps");
     group.sample_size(10);
@@ -160,7 +134,6 @@ criterion_group!(
     bench_primitives,
     bench_perft,
     bench_solver,
-    bench_eval,
     bench_solver_nps
 );
 criterion_main!(benches);

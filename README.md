@@ -141,22 +141,18 @@ directions at once instead of looping. Details in
 
 ![Evaluation patterns](docs/img/patterns.svg)
 
-The board is cut into **17 kinds of square groups (patterns), 72 with
-their orientations**, and the weights matching each arrangement are summed.
-These are the **KUROOBI patterns**: sixteen 9- and 10-square shapes in
-four orientations each — rows 2-4 and the 3x3 corner at 10 squares, the
-diagonals, edge and corner shapes — plus a 2x5 corner block in eight. In
-the figure above, the dark green is the
-first orientation and the pale green the others.
+The board is cut into **32 square groups (patterns) of 7 to 9 squares**,
+drawn above as 9 kinds with their orientations: the dark green is the
+first orientation and the pale green the others. Each group's arrangement
+indexes the evaluation network's tables.
 
 Rather than recount everything after each move, **only the patterns
 containing a changed square** are updated (incremental pattern indices).
 
-The evaluation used in games today is an NNUE over its own set of 32
-square groups, quantized to integers and running on NEON or AVX2. A second,
-smaller network over the same groups orders moves in the endgame solver at
-30 empties and fewer and gives its warm-up the first estimate there. The
-engine does not read the KUROOBI patterns' model. Details in
+The evaluation is an NNUE over these groups, quantized to integers and
+running on NEON or AVX2. A second, smaller network over the same groups
+orders moves in the endgame solver at 30 empties and fewer and gives its
+warm-up the first estimate there. Details in
 [Evaluation function](docs/eval.md).
 
 ---
@@ -168,7 +164,7 @@ engine does not read the KUROOBI patterns' model. Details in
 | [Board representation and bit operations](docs/board.md) | The 2×u64 layout, flipping, legal-move generation, position hashing, stable discs |
 | [Evaluation function](docs/eval.md) | Pattern evaluation, incremental indices, NNUE (architecture, integer inference, width) |
 | [Search](docs/search.md) | Search on a clock, midgame search (PVS, ProbCut, parallel search), endgame exact solve, transposition tables |
-| [Learning](docs/learning.md) | Training data, linear and NNUE training, the GPU step |
+| [Learning](docs/learning.md) | Training data, NNUE training, the GPU step |
 | [Where it stands](docs/benchmarks.md) | Match results and FFO benchmarks |
 | [CLI tools](docs/cli.md) | Commands for self-play data, training, assembling a model, building the book and playing |
 | [GUI](docs/gui.md) | Play, study, book, GGS, and learning the book from real games |
@@ -192,7 +188,6 @@ src/
 ├── pattern.rs         evaluation pattern definitions
 ├── pattern_index.rs   incremental pattern indices
 ├── endnet.rs          endgame network (i8 tables, NEON / AVX2)
-├── linear.rs          linear pattern evaluation + supervised learning
 ├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON / AVX2)
 ├── record.rs          training record format
 ├── wthor.rs           WTHOR archive reader (.wtb)
@@ -206,7 +201,7 @@ src/
 ├── learn.rs           writing game outcomes back into the book (avoiding lost games)
 ├── resources.rs       where weights and the book live (configurable)
 ├── engine.rs          session layer shared by the GUI and the CLI (move choice, analysis)
-└── trainer.rs         training data I/O, symmetric forms, epoch stats
+└── trainer.rs         training data I/O, symmetric forms, held-out errors
 crates/
 ├── play/              engine workers for games on a clock, shared by every client
 ├── gtp/               GTP server (kuroobi-gtp)

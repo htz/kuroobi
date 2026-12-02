@@ -308,7 +308,7 @@ impl PatternIndexer {
 mod tests {
     use super::*;
     use crate::board::Board;
-    use crate::pattern::{LINEAR_PATTERNS, NNUE_PATTERNS};
+    use crate::pattern::{NNUE_PATTERNS, NNUE_TIED_PATTERNS};
 
     fn reference_indices(patterns: &[Pattern], b: &Board, player: Color) -> Vec<usize> {
         patterns
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn test_init_matches_reference_both_sets() {
-        for patterns in [LINEAR_PATTERNS, NNUE_PATTERNS] {
+        for patterns in [NNUE_PATTERNS, NNUE_TIED_PATTERNS] {
             let ix = PatternIndexer::new(patterns);
             let b = Board::new();
             let indices = ix.init(b.black, b.white);
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn test_apply_tracks_full_games() {
-        for patterns in [LINEAR_PATTERNS, NNUE_PATTERNS] {
+        for patterns in [NNUE_PATTERNS, NNUE_TIED_PATTERNS] {
             let ix = PatternIndexer::new(patterns);
             for seed in 1..=5u64 {
                 let game = deterministic_game(seed);
@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn test_swap_tables_are_involutions() {
-        let ix = PatternIndexer::new(LINEAR_PATTERNS);
+        let ix = PatternIndexer::new(NNUE_TIED_PATTERNS);
         for (size, table) in ix.swap_tables.iter().enumerate() {
             for (idx, &swapped) in table.iter().enumerate() {
                 assert_eq!(

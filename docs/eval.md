@@ -8,72 +8,32 @@ indices are kept up to date as moves are played:
   clock, the midgame search and the solver's selective probes.
 - **The endgame network** orders the endgame solver's moves, screens its
   cuts and gives its warm-up the starting estimate.
-- **The linear pattern evaluation** is a model of its own, trained and
-  measured by the tools; the engine does not read it.
 
-## Pattern evaluation (linear)
+## Patterns
 
 ![Evaluation patterns](img/patterns.svg)
 
-*The linear evaluator's set, the KUROOBI patterns (17 kinds, 72 masks with their orientations). Dark green is the first orientation, pale green the others.*
+*The NNUE's set: 32 masks, drawn as 9 kinds with their orientations. Dark green is the first orientation, pale green the others.*
 
-### Patterns
+For every fixed group of squares (a mask), the disc configuration is
+converted into a base-3 index with `0 = own, 1 = opponent, 2 = empty`
+(the leading square is the most significant digit), so a table read by a
+mask has `3^size` rows.
 
-A linear model: for every fixed shape (pattern) on the board, the disc
-configuration of that shape is converted into a base-3 index, a weight table
-is looked up, and the results are summed.
-
-The index is base-3 with `0 = own, 1 = opponent, 2 = empty` (the leading
-square is the most significant digit), and the table size is `3^size`.
-
-Three sets are kept, all constants in `pattern.rs`:
+Two sets are kept, both constants in `pattern.rs`:
 
 | Set | Patterns | Masks incl. orientations | Read by |
 |---|---|---|---|
-| `LINEAR_PATTERNS` | 17 | 72 | The linear evaluator. The KUROOBI patterns: sixteen 9- and 10-square shapes in four orientations each (rows 2-4 and the 3x3 corner widened to 10 squares, the diagonals, edge and corner shapes) plus a 2x5 corner block in eight |
 | `NNUE_PATTERNS` | 32 | 32 | The NNUE's feature set: 7- to 9-square shapes, every orientation its own table |
 | `NNUE_TIED_PATTERNS` | 9 | 32 | The web build's order network: `NNUE_PATTERNS`' masks in the same order, symmetric ones sharing a table |
 
 Trying another set means editing these constants and retraining; a
 weights file records its table sizes, so weights of another set do not
-load. Ranked by what each widening of the linear set buys in held-out MSE
-per cell spent, the 2x5 corner block is worth the most and the tenth
-square of the 3x3 corner the least. The diagonals stay at 9 squares for
-the cost of a tenth.
+load.
 
-### Stage split and the disc-count feature
-
-The weights are 3-dimensional, `weights[stage][pattern][cell]`.
-`STAGE_COUNT = 61`, and the stage is the number of discs placed (60 −
-empties).
-
-**Indices that a symmetric form of the board reads for the same squares
-share one cell.** A pattern's masks are images of one another. Where there
-are four, each has one symmetry that maps it onto itself with its squares
-in another order, so every index has a mirror image that must carry the
-same value; the 2x5 block has eight and no such symmetry.
-`fold[pattern][index]` maps an index to its cell; a folded table has a
-little over half as many cells as indices. On load the cells are unfolded
-into flat tables that the incremental indices address directly.
-
-Folding makes the evaluation the same for all eight forms of a board by
-construction, so training reads each position once instead of eight
-times, and gets the same result.
-
-On top of that, **`num_weights[stage][player disc count]` (65 entries) is
-added**. The total disc count is fixed within a stage, so this effectively
-expresses the **disc difference** and supplies the global information that
-local patterns alone cannot provide.
-
-Training and `eval` use f32.
-
-### Weight file format
-
-Magic `BBRVWT03` (folded cells), the only format read. Saving is an
-**atomic write** — temporary file + `sync_all` + `rename` — so an
-interruption never corrupts the existing weights. On load the stage
-count, the pattern count and each table size are checked, so weights from
-a different set fail to load.
+The stage is the number of discs placed (60 − empties); there are
+`STAGE_COUNT = 61` of them, and the NNUE's per-stage parts and the
+training reports are split by it.
 
 ---
 
@@ -81,7 +41,7 @@ a different set fail to load.
 
 Recomputing every mask's index at each evaluation would dominate the
 search, so the indices are **updated incrementally as moves are played**
-(`pattern_index.rs`), for both evaluators.
+(`pattern_index.rs`), for both networks.
 
 The core trick is to **hold the indices in absolute colors (0 = black,
 1 = white, 2 = empty)**. That makes them independent of the side to move,
@@ -98,9 +58,6 @@ Implementation notes:
 - The update is a `wrapping_add` of `digit_diff.wrapping_mul(pow3)`. The
   difference is two's complement, but since the true result always fits in
   `0..3^size` the wrapping arithmetic is exactly correct
-- The order of addition is kept identical to the recomputing
-  `Linear::eval`, so the results are **bit-exact in f32**
-  (`test_eval_indices_bit_exact_with_eval` verifies this)
 - `PatternIndices` is a `Copy` type of `[u16; 80]` (160 bytes). A child's
   indices are a copy of the parent's with the move applied, never an
   undo: copying is fewer instructions than walking the flips back, and it
@@ -115,10 +72,8 @@ chooses a half and nothing is swapped.
 
 ## NNUE evaluation function
 
-The linear model's loss is convex and it cannot express interactions
-between features, so its held-out MSE has a floor. Feeding the
-incrementally maintained pattern indices (the NNUE's own 32-mask set)
-through a non-linear network goes below it.
+The incrementally maintained pattern indices (the 32-mask set) are fed
+through a network that can express interactions between features.
 
 ```text
 32 masks ─┬▶ feature table (256/row, all stages) ── sum ── pairwise fold ──▶ 128 ─┐
@@ -147,8 +102,7 @@ ProbCut.
 ### How it runs
 
 **The accumulator is rebuilt at the leaf, not maintained through the
-tree.** Internal nodes carry only the 2-byte pattern indices, exactly as
-the linear evaluator does; the 256-wide sum is built from them when a
+tree.** Internal nodes carry only the 2-byte pattern indices; the 256-wide sum is built from them when a
 position is evaluated. Maintaining it across moves would touch about 50
 random cache lines per move (the width × old/new × overlapping masks),
 more memory traffic than rebuilding at the leaves.
