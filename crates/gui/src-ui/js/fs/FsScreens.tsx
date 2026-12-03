@@ -9,7 +9,7 @@ import { Board } from '../components/board';
 import { Icon } from '../components/Icons';
 import { Button, Dot, Segmented, Select, TextField, Toggle } from '../components/primitives';
 import { Combobox, Divider, Drawer, EmptyBoard, Field, KeyValue, Modal, Overlay, Section, Toolbar } from '../components/layout';
-import { BotPhoto, EvalTrend, PlayerRow, RateChart, ResultHead, ResultRow } from '../components/data';
+import { BotPhoto, EvalTrend, PlayerRow, LinkedRateChart, ResultHead, ResultRow, useHoverLink } from '../components/data';
 import { Band, Blank, lastEval, ListHead, ListPane, Page, Rows, Sections, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
 import { secsOfDt, whenFull, whenShort } from '../when';
 import { alignedOf, boardCells, boardIndex, clockText, endBytes, legDiff, liveConn, matchesOf, midBytes, myRating, pliesOf, sizeText, splitOf, tablesOf, threadsOf, trendOf } from '../fs';
@@ -794,7 +794,8 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
   const [opp, setOpp] = useState('');
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(50);
-  const [hover, setHover] = useState<number | null>(null);
+  const link = useHoverLink();
+  const setHover = link.set;
   const [pickRow, setPickRow] = useState<number | null>(null);
   const [chartRef, chartW] = useWidth();
   const inPeriod = useMemo(() => all.filter((r) => r.t >= since && r.result !== 'aborted'), [all, since]);
@@ -805,6 +806,7 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
   const cur = Math.min(page, pages - 1);
   const shown = newest.slice(cur * perPage, (cur + 1) * perPage);
   const rated = rows.filter((r) => myRating(r) != null);
+  const ratedAt = new Map(rated.map((r, i) => [r, i]));
   const rates = rated.map((r) => myRating(r)!);
   const w = rows.filter((r) => outcomeOf(r) === 'win').length;
   const l = rows.filter((r) => outcomeOf(r) === 'loss').length;
@@ -855,9 +857,8 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
             <Section title={t('fs.results.trend')}
                      fold={{ open: chart, onToggle: () => setChart(!chart), summary: stats.slice(0, 3) }}>
               <div ref={chartRef} style={{ padding: '0 var(--sp-3)' }}>
-                <RateChart points={rates} width={chartW} height={168} dates={rated.map((r) => whenShort(r.t / 1000))}
-                           labels={rated.map((r) => `${whenFull(r.t / 1000)} · ${oppName(r)} · ${signed(r.diff)} · ${myRating(r)!.toFixed(1)}`)}
-                           hover={hover} onHover={setHover} />
+                <LinkedRateChart link={link} points={rates} width={chartW} height={168} dates={(i) => whenShort(rated[i].t / 1000)}
+                                 labels={(i) => `${whenFull(rated[i].t / 1000)} · ${oppName(rated[i])} · ${signed(rated[i].diff)} · ${myRating(rated[i])!.toFixed(1)}`} />
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 'var(--sp-2)', borderTop: '1px solid var(--border-weak)' }}>
                 {stats.map(([label, value]) => (
@@ -875,7 +876,7 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                   {shown.map((r) => (
                     <ResultRow key={r.match} noOutcome opponent={oppName(r)} picked={r.match === pickRow}
                                photo={r.opponent_photo ?? photos.get(r.opponent) ?? null}
-                               onHover={(on) => { const i = rated.indexOf(r); setHover(on && i >= 0 ? i : null); }}
+                               onHover={(on) => setHover(on ? ratedAt.get(r) ?? null : null)}
                                win={outcomeOf(r) === 'win'} draw={outcomeOf(r) === 'draw'} discs={r.diff} when={whenFull(r.t / 1000)}
                                ending={ending(r)} boards={r.legs.map((x) => ({ diff: legDiff(x) }))}
                                rating={myRating(r)} delta={myRating(r) != null && r.my_rating_before != null ? myRating(r)! - r.my_rating_before : null}

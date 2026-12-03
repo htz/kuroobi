@@ -5,7 +5,7 @@ import { discDiff, fmtSecs, gtypeLabel } from '../ggs';
 import { t } from '../i18n';
 import { captionStyle, Combobox, Divider, Drawer, KeyValue, Section, Toolbar, useToolbarCompact } from '../components/layout';
 import { Button, Segmented, Select } from '../components/primitives';
-import { EvalTrend, RateChart, ResultHead, ResultRow, StoneDot, type ResultBoard, type ResultEnding } from '../components/data';
+import { EvalTrend, LinkedRateChart, ResultHead, ResultRow, StoneDot, useHoverLink, type ResultBoard, type ResultEnding } from '../components/data';
 import { askSheet } from '../AskSheet';
 import { Blank, clockLabel, Page, RankRates, rateLabel, Rows, Sections, signed, sumBoards, Table, type TrendPoint, useKept, useWidth, useWindowHeight } from '../ggsui';
 import { whenFull, whenShort } from '../when';
@@ -94,7 +94,8 @@ export function Results({ snap, onKifu }: {
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(50);
   const [pick, setPick] = useState('');
-  const [hover, setHover] = useState<number | null>(null);
+  const link = useHoverLink();
+  const setHover = link.set;
   const [results, setResults] = useState<GameResult[]>([]);
   const [chartRef, chartW] = useWidth();
   // In a short window the chart gives its height to the list of games.
@@ -136,6 +137,7 @@ export function Results({ snap, onKifu }: {
   const hasRating = rows.some((r) => r.my_rating != null);
   const [chart, setChart] = useKept('ggs.results.chart', true);
   const rated = rows.filter((r) => r.my_rating != null).reverse();
+  const ratedAt = new Map(rated.map((r, i) => [rowKey(r), i]));
   const sel = rows.find((r) => rowKey(r) === pick) ?? null;
 
   // The strip of numbers under the chart.
@@ -219,9 +221,8 @@ export function Results({ snap, onKifu }: {
               <Section title={t('ggs.results.rating_trend')}
                        fold={{ open: chart, onToggle: () => setChart(!chart), summary: stats.slice(0, 3) }}>
                 <div ref={chartRef} style={{ padding: '0 var(--sp-3)' }}>
-                  <RateChart points={rates} width={chartW} height={short ? 96 : 168} dates={rated.map((r) => whenShort(r.at ?? 0))}
-                             labels={rated.map((r) => rateLabel(whenFull(r.at ?? 0), r.opp, r.my_diff ?? null, r.my_rating as number))}
-                             hover={hover} onHover={setHover} />
+                  <LinkedRateChart link={link} points={rates} width={chartW} height={short ? 96 : 168} dates={(i) => whenShort(rated[i].at ?? 0)}
+                                   labels={(i) => rateLabel(whenFull(rated[i].at ?? 0), rated[i].opp, rated[i].my_diff ?? null, rated[i].my_rating as number)} />
                 </div>
                 {/* Six numbers in a row; on a narrow window they wrap to a second row instead of being cut. */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 'var(--sp-2)', borderTop: '1px solid var(--border-weak)' }}>
@@ -244,8 +245,8 @@ export function Results({ snap, onKifu }: {
                     <ResultRow key={rowKey(r)} noOutcome opponent={r.opp}
                                picked={rowKey(r) === pick}
                                onHover={(on) => {
-                                 const i = rated.findIndex((x) => rowKey(x) === rowKey(r));
-                                 setHover(on ? (i < 0 ? null : i) : null);
+                                 const i = ratedAt.get(rowKey(r));
+                                 setHover(on ? (i ?? null) : null);
                                }}
                                win={(r.my_diff ?? 0) > 0} draw={r.my_diff === 0} adjourned={r.my_diff == null}
                                discs={r.my_diff ?? 0} when={whenFull(r.at)}

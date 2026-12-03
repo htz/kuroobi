@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from './primitives';
 import { Col, Divider, Empty, TableHead, TableRow, picked as pickedStyle } from './layout';
 import { t } from '../i18n';
@@ -416,15 +416,62 @@ export function PlayerRow({ color, name, rate, meta, clock, active, photo }: {
 const textW = (s: string, size: number): number =>
   [...s].reduce((n, c) => n + (c.charCodeAt(0) < 0x2e80 ? size * 0.58 : size), 0);
 
+/** The points a line `cols` pixels wide can show: each pixel column's first, lowest, highest and
+ * last, in order, so the drawn line is the same as with every point. */
+function thinned(points: number[], cols: number): number[] {
+  const n = points.length;
+  if (n <= cols * 4) return points.map((_, i) => i);
+  const out: number[] = [];
+  for (let c = 0; c < cols; c++) {
+    const a = Math.floor((c * n) / cols), b = Math.floor(((c + 1) * n) / cols);
+    let lo = a, hi = a;
+    for (let i = a; i < b; i++) {
+      if (points[i] < points[lo]) lo = i;
+      if (points[i] > points[hi]) hi = i;
+    }
+    for (const i of [...new Set([a, lo, hi, b - 1])].sort((p, q) => p - q)) out.push(i);
+  }
+  return out;
+}
+
+/** The point under the pointer, shared by a chart and the rows linked to it without re-rendering
+ * the screen around them (a screen of many games recomputes everything on a render). */
+export type HoverLink = { get: () => number | null; set: (i: number | null) => void; on: (fn: (i: number | null) => void) => () => void };
+
+export function useHoverLink(): HoverLink {
+  const [link] = useState<HoverLink>(() => {
+    let at: number | null = null;
+    const subs = new Set<(i: number | null) => void>();
+    return {
+      get: () => at,
+      set: (i) => { if (i !== at) { at = i; subs.forEach((f) => f(i)); } },
+      on: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
+    };
+  });
+  return link;
+}
+
+/** `RateChart` whose hover lives in `link`. */
+export function LinkedRateChart({ link, ...rest }: { link: HoverLink } & Omit<React.ComponentProps<typeof RateChart>, 'hover' | 'onHover'>) {
+  const [hover, setHover] = useState(link.get());
+  useEffect(() => link.on(setHover), [link]);
+  return <RateChart {...rest} hover={hover} onHover={link.set} />;
+}
+
 export function RateChart({ points, height, width, dates, labels, hover, onHover }: {
   points: number[];
   height: number;
   width: number;
-  dates: string[];
-  labels: string[];
+  /** Each point's date, read only for the axis (first, middle, last); a function spares building them all. */
+  dates: string[] | ((i: number) => string);
+  /** Each point's hover text, read only for the point under the pointer. */
+  labels: string[] | ((i: number) => string);
   hover: number | null;
   onHover: (i: number | null) => void;
 }) {
+  const padL = 34, padB = 16;
+  const spanX = width - padL - 4;
+  const line = useMemo(() => thinned(points, Math.floor(spanX)), [points, spanX]);
   if (points.length < 2) {
     return (
       <div style={{ height, display: 'grid', placeItems: 'center', fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>
@@ -432,16 +479,22 @@ export function RateChart({ points, height, width, dates, labels, hover, onHover
       </div>
     );
   }
-  const padL = 34, padB = 16;
   const w = width, pad = 8;
-  const min = Math.min(...points), max = Math.max(...points), span = Math.max(1, max - min);
+  let min = Infinity, max = -Infinity;
+  for (const p of points) { if (p < min) min = p; if (p > max) max = p; }
+  const span = Math.max(1, max - min);
   const y = (p: number) =>
     height - pad - padB - ((p - min) / span) * (height - pad * 2 - 4 - padB);
-  // The last point sits a dot's radius in from the edge, so it is not cut in half.
-  const spanX = w - padL - 4;
+  // The last point sits a dot's radius in from the edge (`spanX` above), so it is not cut in half.
   const x = (i: number) => padL + (i / (points.length - 1)) * spanX;
-  const xy = points.map((p, i) => [x(i), y(p)] as const);
-  const last = xy[xy.length - 1];
+  const xy = (i: number) => [x(i), y(points[i])] as const;
+  const last = xy(points.length - 1);
+  const dateAt = (i: number) => (typeof dates === 'function' ? dates(i) : dates[i]);
+  const n = points.length;
+  // First, middle and last; a label the same as the one before it says nothing new.
+  const axis = typeof dates === 'function' || dates.length === n
+    ? [0, n >> 1, n - 1].map((i) => [i, dateAt(i)] as const).filter(([, d], k, a) => k === 0 || d !== a[k - 1][1])
+    : [];
   const ticks: number[] = [];
   const step = [1, 2, 5, 10, 25, 50, 100, 200, 500, 1000].find((v) => span / v <= 5) ?? 2000;
   for (let v = Math.ceil(min / step) * step; v <= max; v += step) ticks.push(v);
@@ -467,20 +520,16 @@ export function RateChart({ points, height, width, dates, labels, hover, onHover
                 fontSize={10} fill="var(--sub)">{tick}</text>
         </g>
       ))}
-      {dates.length === points.length && dates.map((d, i) => (
-        // First, middle and last; a label the same as the one before it says nothing new.
-        ([0, dates.length >> 1, dates.length - 1].includes(i)
-          && (i === 0 || d !== dates[i === dates.length - 1 ? dates.length >> 1 : 0])) ? (
-          <text key={i} x={x(i)} y={height - 3}
-                textAnchor={i === 0 ? 'start' : i === dates.length - 1 ? 'end' : 'middle'}
-                fontSize={10} fill="var(--sub)">{d}</text>
-        ) : null
+      {axis.map(([i, d]) => (
+        <text key={i} x={x(i)} y={height - 3}
+              textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}
+              fontSize={10} fill="var(--sub)">{d}</text>
       ))}
-      <polyline points={xy.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={1.6} />
+      <polyline points={line.map((i) => x(i).toFixed(1) + ',' + y(points[i]).toFixed(1)).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={1.6} />
       <circle cx={last[0]} cy={last[1]} r={3} fill="var(--accent)" />
       {at != null && (() => {
-        const [hx, hy] = xy[at];
-        const text = labels[at] ?? String(points[at]);
+        const [hx, hy] = xy(at);
+        const text = (typeof labels === 'function' ? labels(at) : labels[at]) ?? String(points[at]);
         const tw = textW(text, 11) + 12;
         const bx = Math.min(Math.max(hx - tw / 2, padL), w - tw);
         // The box sits at the top, or under the point when the point is up there itself.
