@@ -105,6 +105,8 @@ pub struct MoveEval {
     pub cut: bool,
     /// The ProbCut confidence the move was searched at, in sigmas; `None` for the midgame's default.
     pub mpc_t: Option<f32>,
+    /// The time a clock move was given; `None` off the clock.
+    pub budget: Option<std::time::Duration>,
 }
 
 #[derive(Debug, Default)]
@@ -571,6 +573,7 @@ impl Engine {
             value: best,
             from_book: true,
             learned: true,
+            budget: mv.budget,
             ..Default::default()
         }
     }
@@ -591,6 +594,7 @@ impl Engine {
         }
         let progress = self.progress.clone();
         let clock_search = self.clock_search();
+        let t0 = crate::time::Instant::now();
         let c = clock_search.choose(board, clock, |p| {
             progress.reached(p.depth as u32, Some(p.mv), p.score as f32)
         });
@@ -600,6 +604,7 @@ impl Engine {
             value: c.score as f32,
             depth: c.depth as u32,
             mpc_t: (c.depth > 0).then(|| c.margin as f32 / 2.0),
+            budget: Some(c.deadline.saturating_duration_since(t0)),
             ..Default::default()
         };
         if c.solve && !self.stop.is_stopped() && crate::time::Instant::now() < c.deadline {
