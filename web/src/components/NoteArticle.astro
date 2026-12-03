@@ -3,6 +3,11 @@ import { render } from 'astro:content';
 import { href, t, type Lang } from '../i18n';
 import Base from '../layouts/Base.astro';
 import { dateText, notesIn, readingMinutes, slugOf, type Note } from '../lib/notes';
+import { FigColumns, FigLines } from './notes/FigAxis';
+import { FigBars, FigRange } from './notes/FigBars';
+import { FigBoard, FigMasks } from './notes/FigBoard';
+import { FigFlow } from './notes/FigFlow';
+import { FigLanes, FigSequence } from './notes/FigLanes';
 import Position from './notes/Position.astro';
 
 interface Props {
@@ -20,7 +25,13 @@ const next = all[i - 1];
 const tag = note.data.tags[0];
 ---
 
-<Base title={note.data.title} description={note.data.summary} published={note.data.date} active="notes">
+<Base
+  title={note.data.title}
+  description={note.data.summary}
+  published={note.data.date}
+  active="notes"
+  image={href(lang, `/notes/${slugOf(note)}/ogp.png`)}
+>
   <main class="w-wrap na">
     <header class="na-head">
       <nav aria-label={t(lang, 'notes.breadcrumb')} class="na-crumbs">
@@ -38,7 +49,7 @@ const tag = note.data.tags[0];
 
     <div class="na-cols">
       <article class="na-body" data-copy={t(lang, 'notes.copy')} data-copied={t(lang, 'notes.copied')} data-new-window={t(lang, 'site.newWindow')}>
-        <Content components={{ Position }} />
+        <Content components={{ Position, FigFlow, FigLanes, FigSequence, FigBars, FigColumns, FigLines, FigRange, FigBoard, FigMasks }} />
         {
           (prev || next) && (
             <nav aria-label={t(lang, 'notes.around')} class="na-around">

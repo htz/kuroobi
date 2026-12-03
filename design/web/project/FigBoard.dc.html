@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · 盤の図</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="figure.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-boardfig">
+<div class="fg-board-wrap">
+<div class="fg-files"><sc-for list="{{files}}" as="f" hint-placeholder-count="8"><span>{{f}}</span></sc-for></div>
+<div class="fg-ranks"><sc-for list="{{ranks}}" as="r" hint-placeholder-count="8"><span>{{r}}</span></sc-for></div>
+<div class="fg-board">
+<sc-for list="{{bits}}" as="s" hint-placeholder-count="64"><div class="fg-sq"><sc-if value="{{s.stone}}" hint-placeholder-val="{{false}}"><i class="{{s.stone}}"></i></sc-if>{{s.label}}</div></sc-for>
+</div>
+</div>
+<dl class="fg-kv">
+<dt>black</dt><dd>0x0000000810000000</dd>
+<dt>white</dt><dd>0x0000001008000000</dd>
+<dt>ビット</dt><dd>file * 8 + rank</dd>
+<dt>空き</dt><dd>!(black | white)</dd>
+</dl>
+</div>
+</div>
+<figcaption><b>図 1</b>盤面は 2 本の u64</figcaption>
+</figure>
+
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-boardfig">
+<div class="fg-board-wrap">
+<div class="fg-files"><sc-for list="{{files}}" as="f" hint-placeholder-count="8"><span>{{f}}</span></sc-for></div>
+<div class="fg-ranks"><sc-for list="{{ranks}}" as="r" hint-placeholder-count="8"><span>{{r}}</span></sc-for></div>
+<div class="fg-board">
+<sc-for list="{{edge}}" as="s" hint-placeholder-count="64"><div class="{{s.cls}}">{{s.label}}</div></sc-for>
+</div>
+</div>
+<dl class="fg-kv">
+<dt>マス</dt><dd>8</dd>
+<dt>構成</dt><dd>3^8 = 6,561</dd>
+<dt>表</dt><dd>64 KiB</dd>
+</dl>
+</div>
+</div>
+<figcaption><b>図 2</b>エッジは 1 次元のゲームに落ちる</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const files = 'abcdefgh'.split('');
+    const ranks = ['1', '2', '3', '4', '5', '6', '7', '8'];
+    // Bit of a square = file * 8 + rank (0-based); the four starting stones show instead of their numbers
+    const stones = { 27: 'w', 36: 'w', 28: 'b', 35: 'b' };
+    const bits = [], edge = [];
+    for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+      const bit = f * 8 + r;
+      bits.push(stones[bit] ? { stone: 'fg-stone ' + stones[bit], label: '' } : { stone: '', label: String(bit) });
+      edge.push(r === 0 ? { cls: 'fg-sq fg-hi', label: files[f] + '1' } : { cls: 'fg-sq fg-dim', label: '' });
+    }
+    return { files, ranks, bits, edge };
+  }
+}
+</script>
+</body>
+</html>

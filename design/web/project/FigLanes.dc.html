@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · 並べて比べる・やりとり</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="figure.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-lanes">
+<div>
+<div class="fg-lane-head">1 ずつ<small>奇偶が混ざる</small></div>
+<div class="fg-lane">
+<div class="fg-node">深さ 6<small>葉 偶数</small></div><i class="fg-to"></i>
+<div class="fg-node fg-bad">深さ 7<small>葉 奇数</small></div><i class="fg-to"></i>
+<div class="fg-node">深さ 8<small>葉 偶数</small></div>
+</div>
+</div>
+<div>
+<div class="fg-lane-head">2 ずつ<small>奇偶をそろえる</small></div>
+<div class="fg-lane">
+<div class="fg-node fg-ok">深さ 6<small>葉 偶数</small></div><i class="fg-to fg-strong"></i>
+<div class="fg-node fg-ok">深さ 8<small>葉 偶数</small></div><i class="fg-to fg-strong"></i>
+<div class="fg-node fg-ok">深さ 10<small>葉 偶数</small></div>
+</div>
+<div class="fg-lane-note"><i class="fg-to fg-strong"></i>値・評価・置換表をそのまま使う</div>
+</div>
+</div>
+</div>
+<figcaption><b>図 1</b>反復の深め方</figcaption>
+</figure>
+
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-seq">
+<i class="fg-seq-life" style="left: 16.667%"></i>
+<i class="fg-seq-life" style="left: 50%"></i>
+<i class="fg-seq-life" style="left: 83.333%"></i>
+<div class="fg-seq-who">探索するスレッド</div>
+<div class="fg-seq-who">制御用の共有配列</div>
+<div class="fg-seq-who">待っている Worker</div>
+<div class="fg-seq-note"><code class="fg-num">Atomics.wait</code> で待つ</div>
+<sc-for list="{{msgs}}" as="m" hint-placeholder-count="5">
+<div class="fg-seq-msg">
+<span style="{{m.labelStyle}}">{{m.pre}}<code>{{m.code}}</code>{{m.post}}</span>
+<sc-if value="{{m.arrow}}" hint-placeholder-val="{{true}}"><i class="{{m.dir}}" style="{{m.arrowStyle}}"></i></sc-if>
+<sc-if value="{{m.self}}" hint-placeholder-val="{{false}}"><i class="fg-seq-self" style="left: 83.333%"></i></sc-if>
+</div>
+</sc-for>
+</div>
+</div>
+<figcaption><b>図 2</b>Worker を起こす手順</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // Columns' centres: 1/6, 3/6, 5/6 of the width; a label starts at its arrow's left end
+    const x = [16.667, 50, 83.333];
+    const msg = (from, to, pre, code, post) => {
+      const l = Math.min(x[from], x[to]), w = Math.abs(x[to] - x[from]);
+      return {
+        pre, code, post, arrow: true, self: false,
+        dir: to > from ? 'fg-r' : 'fg-l',
+        labelStyle: 'left: calc(' + l + '% + 6px)',
+        arrowStyle: 'left: ' + l + '%; width: ' + w + '%',
+      };
+    };
+    return {
+      msgs: [
+        msg(0, 1, '空きを ', 'compareExchange', ' で確保'),
+        msg(0, 1, 'スレッド番号と引数を書く', '', ''),
+        msg(0, 2, '', 'Atomics.notify', ''),
+        { pre: '', code: 'wasi_thread_start', post: ' を実行', arrow: false, self: true, labelStyle: 'right: calc(16.667% + 8px); text-align: right' },
+        msg(2, 1, '終わったら「空き」に戻す', '', ''),
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

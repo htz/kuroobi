@@ -115,9 +115,51 @@ from the built bundle as `window.KuroobiWeb`.
 | `CandidateList` | The moves of a position, best first: square (`ff-code`), value; 40px rows, `t-small` |
 | `KifuTable` | The record: #, move with `StoneDot`, then by `columns`: `eval` (study) the value with the loss (▼, `bad`) before it, then how the analysis read that position in `sub`: its depth, Solve when solved, or a selective endgame solve's confidence (確率 73%); `none` nothing; `reading` (a game) nothing either, but KUROOBI's own moves end in a `sub` chevron and pressing one (tap, click, Enter) opens under it what it read, as one block with the row (one `card` ground, one hover, the accent edge running down both when it is the current move): a three-column list under the move column, each a `t-meta` `sub` label over its `t-small` `ff-code` value — Eval, Depth (or Solve), Time on the first line, Nodes and NPS on the second. Nothing of it shows until someone asks for that move. 44px rows, `t-small`, heading `t-meta`; its box grows with the record up to 360px and scrolls beyond |
 | `EvalGraph` | Eval over the 60 moves of a game, Black's view: drawn in screen pixels, axis labels and legend `t-meta`, the readout of the move under the pointer `t-small` in the heading row; the losing move marked in `bad`. A point solved is filled in `text`, one searched in `accent`, and one solved selectively a `text` ring between them, its readout giving the confidence (確率読み 73%). Points are sized for 9px between moves and shrink with a narrower graph, so a phone's stay apart. A mouse reads out the move under it and jumps there when pressed, and on while dragged; a finger sliding sideways reads out and jumps the same, its readout staying after it lifts, while a vertical slide scrolls the page |
+| `FigFlow` | Kind A, a flow (`notes/FigFlow.tsx`): `steps` down one main line, each a box (`n`, a `sub` line, a `val`, a `role`, `dec` for a decision's pill) with the edge arriving from above (`label`, `dashed`, `both`); `to` branches right through a labelled connector, the first beside the box and the rest under it; `from` a side input pointing back in; `{ par: [a, b] }` two columns split off and joined back; `back` a loop up to a step's `id`. Boxes are 1fr / 148px connector / 1fr; a flow with no branch is one 360px column |
+| `FigLanes` | Kind B: lanes of steps one above the other, a head and a `sub` note each, every box as wide as in the longest lane so lengths compare; `strong` arrows (3px `ok`) with a `foot` saying what they carry |
+| `FigSequence` | Kind B: participants as columns over dashed lifelines, one 52px row per message (label over its arrow, `dashed` for a reply), a message to itself as a loop, a note in `gold` in its participant's column |
+| `FigBars` | Kind C: label, bar, value per row, bars from 0 to the largest value; two `series` per row drawn as two 14px bars, the first quiet; with a `band`, diverging from a zero line, the noise band shaded through every row and values inside it quiet |
+| `FigColumns` | Kind D: columns from 0 over ordered categories, y ticks and gridlines, the values over them (only the highest past 8 columns) |
+| `FigLines` | Kind D: one or two series over categories or a numeric x (`points`, `xTicks`), the first solid `accent` with dots and its values above, the second dashed `sub` with rings and its values below; a `shade`d span of x with its label |
+| `FigRange` | Kind D: ranges on one number line, a row each (a 10px bar, a ring at `at`, `quiet` for the second method), the line's ticks under them |
+| `FigBoard` | Kind E: an 8×8 board in the board's colours with coordinates, text on its squares in the marks' dark ink, stones, `hi` squares ringed in `accent`, `dim` squares (or the `rest`) faded, facts beside it as a `sub` name and a mono value |
+| `FigMasks` | Kind F: small 8×8 masks, a name over each and its size under it; `accent` the shape as drawn, light `accent` its other orientations |
 
 Evals on the screen are whole numbers; which move is best, and the order of
 moves, come from the unrounded values.
+
+## Figures
+
+A note's figures are drawn from data in the MDX (`<FigFlow steps={…} />`), by the components
+in `web/src/components/notes/`, never as pictures or hand-written SVG. Every kind:
+
+- sits in the frame of the article's code and tables (1px `border`, 12px corners, 24px 20px
+  inside, 20px 16px on a phone) and wraps sideways inside it rather than the page;
+- has a caption in a `panel` foot bar, `t-meta` `sub`, led by its number in `text` 500: 図 n
+  (Fig. n in English), counted per article by CSS, so a figure moved or added renumbers itself;
+- colours by role, from the tokens only, so both themes hold: `accent` the main thing or the
+  series being shown, `ok` what is kept or returned, `bad` what fails, `gold` an approximation or
+  a table look-up, a dashed `sub` edge for what is fixed or only referred to, `sub` at 45% for a
+  baseline or a value within the noise. A role tints its box's ground 14% over `card`. A legend
+  names each colour a figure uses, over it;
+- draws lines 1.5px `sub` with 8px heads (a series 2.5px, a carried-over arrow 3px `ok`), dashed
+  for a deadline, a fallback or a reply;
+- sets every text in HTML at screen size, `t-small` in boxes and bar labels, `t-meta` for edge
+  labels, ticks and values, nothing under 13px; code between backticks is plain `ff-code`. A
+  chart's plot stretches with its box but its text does not scale;
+- starts bars and columns at 0 (lines may start above it), every value written beside its mark.
+
+On a phone (560px and under) each kind re-flows, never shrinks: a flow becomes one column with
+the main line 27px from the left and each branch on its own row under its box; lanes of more
+than three steps turn to run down side by side; bars put the label over the bar; columns past
+10 keep every other x label and only the highest value; a sequence's columns narrow and its
+labels wrap; masks go three across; the board shrinks with its text at 13px and its facts go
+under it.
+
+A loop back up leaves its box to the right, its label over that stretch, rises at three
+quarters of the connector column and comes back into the box it returns to with a head; on a
+phone it keeps a 24px lane at the right of the rows it passes, its label under the box it
+leaves. The boxes it starts and ends at take no branch to the right.
 
 ## Play screen states
 
@@ -222,6 +264,21 @@ Japanese the site writes breaks only between phrases: `ja.json` carries U+200B
 there (and a no-break space inside a name such as Kuroobi for web), and the
 element carries `.w-keep`. A note's body, written elsewhere, asks the browser
 to break by phrase (`word-break: auto-phrase`) where it can.
+
+## Share images
+
+A note's share image (1200×630) is one column in the middle: the drawing for
+the note's first tag at the top, the title, and the KUROOBI logo at the foot.
+All three sit in the middle 630px, which a square crop keeps. The drawings are
+line art in the accent colour, one per tag: a search tree, an evaluation curve,
+a bitboard, an open book, a browser window.
+
+Behind them lies the site's board, only there to say "Othello": seen flat from
+above (never in 3D or perspective), exactly 8 columns across the full width,
+faint, centred, with the starting position's four stones behind the title. The
+title is set at the largest of 80, 68, 56 and 48px at which it fits the column
+in two or three lines. `web/src/lib/ogp.ts` draws it at build time as the
+article's `ogp.png`, which the article's `og:image` names.
 
 ## Building
 

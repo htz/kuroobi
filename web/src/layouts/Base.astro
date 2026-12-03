@@ -21,14 +21,19 @@ interface Props {
   published?: Date;
   /** Kept out of search engines (the 404 page). */
   noindex?: boolean;
+  /** The page's own share image (1200×630), when not the site's; its alt is the page's title. */
+  image?: string;
 }
-const { title, active, published, noindex } = Astro.props;
+const { title, active, published, noindex, image } = Astro.props;
 const { lang, path: own } = splitPath(Astro.url.pathname);
 const path = Astro.props.path ?? own;
 const site = t(lang, 'site.title');
 const description = plain(Astro.props.description ?? t(lang, 'site.description'));
 const abs = (p: string) => new URL(p, Astro.site).href;
-const ogp = { ja: ogpJa, en: ogpEn }[lang];
+const siteOgp = { ja: ogpJa, en: ogpEn }[lang];
+const ogp = image
+  ? { src: image, width: 1200, height: 630, alt: title ?? site }
+  : { ...siteOgp, alt: `${site} · ${plain(t(lang, 'home.eyebrow'))}` };
 const LOCALES = { ja: 'ja_JP', en: 'en_US' };
 ---
 
@@ -61,7 +66,7 @@ const LOCALES = { ja: 'ja_JP', en: 'en_US' };
     <meta property="og:image" content={abs(ogp.src)} />
     <meta property="og:image:width" content={String(ogp.width)} />
     <meta property="og:image:height" content={String(ogp.height)} />
-    <meta property="og:image:alt" content={`${site} · ${plain(t(lang, 'home.eyebrow'))}`} />
+    <meta property="og:image:alt" content={ogp.alt} />
     {published && <meta property="article:published_time" content={published.toISOString()} />}
     <meta name="twitter:card" content="summary_large_image" />
     <script is:inline>

@@ -811,6 +811,166 @@
       "w": 390,
       "x": 20050,
       "y": 5600
+    },
+    "FigFlow.dc.html": {
+      "h": 1860,
+      "page": "site",
+      "title": "記事の図 · 流れ図",
+      "w": 760,
+      "x": 0,
+      "y": 7600
+    },
+    "FigFlowPhone.dc.html": {
+      "h": 2080,
+      "page": "site",
+      "title": "記事の図 · 流れ図 · スマートフォン",
+      "w": 390,
+      "x": 800,
+      "y": 7600
+    },
+    "FigLanes.dc.html": {
+      "h": 1120,
+      "page": "site",
+      "title": "記事の図 · 並べて比べる・やりとり",
+      "w": 760,
+      "x": 1250,
+      "y": 7600
+    },
+    "FigLanesPhone.dc.html": {
+      "h": 1140,
+      "page": "site",
+      "title": "記事の図 · 並べて比べる・やりとり · スマートフォン",
+      "w": 390,
+      "x": 2050,
+      "y": 7600
+    },
+    "FigBars.dc.html": {
+      "h": 880,
+      "page": "site",
+      "title": "記事の図 · 横棒",
+      "w": 760,
+      "x": 2500,
+      "y": 7600
+    },
+    "FigBarsPhone.dc.html": {
+      "h": 1080,
+      "page": "site",
+      "title": "記事の図 · 横棒 · スマートフォン",
+      "w": 390,
+      "x": 3300,
+      "y": 7600
+    },
+    "FigAxis.dc.html": {
+      "h": 1170,
+      "page": "site",
+      "title": "記事の図 · 軸のあるグラフ",
+      "w": 760,
+      "x": 3750,
+      "y": 7600
+    },
+    "FigAxisPhone.dc.html": {
+      "h": 1160,
+      "page": "site",
+      "title": "記事の図 · 軸のあるグラフ · スマートフォン",
+      "w": 390,
+      "x": 4550,
+      "y": 7600
+    },
+    "FigBoard.dc.html": {
+      "h": 1500,
+      "page": "site",
+      "title": "記事の図 · 盤の図",
+      "w": 760,
+      "x": 5000,
+      "y": 7600
+    },
+    "FigBoardPhone.dc.html": {
+      "h": 1440,
+      "page": "site",
+      "title": "記事の図 · 盤の図 · スマートフォン",
+      "w": 390,
+      "x": 5800,
+      "y": 7600
+    },
+    "FigPatterns.dc.html": {
+      "h": 940,
+      "page": "site",
+      "title": "記事の図 · パターンの図",
+      "w": 760,
+      "x": 6250,
+      "y": 7600
+    },
+    "FigPatternsPhone.dc.html": {
+      "h": 900,
+      "page": "site",
+      "title": "記事の図 · パターンの図 · スマートフォン",
+      "w": 390,
+      "x": 7050,
+      "y": 7600
+    },
+    "OgpNote.dc.html": {
+      "x": 1360,
+      "y": 1500,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "記事のシェアの画像 (OGP)"
+    },
+    "OgpNoteShort.dc.html": {
+      "x": 2640,
+      "y": 1500,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "記事のシェアの画像 · 短い題"
+    },
+    "OgpNoteLong.dc.html": {
+      "x": 3920,
+      "y": 1500,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "記事のシェアの画像 · 長い題"
+    },
+    "OgpNoteEn.dc.html": {
+      "x": 1360,
+      "y": 2250,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "Article share image · English"
+    },
+    "OgpNoteEnLong.dc.html": {
+      "x": 2640,
+      "y": 2250,
+      "w": 1200,
+      "h": 630,
+      "page": "parts",
+      "title": "Article share image · English, long title"
+    },
+    "OgpNoteCrops.dc.html": {
+      "x": 1360,
+      "y": 3000,
+      "w": 2320,
+      "h": 640,
+      "page": "parts",
+      "title": "記事のシェアの画像 · 表示のされ方"
+    },
+    "OgpNoteCropsEn.dc.html": {
+      "x": 1360,
+      "y": 3760,
+      "w": 2320,
+      "h": 640,
+      "page": "parts",
+      "title": "Article share image · how it is shown · English"
+    },
+    "OgpNoteMotifs.dc.html": {
+      "x": 1360,
+      "y": 4520,
+      "w": 1200,
+      "h": 330,
+      "page": "parts",
+      "title": "記事のシェアの画像 · タグごとの図"
     }
   },
   "createdOnFiles": {
@@ -915,12 +1075,32 @@
     "OgpCrops.dc.html",
     "Ogp.dc.html",
     "OgpEn.dc.html",
+    "OgpNote.dc.html",
+    "OgpNoteShort.dc.html",
+    "OgpNoteLong.dc.html",
+    "OgpNoteEn.dc.html",
+    "OgpNoteEnLong.dc.html",
+    "OgpNoteCrops.dc.html",
+    "OgpNoteCropsEn.dc.html",
     "BenchPicked.dc.html",
     "BenchOne.dc.html",
     "BenchPhonePicked.dc.html",
     "BenchAgain.dc.html",
     "BenchAll.dc.html",
-    "BenchPhoneAgain.dc.html"
+    "BenchPhoneAgain.dc.html",
+    "FigFlow.dc.html",
+    "FigFlowPhone.dc.html",
+    "FigLanes.dc.html",
+    "FigLanesPhone.dc.html",
+    "FigBars.dc.html",
+    "FigBarsPhone.dc.html",
+    "FigAxis.dc.html",
+    "FigAxisPhone.dc.html",
+    "FigBoard.dc.html",
+    "FigBoardPhone.dc.html",
+    "FigPatterns.dc.html",
+    "FigPatternsPhone.dc.html",
+    "OgpNoteMotifs.dc.html"
   ],
   "pages": [
     {

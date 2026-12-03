@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · 流れ図</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="figure.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-flow">
+<div class="fg-step"><div class="fg-node">この局面の値が欲しい<small><code>窓 [alpha, beta)</code></small></div></div>
+<div class="fg-step"><div class="fg-down"></div></div>
+<div class="fg-step fg-cont"><div class="fg-node fg-dec">表に載っているか</div><div class="fg-right"><span>無い</span></div><div class="fg-node fg-main">探索する</div></div>
+<div class="fg-step"><div class="fg-down">有る</div></div>
+<div class="fg-step fg-cont"><div class="fg-node fg-dec"><code>depth</code> と <code>relax</code> が足りているか</div><div class="fg-right"><span>足りない</span></div><div class="fg-node fg-main">探索する</div></div>
+<div class="fg-step"><div class="fg-down">足りる</div></div>
+<div class="fg-step fg-cont"><div class="fg-node fg-dec">どちらの端が使えるか</div><div class="fg-right"><span><code>lower &gt;= beta</code></span></div><div class="fg-node fg-ok">fail-high で返す</div></div>
+<div class="fg-step fg-cont"><div class="fg-tee"></div><div class="fg-right"><span><code>upper &lt;= alpha</code></span></div><div class="fg-node fg-ok">fail-low で返す</div></div>
+<div class="fg-step"><div class="fg-down">どちらでもない</div></div>
+<div class="fg-step"><div class="fg-node fg-main">窓を狭めて探索</div></div>
+</div>
+</div>
+<figcaption><b>図 1</b>置換表を引くとき</figcaption>
+</figure>
+
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-legend"><span><i class="fg-key" style="background: var(--gold)"></i>表を引く</span><span><i class="fg-key"></i>全結合層</span><span><i class="fg-key" style="background: var(--ok)"></i>出力</span></div>
+<div class="fg-flow">
+<div class="fg-step"><div class="fg-node">盤面<small><code>2 × u64</code></small></div></div>
+<div class="fg-step"><div class="fg-down">差分更新</div></div>
+<div class="fg-step"><div class="fg-node">パターンの番号 32 個<small>三進、2 バイト</small></div></div>
+<div class="fg-split"></div>
+<div class="fg-par">
+<div class="fg-col">
+<div class="fg-down" style="min-height: 18px"></div>
+<div class="fg-node fg-approx">特徴の表<small>幅 256、全段共有</small></div>
+<div class="fg-down">32 行を足す</div>
+<div class="fg-node">前半 128 × 後半 128<small class="fg-num">→ 128</small></div>
+</div>
+<div class="fg-col">
+<div class="fg-down" style="min-height: 18px"></div>
+<div class="fg-node fg-approx">位相の表<small>幅 128、6 組</small></div>
+<div class="fg-down">32 行を足す</div>
+<div class="fg-node">0〜1 に切って 2 乗<small class="fg-num">→ 128</small></div>
+</div>
+</div>
+<div class="fg-merge"></div>
+<div class="fg-step"><div class="fg-down" style="min-height: 18px"></div></div>
+<div class="fg-step"><div class="fg-node"><span class="fg-num">256</span></div></div>
+<div class="fg-step"><div class="fg-down"></div></div>
+<div class="fg-step fg-cont"><div class="fg-node fg-main">L1<small class="fg-num">257 → 16</small></div><div class="fg-right fg-back"></div><div class="fg-node">手番側の着手可能数</div></div>
+<div class="fg-step"><div class="fg-down">2 乗した値と元の値で 32</div></div>
+<div class="fg-step"><div class="fg-node fg-main">L2<small class="fg-num">32 → 64</small></div></div>
+<div class="fg-step"><div class="fg-down">0〜1 に切って 2 乗</div></div>
+<div class="fg-step fg-cont"><div class="fg-node fg-main">出力<small class="fg-num">320 → 1</small></div><div class="fg-right fg-back fg-dash"><span>そのまま</span></div><div class="fg-node fg-ref">256</div></div>
+<div class="fg-step"><div class="fg-down"></div></div>
+<div class="fg-step"><div class="fg-node fg-ok">評価値<small>石差</small></div></div>
+</div>
+</div>
+<figcaption><b>図 2</b>中盤の NNUE</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":1860}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
