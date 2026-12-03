@@ -239,6 +239,15 @@ struct Shared {
     stop: Option<StopHandle>,
 }
 
+/// The clock left to spend on `b` and the moves it is spread over.
+fn pace(b: &Board, clock: Duration) -> (Duration, f64) {
+    let discs = 64 - b.empty_count() as i32;
+    (
+        clock.saturating_sub(CLOCK_MARGIN).max(MIN_REMAINING),
+        (PACE_DISCS - discs as f64).max(MOVES_LEFT_FLOOR),
+    )
+}
+
 const KID_ABORTED: i32 = i32::MIN;
 
 #[inline(always)]
@@ -1078,21 +1087,28 @@ impl ClockSearch {
         nodes
     }
 
-    /// `clock` is the time left for the whole game; `on_pass` sees every completed pass.
-    pub fn choose(&mut self, b: &Board, clock: Duration, mut on_pass: impl FnMut(Pass)) -> Choice {
-        let t0 = Instant::now();
-        let moves = b.movable();
+    /// The time [`Self::choose`] starts with on `b` with `clock` left; a hard position may extend it.
+    pub fn budget(&self, b: &Board, clock: Duration) -> Duration {
+        let (remaining, moves_left) = pace(b, clock);
         let discs = 64 - b.empty_count() as i32;
-        let remaining = clock.saturating_sub(CLOCK_MARGIN).max(MIN_REMAINING);
         let extra = if self.first_move && discs < FIRST_MOVE_EXTRA_DISCS {
             FIRST_MOVE_EXTRA
         } else {
             1.0
         };
+        Duration::from_secs_f64(
+            (BUDGET_SHARE * remaining.as_secs_f64() / moves_left).max(MIN_BUDGET_SECS) * extra,
+        )
+    }
+
+    /// `clock` is the time left for the whole game; `on_pass` sees every completed pass.
+    pub fn choose(&mut self, b: &Board, clock: Duration, mut on_pass: impl FnMut(Pass)) -> Choice {
+        let t0 = Instant::now();
+        let moves = b.movable();
+        let discs = 64 - b.empty_count() as i32;
+        let (remaining, moves_left) = pace(b, clock);
+        let mut budget = self.budget(b, clock).as_secs_f64();
         self.first_move = false;
-        let moves_left = (PACE_DISCS - discs as f64).max(MOVES_LEFT_FLOOR);
-        let mut budget =
-            (BUDGET_SHARE * remaining.as_secs_f64() / moves_left).max(MIN_BUDGET_SECS) * extra;
         let mut deadline = t0 + Duration::from_secs_f64(budget);
         let mut out = Choice {
             mv: None,

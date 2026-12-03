@@ -450,6 +450,10 @@ a.hd-icon { color: var(--sub); }
 .fg-bar-val { font-family: var(--ff-code); font-size: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .fg-bar-val.fg-two { display: flex; flex-direction: column; line-height: 16px; }
 .fg-bar-val .fg-quiet, .fg-bar-val.fg-quiet { color: var(--sub); }
+.fg-bar.fg-over { border-radius: 0 3px 3px 0; background: var(--bad); }
+.fg-bar-val.fg-over { color: var(--bad); }
+/* Where a budget ends on its track, above the bars. */
+.fg-bar-mark { position: absolute; top: -4px; width: 2px; height: 26px; margin-left: -1px; background: var(--text); }
 .fg-zero { position: absolute; top: -8px; bottom: -8px; border-left: 1.5px solid var(--sub); }
 .fg-band { position: absolute; top: -8px; bottom: -8px; background: var(--track); }
 .fg-band-label { grid-column: 2; position: relative; height: 18px; font-size: var(--t-meta); line-height: 18px; color: var(--sub); }

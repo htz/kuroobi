@@ -8,7 +8,6 @@ tags: [search]
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigBars, FigRange } from '../../../components/notes/FigBars';
 import { FigColumns } from '../../../components/notes/FigAxis';
-import { FigReplay } from '../../../components/notes/FigReplay';
 
 終盤は読切で決着がつきます。その先の強さは、**読み切れない中盤をどれだけ深く、賢く読むか**
 で決まります。**反復深化 + alpha-beta + 置換表 + ProbCut** を組み終えた探索に、次に効く
@@ -367,8 +366,6 @@ settled = (best == prev_best) or (best == prev_prev_best)
 ### 結果
 
 ランダムに 8 手進めた開局から先後を入れ替えて 30 組、持ち時間 3 分・8 スレッドです。
-
-<FigReplay client:visible lang="ja" caption="ランダムに 8 手進めた開局の 1 例" moves="c4e3f5c5c3g6e2c2" at={8} />
 
 | | 判定あり | 判定なし |
 | --- | --- | --- |

@@ -96,6 +96,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     post({ id: req.id, kind: 'choose', choice: { ...c, budget: 0, ms: performance.now() - t0 } });
   }
   else if (req.kind === 'clock') {
+    post({ id: req.id, kind: 'budget', ms: ai.clockBudget(req.ms) });
     const c = ai.choose(req.ms);
     post({ id: req.id, kind: 'choose', choice: { ...c, ms: performance.now() - t0 } });
   }

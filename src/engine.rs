@@ -625,6 +625,15 @@ impl Engine {
         out
     }
 
+    /// The time [`Self::play_clock`] would start its search with on `board`; a book move takes none of it.
+    pub fn clock_budget(
+        &mut self,
+        board: &Board,
+        clock: std::time::Duration,
+    ) -> std::time::Duration {
+        self.clock_search().budget(board, clock)
+    }
+
     /// The clock search, built on the first move played on a clock.
     fn clock_search(&mut self) -> &mut ClockSearch {
         let (nnue, bits, threads, stop) = (
