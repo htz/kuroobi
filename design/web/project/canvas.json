@@ -1044,6 +1044,14 @@
       "page": "site",
       "title": "記事の動く図 · 持ち時間 · 読んでいる途中"
     },
+    "FigLiveClockOver.dc.html": {
+      "x": 7560,
+      "y": 10000,
+      "w": 760,
+      "h": 800,
+      "page": "site",
+      "title": "記事の動く図 · 持ち時間 · 予算を超えた"
+    },
     "FigLivePhoneSolve.dc.html": {
       "x": 0,
       "y": 11140,
@@ -1056,7 +1064,7 @@
       "x": 470,
       "y": 11140,
       "w": 390,
-      "h": 1000,
+      "h": 1200,
       "page": "site",
       "title": "記事の動く図 · 持ち時間 · スマートフォン"
     },
@@ -1327,6 +1335,7 @@
     "FigLiveTt.dc.html",
     "FigLiveClock.dc.html",
     "FigLiveClockRun.dc.html",
+    "FigLiveClockOver.dc.html",
     "FigLivePhoneSolve.dc.html",
     "FigLivePhoneClock.dc.html",
     "FigLive.dc.html",

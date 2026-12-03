@@ -25,7 +25,7 @@ body{margin:0}
 <div class="fg-body">
 <div class="fg-boardfig" style="align-items: flex-start">
 <div style="width: min(300px, 100%); flex: none">
-<x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{cells}}" evals="{{boardEvals}}" legal="{{legal}}" turn="{{turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
+<x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{cells}}" evals="{{boardEvals}}" legal="{{legal}}" marks="{{marks}}" turn="{{turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
 <sc-if value="{{showLegend}}" hint-placeholder-val="{{false}}">
 <div style="margin-top: 8px"><x-import component-from-global-scope="KuroobiWeb.EvalLegend" lang="{{lang}}"></x-import></div>
 </sc-if>
@@ -78,18 +78,6 @@ body{margin:0}
 </div>
 </div>
 <div style="{{belowStyle}}">
-<sc-if value="{{showTable}}" hint-placeholder-val="{{false}}">
-<div class="na-table" style="margin: 0">
-<table>
-<thead><tr><sc-for list="{{table.head}}" as="h" hint-placeholder-count="4"><th style="{{h.style}}">{{h.text}}</th></sc-for></tr></thead>
-<tbody>
-<sc-for list="{{table.rows}}" as="r" hint-placeholder-count="2">
-<tr><sc-for list="{{r}}" as="c" hint-placeholder-count="4"><td style="{{c.style}}">{{c.text}}</td></sc-for></tr>
-</sc-for>
-</tbody>
-</table>
-</div>
-</sc-if>
 
 <sc-if value="{{showBars}}" hint-placeholder-val="{{false}}">
 <div>
@@ -105,6 +93,32 @@ body{margin:0}
 </div>
 </div>
 </sc-if>
+<sc-if value="{{showTable}}" hint-placeholder-val="{{false}}">
+<div class="na-table" style="{{tableStyle}}">
+<table>
+<thead><tr><sc-for list="{{table.head}}" as="h" hint-placeholder-count="4"><th style="{{h.style}}">{{h.text}}</th></sc-for></tr></thead>
+<tbody>
+<sc-for list="{{table.rows}}" as="r" hint-placeholder-count="2">
+<tr><sc-for list="{{r}}" as="c" hint-placeholder-count="4"><td style="{{c.style}}">{{c.text}}</td></sc-for></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+
+<sc-if value="{{showClock}}" hint-placeholder-val="{{false}}">
+<div class="fg-legend"><span><i class="fg-key fg-key-quiet"></i>{{t.budget}}</span><span><i class="fg-key"></i>{{t.used}}</span><sc-if value="{{bars.legend.c}}" hint-placeholder-val="{{false}}"><span><i class="fg-key fg-key-bad"></i>{{bars.legend.c}}</span></sc-if></div>
+<div class="na-table fg-clock">
+<table>
+<thead><tr><th>{{t.clock}}</th><th class="fg-time">{{t.time}}</th><th>{{t.move}}</th><th style="text-align: right">{{t.eval}}</th><th style="text-align: right">{{t.depth}}</th><th style="text-align: right">{{t.nodes}}</th></tr></thead>
+<tbody>
+<sc-for list="{{bars.rows}}" as="r" hint-placeholder-count="3">
+<tr><td>{{r.label}}</td><td><div class="fg-bar-track"><i class="fg-bar fg-quiet" style="{{r.budget}}"></i><i class="fg-bar" style="{{r.used}}"></i><sc-if value="{{r.over}}" hint-placeholder-val="{{false}}"><i class="fg-bar fg-over" style="{{r.past}}"></i></sc-if><i class="fg-bar-mark" style="{{r.mark}}"></i></div><div class="{{r.valCls}}">{{r.val}}</div></td><td class="fg-code" data-label="{{t.move}}">{{r.move}}</td><td class="fg-num" data-label="{{t.eval}}">{{r.eval}}</td><td class="fg-num" data-label="{{t.depth}}">{{r.depth}}</td><td class="fg-num" data-label="{{t.nodes}}">{{r.nodes}}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
 
 </div>
 </div>
@@ -115,7 +129,7 @@ body{margin:0}
 </article>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"demo":{"editor":"enum","options":["solve","selective","tt","clock"],"default":"solve"},"state":{"editor":"enum","options":["idle","loading","running","done","failed"],"default":"idle"},"$preview":{"width":760,"height":620}}'>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"demo":{"editor":"enum","options":["solve","selective","tt","clock"],"default":"solve"},"state":{"editor":"enum","options":["idle","loading","running","done","failed"],"default":"idle"},"over":{"editor":"boolean","default":false},"$preview":{"width":760,"height":620}}'>
 class Component extends DCLogic {
   renderVals() {
     const lang = this.props.lang ?? 'ja';
@@ -125,13 +139,13 @@ class Component extends DCLogic {
     const t = ja ? {
       position: '局面', clock: '持ち時間', size: '初回 26.4 MB', loading: '評価関数を読み込んでいます', failed: '評価関数を読み込めませんでした', reload: 'ページを再読み込み',
       reading: '読んでいます', stop: '止める', solve: '読み切る', selective: '選択読み', exact: '読切', read: '読む', clear: '表を消す', choose: '手を選ぶ',
-      value: '石差', best: '最善', nodes: 'ノード数', time: '時間', nps: 'NPS', how: '読み方', conf: '確率', run: '回', move: '手', depth: '深さ', budget: '予算', used: '使った時間', over: '予算を超えた分',
+      value: '石差', best: '最善', nodes: 'ノード数', time: '時間', nps: 'NPS', how: '読み方', conf: '確率', run: '回', move: '手', depth: '深さ', budget: '予算', used: '使った時間', eval: '評価値', over: '予算を超えた分',
       sec: (x) => x + ' 秒', nth: (n) => n + ' 回目', cleared: (n) => n + ' 回目 (消した後)', legend: '読切',
       caps: { solve: 'この端末で読み切る。盤の数字は各手の厳密な石差', selective: '選択読み (t = 1.1) と読切を、この端末で比べる', tt: '同じ局面を深さ 20 で読み直す。表が残ると 2 回目は速い', clock: '押した時点で決まる 1 手の予算と、そのうち実際に使った時間' },
     } : {
       position: 'Position', clock: 'Time left', size: '26.4 MB the first time', loading: 'Loading the evaluation', failed: 'Could not load the evaluation', reload: 'Reload the page',
       reading: 'Reading', stop: 'Stop', solve: 'Solve', selective: 'Selective', exact: 'Exact', read: 'Read', clear: 'Clear the table', choose: 'Choose a move',
-      value: 'Disc diff', best: 'Best', nodes: 'Nodes', time: 'Time', nps: 'NPS', how: 'Solve', conf: 'Confidence', run: 'Run', move: 'Move', depth: 'Depth', budget: 'Budget', used: 'Used', over: 'Past the budget',
+      value: 'Disc diff', best: 'Best', nodes: 'Nodes', time: 'Time', nps: 'NPS', how: 'Solve', conf: 'Confidence', run: 'Run', move: 'Move', depth: 'Depth', budget: 'Budget', used: 'Used', eval: 'Eval', over: 'Past the budget',
       sec: (x) => x + ' s', nth: (n) => 'Run ' + n, cleared: (n) => 'Run ' + n + ' (cleared)', legend: 'Solved',
       caps: { solve: "Solved on this device: each move's exact disc difference on the board", selective: 'Selective (t = 1.1) against the exact solve, on this device', tt: 'The same position read again at depth 20: with the table kept, the second run is fast', clock: 'The move’s budget, set when it starts, and how much of it the search used' },
     };
@@ -181,7 +195,10 @@ class Component extends DCLogic {
     // search runs, so a move that settles early stops short of the end
     // The budget sits at 80% of the track from the press, so the time used runs on past its mark when a search
     // overruns; the rest of the track is only rescaled when even that is passed
-    const clockRow = (s, used, budget) => {
+    // Each run is a row of a table: its time as a bar, then what that time bought (move, eval, depth, nodes); `over`
+    // shows a run that ran past its budget
+    const overrun = this.props.over === true || this.props.over === 'true';
+    const clockRow = (s, used, budget, move, ev, depth, nodes) => {
       const full = Math.max(budget / 0.8, used);
       const pct = (x) => (x / full) * 100;
       const b = pct(budget), over = used > budget;
@@ -193,11 +210,12 @@ class Component extends DCLogic {
         mark: 'left: ' + b + '%',
         valCls: over ? 'fg-bar-val fg-over' : 'fg-bar-val',
         val: used.toFixed(2) + ' / ' + t.sec(budget.toFixed(2)),
+        move: move || '—', eval: ev || '—', depth: depth ? String(depth) : '—', nodes: nodes ? nodes.toLocaleString('en') : '—',
       };
     };
     const clockBars = (rows) => ({ legend: { a: t.budget, b: t.used, c: rows.some((r) => r.over) ? t.over : '' }, rows });
 
-    let buttons = [], kv = [], table = null, bars = null, boardEvals = {};
+    let buttons = [], kv = [], table = null, bars = null, boardEvals = {}, marks = [];
     const run = (label, kind = 'primary') => ({ label: busy && kind === 'primary' && state === 'running' ? t.stop : label, kind: state === 'running' && kind === 'primary' ? 'secondary' : kind, off: state === 'loading' || state === 'failed' });
 
     if (demo === 'solve') {
@@ -220,21 +238,31 @@ class Component extends DCLogic {
       };
     } else {
       buttons = [run(t.choose)];
-      if (done) bars = clockBars([clockRow(60, 13.92, 13.92), clockRow(10, 2.16, 1.92), clockRow(3, 0.18, 0.24)]);
+      // Measured on this position with KUROOBI's own clock search; 3 s reads shallower and picks another move. `over`
+      // draws the 10 s run past its budget, as a slow first press does
+      const runs = [clockRow(60, 7.54, 13.92, 'h6', '-2', 36, 101232606), overrun ? clockRow(10, 2.16, 1.92, 'h6', '-2', 30, 26544628) : clockRow(10, 1.92, 1.92, 'h6', '-2', 30, 26544628), clockRow(3, 0.13, 0.24, 'd2', '-3', 24, 1417873)];
+      if (done) {
+        bars = clockBars(runs);
+        boardEvals = { [sqOf('h6')]: { score: -2, best: false }, [sqOf('d2')]: { score: -3, best: false } };
+      }
       // Pressed at 10 s after a run at 60 s: the budget is drawn at once and fills as it reads
-      if (state === 'running') bars = clockBars([clockRow(60, 13.92, 13.92), clockRow(10, 0.84, 1.92)]);
+      if (state === 'running') {
+        bars = clockBars([runs[0], clockRow(10, 0.84, 1.92, '', '', 0, 0)]);
+        boardEvals = { [sqOf('h6')]: { score: -2, best: false } };
+      }
     }
 
     return {
-      legal: Object.keys(boardEvals).length ? Object.keys(boardEvals).map(Number) : legalOf(midgame ? mid : cells, midgame ? me : 1), lang, t, cells: midgame ? mid : cells, turn: midgame && me === 2 ? 'w' : 'b', yes: true, boardEvals, busy,
+      legal: demo === 'solve' && Object.keys(boardEvals).length ? Object.keys(boardEvals).map(Number) : legalOf(midgame ? mid : cells, midgame ? me : 1), marks, lang, t, cells: midgame ? mid : cells, turn: midgame && me === 2 ? 'w' : 'b', yes: true, boardEvals, busy,
       positions: [['40', 'FFO #40 · ' + (ja ? '空き 20' : '20 empty')], ['41', 'FFO #41 · ' + (ja ? '空き 22' : '22 empty')], ['44', 'FFO #44 · ' + (ja ? '空き 22' : '22 empty')]],
       clocks: [['60', t.sec(60)], ['10', t.sec(10)], ['3', t.sec(3)]],
-      pickPos: !midgame, showLegend: Object.keys(boardEvals).length > 0, pickClock: demo === 'clock',
+      pickPos: !midgame, showLegend: demo === 'solve' && Object.keys(boardEvals).length > 0, pickClock: demo === 'clock',
       buttons, btnCols: buttons.length === 1 ? 'grid-template-columns: 1fr' : '',
       isIdle: state === 'idle', isLoading: state === 'loading', isFailed: state === 'failed', isRunning: state === 'running',
       kv: kv.map(([k, x]) => ({ k, v: x })), showKv: kv.length > 0,
       table: table ?? { head: [], rows: [] }, showTable: !!table,
-      bars: bars ?? { rows: [] }, showBars: !!bars,
+      bars: bars ?? { rows: [] }, showBars: !!bars && demo !== 'clock', showClock: !!bars && demo === 'clock',
+      tableStyle: bars ? 'margin: 24px 0 0' : 'margin: 0',
       belowStyle: table || bars ? 'margin-top: 24px' : 'display: none',
       pushRight: { marginLeft: 'auto' },
       caption: t.caps[demo],

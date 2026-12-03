@@ -26,7 +26,7 @@ const problem = (no: number) => FFO_SETS.flatMap((s) => s.problems.map((p) => ({
 type Job = (engine: Engine) => Promise<void>;
 type Row = { label: string; cells: string[] };
 /** `live` while the search runs: `used` is then the time since the budget came. */
-type ClockRow = { s: number; budget: number; used: number; live?: boolean };
+type ClockRow = { s: number; budget: number; used: number; live?: boolean; move?: number; score?: number; depth?: number; nodes?: number };
 
 export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; caption: string }) {
   const L = (key: string, vars?: Record<string, string | number>) => t(lang, 'live.' + key, vars);
@@ -142,7 +142,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     });
     cancelAnimationFrame(tick.current);
     // A hard position lengthens the budget while it reads; a book move has none and keeps the first.
-    put({ s: secs, budget: c.budget || first, used: c.ms });
+    put({ s: secs, budget: c.budget || first, used: c.ms, move: c.move, score: c.score, depth: c.depth, nodes: c.nodes });
   });
 
   const loading = wanted && !ready && !failed;
@@ -165,6 +165,10 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
   const head = demo === 'selective' ? [L('how'), L('value'), L('confidence'), K('nodesLabel'), K('timeLabel')]
     : [L('run'), K('nodesLabel'), K('timeLabel')];
   const shownEvals = demo === 'solve' && Object.keys(evals).length > 0;
+  // The clock's moves carry their values on the board, the latest run's over an earlier one on the same square.
+  const clockEvals: Record<number, EvalInfo> = Object.fromEntries(
+    clockRows.filter((r) => r.move !== undefined && r.move >= 0).map((r) => [r.move!, { score: Math.round(r.score ?? 0), best: false }]));
+  const boardEvals = shownEvals ? evals : demo === 'clock' && clockRows.length > 0 ? clockEvals : undefined;
 
   return (
     <figure className="fg">
@@ -173,7 +177,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
         <div className="fg-boardfig" style={{ alignItems: 'flex-start' }}>
           <div style={{ width: 'min(300px, 100%)', flex: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Board lang={lang} cells={pos.cells} legal={shownEvals ? Object.keys(evals).map(Number) : legal(pos.cells, pos.turn)}
-              evals={shownEvals ? evals : undefined} turn={pos.turn === 1 ? 'b' : 'w'} coords disabled />
+              evals={boardEvals} turn={pos.turn === 1 ? 'b' : 'w'} coords disabled />
             {shownEvals && <EvalLegend lang={lang} />}
           </div>
           <div style={{ flex: '1 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -236,26 +240,45 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
               <span><i className="fg-key" />{L('used')}</span>
               {clockRows.some((r) => r.used > r.budget) && <span><i className="fg-key fg-key-bad" />{L('over')}</span>}
             </div>
-            <div className="fg-bars">
-              {clockRows.map((r) => {
-                // The budget sits at 80% from the press, so an overrun runs on past its mark; past the whole track
-                // the track rescales.
-                const full = Math.max(r.budget / 0.8, r.used, 1);
-                const pct = (x: number) => (x / full) * 100 + '%';
-                const over = r.used > r.budget;
-                return (
-                  <React.Fragment key={r.s}>
-                    <div className="fg-bar-label">{K('seconds', { s: r.s })}</div>
-                    <div className="fg-bar-track">
-                      <i className="fg-bar fg-quiet" style={{ left: 0, width: pct(r.budget) }} />
-                      <i className="fg-bar" style={{ left: 0, width: pct(Math.min(r.used, r.budget)) }} />
-                      {over && <i className="fg-bar fg-over" style={{ left: pct(r.budget), width: pct(r.used - r.budget) }} />}
-                      <i className="fg-bar-mark" style={{ left: pct(r.budget) }} />
-                    </div>
-                    <div className={over ? 'fg-bar-val fg-over' : 'fg-bar-val'}>{(r.used / 1000).toFixed(2)} / {sec(r.budget)}</div>
-                  </React.Fragment>
-                );
-              })}
+            <div className="na-table fg-clock">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{L('clock')}</th>
+                    <th className="fg-time">{K('timeLabel')}</th>
+                    <th>{K('move')}</th>
+                    {[K('evalLabel'), K('depthLabel'), K('nodesLabel')].map((h) => <th key={h} style={{ textAlign: 'right' }}>{h}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {clockRows.map((r) => {
+                    // The budget sits at 80% from the press, so an overrun runs on past its mark; past the whole
+                    // track the track rescales.
+                    const full = Math.max(r.budget / 0.8, r.used, 1);
+                    const pct = (x: number) => (x / full) * 100 + '%';
+                    const over = r.used > r.budget;
+                    const done = r.move !== undefined;
+                    return (
+                      <tr key={r.s}>
+                        <td>{K('seconds', { s: r.s })}</td>
+                        <td>
+                          <div className="fg-bar-track">
+                            <i className="fg-bar fg-quiet" style={{ left: 0, width: pct(r.budget) }} />
+                            <i className="fg-bar" style={{ left: 0, width: pct(Math.min(r.used, r.budget)) }} />
+                            {over && <i className="fg-bar fg-over" style={{ left: pct(r.budget), width: pct(r.used - r.budget) }} />}
+                            <i className="fg-bar-mark" style={{ left: pct(r.budget) }} />
+                          </div>
+                          <div className={over ? 'fg-bar-val fg-over' : 'fg-bar-val'}>{(r.used / 1000).toFixed(2)} / {sec(r.budget)}</div>
+                        </td>
+                        <td className="fg-code" data-label={K('move')}>{done && r.move! >= 0 ? squareName(r.move!) : '—'}</td>
+                        <td className="fg-num" data-label={K('evalLabel')}>{done ? fmt(Math.round(r.score ?? 0), { sign: true }) : '—'}</td>
+                        <td className="fg-num" data-label={K('depthLabel')}>{done ? r.depth : '—'}</td>
+                        <td className="fg-num" data-label={K('nodesLabel')}>{done ? Math.round(r.nodes ?? 0).toLocaleString('en') : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
