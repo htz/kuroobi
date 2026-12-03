@@ -106,6 +106,28 @@ impl Api {
         }
     }
 
+    /// One match's whole state as the site's live room reads it, asked without the token: the only
+    /// place a bot on move events sees the evals sent after the boards split (the stream's move
+    /// events carry none).
+    pub fn public_match(&self, id: i64) -> Result<Value, String> {
+        let url = format!(
+            "{}/flipsight/bot_match_api.php?action=state&match_id={id}",
+            self.base
+        );
+        let r = self.agent.get(&url).call().map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("HTTP {code}"),
+            e => e.kind().to_string(),
+        })?;
+        let v: Value = serde_json::from_str(&r.into_string().map_err(|e| e.kind().to_string())?)
+            .map_err(|e| e.to_string())?;
+        v["matches"]
+            .as_array()
+            .and_then(|a| a.iter().find(|m| m["id"].as_i64() == Some(id)))
+            .map(|m| m["state"].clone())
+            .filter(|s| s["legs"].is_array())
+            .ok_or_else(|| "no state for the match".into())
+    }
+
     /// The `state` event a fresh stream begins with, then hangs up: who a token belongs to.
     /// It closes any stream the token already has, so it is for bots that are not running.
     pub fn first_state(&self) -> Reply {
