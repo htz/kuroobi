@@ -486,6 +486,9 @@ export interface FsTables {
 }
 
 /** One finished match as `results.jsonl` keeps it. */
+/** A bot's record in numbers (`fs_tally`). */
+export interface FsTally { win: number; loss: number; draw: number; recent: number | null }
+
 export interface FsResult {
   t: number;
   /** When the match started, in ms since the epoch (the site's record); missing on older results. */

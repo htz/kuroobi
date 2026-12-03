@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fsApi } from '../api';
 import { t, tErr } from '../i18n';
-import type { FsBotRow, FsLeg, FsMatch, FsResult, FsSnapshot, GgsSnapshot } from '../types';
+import type { FsBotRow, FsLeg, FsMatch, FsResult, FsSnapshot, FsTally, GgsSnapshot } from '../types';
 import type { Prefs } from '../prefs';
 import type { NavId } from '../components/ggs';
 import { BotMatchRow, Tag } from '../components/ggs';
@@ -10,7 +10,7 @@ import { Icon } from '../components/Icons';
 import { Button, Dot, Segmented, Select, TextField, Toggle } from '../components/primitives';
 import { Combobox, Divider, Drawer, EmptyBoard, Field, KeyValue, Modal, Overlay, Section, Toolbar } from '../components/layout';
 import { BotPhoto, EvalTrend, PlayerRow, LinkedRateChart, ResultHead, ResultRow, useHoverLink } from '../components/data';
-import { Band, Blank, lastEval, ListHead, ListPane, Page, Rows, Sections, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
+import { Band, Blank, lastEval, openingOf, ListHead, ListPane, Page, Rows, Sections, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
 import { secsOfDt, whenFull, whenShort } from '../when';
 import { alignedOf, boardCells, boardIndex, clockText, endBytes, legDiff, liveConn, matchesOf, midBytes, myRating, pliesOf, sizeText, splitOf, tablesOf, threadsOf, trendOf } from '../fs';
 import { flipped } from '../prefs';
@@ -74,6 +74,18 @@ function stateOf(b: FsBotRow): { word: string; tone: 'ok' | 'accent' | 'gold' | 
 
 /** The finished matches the play screen lists; the rest are on the results screen. */
 const PLAY_LIST = 100;
+
+/** A bot's record in numbers, counted by the backend; read again as `rev` moves. */
+function useTally(id: number | undefined, rev: string): FsTally | null {
+  const [got, setGot] = useState<[number, FsTally] | null>(null);
+  useEffect(() => {
+    if (id == null) return;
+    let alive = true;
+    void fsApi.tally(id).then((x) => { if (alive) setGot([id, x]); }).catch(() => {});
+    return () => { alive = false; };
+  }, [id, rev]);
+  return got && got[0] === id ? got[1] : null;
+}
 
 function useResults(ids: number[], rev: string, last?: number): Map<number, FsResult[]> {
   const [all, setAll] = useState(new Map<number, FsResult[]>());
@@ -573,7 +585,7 @@ function OverStrip({ x, themPhoto, prefs }: { x: Over; themPhoto?: string; prefs
       {!legs && pts.length > 0 && (
         <div style={{ padding: 'var(--sp-2) var(--sp-4)' }}>
           <EvalTrend points={pts} plies={pliesOf(r.legs)} height={180} title={t('play.trend_title', { name: nm(x.bot) })} split={splitOf(r.legs)}
-                     names={{ mine: nm(x.bot), opp: oppName(r) }} />
+                     opening={openingOf(pts)} names={{ mine: nm(x.bot), opp: oppName(r) }} />
         </div>
       )}
     </>
@@ -586,6 +598,7 @@ type Sides = { bot: FsBotRow; them: string; themPhoto?: string | null; themRate?
 
 function Boards({ legs, prefs, ...who }: Sides & { legs: FsLeg[]; prefs: Prefs }) {
   const [ref, width] = useWidth();
+  const livePts = trendOf(legs);
   const winH = useWindowHeight();
   const per = legs.length > 1 ? (width - 1) / 2 - 24 : width - 24;
   const side = Math.max(160, Math.floor(Math.min(per, winH - 380)));
@@ -605,8 +618,8 @@ function Boards({ legs, prefs, ...who }: Sides & { legs: FsLeg[]; prefs: Prefs }
         ))}
       </div>
       <div style={{ flex: 1, minHeight: 0, padding: 'var(--sp-2) var(--sp-4)', borderTop: '1px solid var(--border)' }}>
-        <EvalTrend points={trendOf(legs)} plies={pliesOf(legs)} height={132} title={t('play.trend_title', { name: nm(who.bot) })} split={splitOf(legs)}
-                   aligned={alignedOf(legs)}
+        <EvalTrend points={livePts} plies={pliesOf(legs)} height={132} title={t('play.trend_title', { name: nm(who.bot) })} split={splitOf(legs)}
+                   aligned={alignedOf(legs)} opening={openingOf(livePts)}
                    names={{ mine: nm(who.bot), opp: who.them }} />
       </div>
     </div>
@@ -670,7 +683,7 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
   const run = act(say);
   const [sel, setPick, opts] = useBotPick(fs);
   const rev = sel ? `${sel.id}:${sel.view?.finished ?? 0}` : '';
-  const results = useResults(sel ? [sel.id] : [], rev).get(sel?.id ?? -1) ?? [];
+  const tally = useTally(sel?.id, rev);
   const now = useNow(!!sel?.view?.outstanding, 1000);
   const [hideBuiltin, setHideBuiltin] = useKept('fs.bots.hide_builtin', false);
   const [onlineOnly, setOnlineOnly] = useKept('fs.bots.online_only', false);
@@ -685,12 +698,7 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
   const rank = bots.findIndex((b) => b.id === sel.id);
   // Ranks are among all bots, whatever the list is narrowed to.
   const shown = bots.map((b, i) => ({ b, i })).filter(({ b }) => (!hideBuiltin || !b.builtin) && (!onlineOnly || b.online !== false || b.playing));
-  const done = results.filter((r) => r.result !== 'aborted');
-  const w = done.filter((r) => outcomeOf(r) === 'win').length;
-  const l = done.filter((r) => outcomeOf(r) === 'loss').length;
-  const d = done.filter((r) => outcomeOf(r) === 'draw').length;
-  const rated = results.map(myRating).filter((x): x is number => x != null);
-  const recent = rated.length > 12 ? rated[rated.length - 1] - rated[rated.length - 13] : null;
+  const recent = tally?.recent ?? null;
   const out = v?.outstanding;
   const since = out ? clockText(now - out.since_ms) : '';
   const cooling = new Set(v?.cooling ?? []);
@@ -716,7 +724,7 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
               {([
                 [t('fs.rating'), v?.rating != null ? v.rating.toFixed(1) : '—'],
                 [t('fs.bots.rank'), rank >= 0 ? `#${rank + 1}` : '—'],
-                [t('results.wld'), `${w} / ${l} / ${d}`],
+                [t('results.wld'), tally ? `${tally.win} / ${tally.loss} / ${tally.draw}` : '—'],
                 [t('fs.bots.recent'), recent != null ? (recent > 0 ? '+' : '') + recent.toFixed(1) : '—'],
               ] as [string, string][]).map(([label, value]) => (
                 <div key={label} style={{ flex: '1 0 auto', minWidth: 150, height: 'var(--h-field)', display: 'flex', alignItems: 'center',
@@ -800,22 +808,29 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
   const [chartRef, chartW] = useWidth();
   const inPeriod = useMemo(() => all.filter((r) => r.t >= since && r.result !== 'aborted'), [all, since]);
   const rows = useMemo(() => inPeriod.filter((r) => !opp || oppName(r) === opp), [inPeriod, opp]);
+  // Counted once per change of the games or the filters: a match in progress re-renders the
+  // screen every half second, and a long history made each of those slow.
+  const sum = useMemo(() => {
+    const rated = rows.filter((r) => myRating(r) != null);
+    const count = (o: string) => rows.filter((r) => outcomeOf(r) === o).length;
+    const byOpp = new Map<string, number>();
+    for (const r of inPeriod) byOpp.set(oppName(r), (byOpp.get(oppName(r)) ?? 0) + 1);
+    return {
+      newest: [...rows].reverse(), rated, ratedAt: new Map(rated.map((r, i) => [r, i])), rates: rated.map((r) => myRating(r)!),
+      w: count('win'), l: count('loss'), d: count('draw'),
+      avg: rows.length ? rows.reduce((a, r) => a + r.diff, 0) / rows.length : null,
+      opps: [...byOpp].map(([n, c]): [string, string] => [n, `${n} · ${t('fs.count', { n: c })}`]),
+    };
+  }, [rows, inPeriod]);
   if (!sel) return <><Toolbar><span /></Toolbar><Page><Blank title={t('fs.bots.none')} /></Page></>;
-  const newest = [...rows].reverse();
+  const { newest, rated, ratedAt, rates, w, l, d, avg, opps } = sum;
   const pages = Math.max(1, Math.ceil(newest.length / perPage));
   const cur = Math.min(page, pages - 1);
   const shown = newest.slice(cur * perPage, (cur + 1) * perPage);
-  const rated = rows.filter((r) => myRating(r) != null);
-  const ratedAt = new Map(rated.map((r, i) => [r, i]));
-  const rates = rated.map((r) => myRating(r)!);
-  const w = rows.filter((r) => outcomeOf(r) === 'win').length;
-  const l = rows.filter((r) => outcomeOf(r) === 'loss').length;
-  const d = rows.filter((r) => outcomeOf(r) === 'draw').length;
-  const avg = rows.length ? rows.reduce((a, r) => a + r.diff, 0) / rows.length : null;
   const delta = rates.length >= 2 ? rates[rates.length - 1] - rates[0] : null;
-  const opps = [...new Set(inPeriod.map(oppName))].map((n): [string, string] => [n, `${n} · ${t('fs.count', { n: inPeriod.filter((r) => oppName(r) === n).length })}`]);
   const picked = shown.find((r) => r.match === pickRow) ?? rows.find((r) => r.match === pickRow);
   const parts = picked ? picked.legs.map((x) => x.moves ?? '').filter(Boolean) : [];
+  const pickedPts = picked ? trendOf(picked.legs) : [];
   const ending = (r: FsResult) => {
     const win = outcomeOf(r) === 'win';
     const tone = (win ? 'gold' : 'bad') as 'gold' | 'bad';
@@ -906,8 +921,8 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                   )}
                 </div>
                 {trendOf(picked.legs).length > 0 && (
-                  <EvalTrend points={trendOf(picked.legs)} plies={pliesOf(picked.legs)} height={180} title={t('play.trend_title', { name: nm(sel) })} split={splitOf(picked.legs)}
-                             names={{ mine: nm(sel), opp: oppName(picked) }} />
+                  <EvalTrend points={pickedPts} plies={pliesOf(picked.legs)} height={180} title={t('play.trend_title', { name: nm(sel) })} split={splitOf(picked.legs)}
+                             opening={openingOf(pickedPts)} names={{ mine: nm(sel), opp: oppName(picked) }} />
                 )}
                 <div style={{ display: 'flex', gap: 'var(--sp-2)' }}>
                   <Button variant="primary" size="field" disabled={!parts.length}
