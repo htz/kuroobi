@@ -454,6 +454,25 @@ a.hd-icon { color: var(--sub); }
 .fg-bar-val.fg-over { color: var(--bad); }
 /* Where a budget ends on its track, above the bars. */
 .fg-bar-mark { position: absolute; top: -4px; width: 2px; height: 26px; margin-left: -1px; background: var(--text); }
+/* A clock run per row: its time as a bar with the figures under it, then what that time bought; scrolled on a phone. */
+.fg-clock { margin: 0; }
+.fg-clock table { min-width: 560px; }
+.fg-clock .fg-time { width: 40%; }
+.fg-clock .fg-bar-val { margin-top: 4px; text-align: left; }
+.fg-clock .fg-code { font-family: var(--ff-code); }
+.fg-clock .fg-num { font-family: var(--ff-code); text-align: right; }
+/* On a phone each run takes two lines: the bar across the width, then the move and its figures, each named. */
+@media (max-width: 560px) {
+  .fg-clock table { min-width: 0; }
+  .fg-clock thead { display: none; }
+  .fg-clock tr { display: grid; grid-template-columns: repeat(4, max-content); justify-content: space-between; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-weak); }
+  .fg-clock tr:last-child { border-bottom: 0; }
+  .fg-clock td { padding: 0; border: 0; }
+  .fg-clock td:nth-child(-n+2) { grid-column: 1 / -1; }
+  .fg-clock td:first-child { font-weight: 700; }
+  .fg-clock .fg-num { text-align: left; }
+  .fg-clock td[data-label]::before { content: attr(data-label); display: block; font-family: var(--ff-web); color: var(--sub); }
+}
 .fg-zero { position: absolute; top: -8px; bottom: -8px; border-left: 1.5px solid var(--sub); }
 .fg-band { position: absolute; top: -8px; bottom: -8px; background: var(--track); }
 .fg-band-label { grid-column: 2; position: relative; height: 18px; font-size: var(--t-meta); line-height: 18px; color: var(--sub); }
