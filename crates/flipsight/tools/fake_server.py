@@ -139,7 +139,8 @@ def play(m, li, mv, ev=None):
             return
         events.append(json.dumps({"type": "move", "view": "agent", "match_id": m["id"], "leg": li,
                                   "index": len(leg["history"]) - 1,
-                                  "moves": [coord(leg["history"][-1]["move"])], "turn": leg["turn"],
+                                  "moves": [coord(leg["history"][-1]["move"])],
+                                  "evals": [leg["history"][-1].get("eval")], "turn": leg["turn"],
                                   "revision": leg["revision"], "clocks_ms": leg["clocks_ms"],
                                   "turn_started_ms": leg["turn_started_ms"]}))
 
