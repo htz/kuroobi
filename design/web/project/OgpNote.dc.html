@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事のシェアの画像 (OGP)</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<script src="ds/kuroobiweb/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="{{lang}}" style="position: relative; width: 1200px; height: 630px; box-sizing: border-box; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--ff-web); --bg: #16191d; --panel: #1e2329; --card: #252b33; --border: #313943; --border-weak: #232932; --text: #e8ebee; --sub: #8b96a2; --accent: #4d9fff; --board: #77914e; --board-dark: #3f4f2c; --line: #3d5226; --grain: #33421d; --stone-shadow: rgba(0,0,0,.25)">
+<x-import component-from-global-scope="KuroobiWeb.BoardDefs"></x-import>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="40.00 230.00 800.00 420.00" style="position: absolute; left: 0px; top: 0px; width: 1200px; height: 630px; display: block">
+<g opacity="0.16">
+<rect x="40.00" y="230.00" width="800.00" height="420.00" fill="var(--board)"></rect>
+<rect x="40.00" y="230.00" width="800.00" height="420.00" fill="url(#kb-tatami)"></rect>
+<path d="M-60 220V660M40 220V660M140 220V660M240 220V660M340 220V660M440 220V660M540 220V660M640 220V660M740 220V660M840 220V660M940 220V660M30 40H850M30 140H850M30 240H850M30 340H850M30 440H850M30 540H850M30 640H850M30 740H850" stroke="var(--line)" stroke-width="2" fill="none"></path>
+</g>
+
+<g>
+<circle opacity="0.09" cx="390" cy="392" r="40" fill="var(--stone-shadow)"></circle>
+<circle opacity="0.09" cx="390" cy="390" r="40" fill="var(--stone-white)" stroke="var(--stone-white-edge)" stroke-width="2"></circle>
+<circle opacity="0.09" cx="490" cy="392" r="40" fill="var(--stone-shadow)"></circle>
+<circle opacity="0.09" cx="490" cy="390" r="40" fill="var(--stone-black)" stroke="var(--stone-black-edge)" stroke-width="2"></circle>
+<circle opacity="0.09" cx="390" cy="492" r="40" fill="var(--stone-shadow)"></circle>
+<circle opacity="0.09" cx="390" cy="490" r="40" fill="var(--stone-black)" stroke="var(--stone-black-edge)" stroke-width="2"></circle>
+<circle opacity="0.09" cx="490" cy="492" r="40" fill="var(--stone-shadow)"></circle>
+<circle opacity="0.09" cx="490" cy="490" r="40" fill="var(--stone-white)" stroke="var(--stone-white-edge)" stroke-width="2"></circle>
+</g>
+
+</svg>
+<sc-if value="{{is_search}}" hint-placeholder-val="{{true}}">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" style="position: absolute; left: 510px; top: 52px; width: 180px; height: 150px; color: var(--accent)"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M120 20L40 95"></path><path d="M40 95L18 175"></path><path d="M40 95L62 175"></path><path d="M120 20L120 95"></path><path d="M120 95L98 175"></path><path d="M120 95L142 175"></path><path d="M120 20L200 95"></path><path d="M200 95L178 175"></path><path d="M200 95L222 175"></path><circle cx="120" cy="20" r="9" fill="var(--bg)"></circle><circle cx="40" cy="95" r="9" fill="var(--bg)"></circle><circle cx="18" cy="175" r="9" fill="var(--bg)"></circle><circle cx="62" cy="175" r="9" fill="var(--bg)"></circle><circle cx="120" cy="95" r="9" fill="var(--bg)"></circle><circle cx="98" cy="175" r="9" fill="var(--bg)"></circle><circle cx="142" cy="175" r="9" fill="var(--bg)"></circle><circle cx="200" cy="95" r="9" fill="var(--bg)"></circle><circle cx="178" cy="175" r="9" fill="var(--bg)"></circle><circle cx="222" cy="175" r="9" fill="var(--bg)"></circle></g></svg>
+</sc-if>
+<sc-if value="{{is_eval}}" hint-placeholder-val="{{false}}">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" style="position: absolute; left: 510px; top: 52px; width: 180px; height: 150px; color: var(--accent)"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 185H230M10 15V185"></path><path d="M10 150L45 120L80 135L115 80L150 95L185 45L230 60"></path><circle cx="10" cy="150" r="6" fill="var(--bg)"></circle><circle cx="45" cy="120" r="6" fill="var(--bg)"></circle><circle cx="80" cy="135" r="6" fill="var(--bg)"></circle><circle cx="115" cy="80" r="6" fill="var(--bg)"></circle><circle cx="150" cy="95" r="6" fill="var(--bg)"></circle><circle cx="185" cy="45" r="6" fill="var(--bg)"></circle><circle cx="230" cy="60" r="6" fill="var(--bg)"></circle></g></svg>
+</sc-if>
+<sc-if value="{{is_board}}" hint-placeholder-val="{{false}}">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" style="position: absolute; left: 510px; top: 52px; width: 180px; height: 150px; color: var(--accent)"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><rect x="26" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="54" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="78" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="102" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="126" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="26" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="30" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="50" y="54" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="78" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="102" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="126" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="50" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="74" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="74" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="74" y="54" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="74" y="78" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="74" y="102" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="74" y="126" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="74" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="74" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="98" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="98" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="98" y="54" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="98" y="78" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="98" y="102" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="98" y="126" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="98" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="98" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="122" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="122" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="122" y="54" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="122" y="78" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="122" y="102" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="122" y="126" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="122" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="122" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="146" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="146" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="146" y="54" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="146" y="78" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="146" y="102" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="146" y="126" width="16" height="16" rx="3" stroke-width="3" fill="currentColor"></rect><rect x="146" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="146" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="54" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="78" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="102" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="126" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="170" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="6" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="30" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="54" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="78" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="102" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="126" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="150" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect><rect x="194" y="174" width="16" height="16" rx="3" stroke-width="3" fill="none"></rect></g></svg>
+</sc-if>
+<sc-if value="{{is_book}}" hint-placeholder-val="{{false}}">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" style="position: absolute; left: 510px; top: 52px; width: 180px; height: 150px; color: var(--accent)"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M120 40C90 22 50 22 20 32V180C50 170 90 170 120 188C150 170 190 170 220 180V32C190 22 150 22 120 40Z"></path><path d="M120 40V188"></path><path d="M40 70C62 64 84 64 104 72M40 105C62 99 84 99 104 107M136 72C156 64 178 64 200 70M136 107C156 99 178 99 200 105"></path></g></svg>
+</sc-if>
+<sc-if value="{{is_web}}" hint-placeholder-val="{{false}}">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" style="position: absolute; left: 510px; top: 52px; width: 180px; height: 150px; color: var(--accent)"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><rect x="15" y="25" width="210" height="160" rx="10"></rect><path d="M15 60H225"></path><circle cx="38" cy="43" r="5" fill="currentColor"></circle><circle cx="56" cy="43" r="5" fill="currentColor"></circle><path d="M80 150L105 95L130 130L150 110L170 150"></path></g></svg>
+</sc-if>
+<svg role="img" aria-label="KUROOBI" xmlns="http://www.w3.org/2000/svg" viewBox="11.5 9.5 311 45" style="position: absolute; left: 492px; top: 548px; display: block; width: 216px; height: 31.25px"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 14 V50"></path><path d="M44 14 L20 32 L44 50"></path><path d="M65 14 V36 A14 14 0 0 0 93 36 V14"></path><path d="M114 50 V14 H127 A11 11 0 0 1 127 36 H114"></path><path d="M127 36 L138 50"></path><circle cx="177" cy="32" r="18"></circle><circle cx="234" cy="32" r="18" fill="currentColor"></circle><path d="M273 32 H288 A9 9 0 0 1 288 50 H273 V14 H288 A9 9 0 0 1 288 32 H273"></path><path d="M318 14 V50"></path></g></svg>
+<div style="position: absolute; left: 312px; top: 226px; width: 576px; height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; text-align: center">
+<div style="display: flex; flex-direction: column; align-items: center">
+<sc-for list="{{lines}}" as="l" hint-placeholder-count="2">
+<span style="display: block; white-space: nowrap; font-size: {{size}}; line-height: {{lineHeight}}; font-weight: 700; letter-spacing: {{tracking}}">{{l.text}}</span>
+</sc-for>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"title":{"editor":"text","default":"読みの​深さの​奇偶を​そろえる"},"tag":{"editor":"enum","options":["web","eval","search","board","book"],"default":"search"},"$preview":{"width":1200,"height":630}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // An article's share image: the title in the middle, the drawing for the article's first tag above it and the logo at the foot, over the
+    // site's board laid flat and faint, centred, with the starting position's stones. web/src/lib/ogp.ts draws it at build time as <article>/ogp.png.
+    // The drawing, the title (x 312-888) and the logo all sit in the middle 630px, so a square crop keeps them.
+    const lang = this.props.lang === 'en' ? 'en' : 'ja';
+    const title = String(this.props.title ?? '読みの​深さの​奇偶を​そろえる');
+    const tag = this.props.tag ?? 'search';
+
+    // Width of one character in em for Noto Sans JP 700. Measured by eye, so the column keeps 16px of slack.
+    const em = (c) => {
+      const k = c.codePointAt(0);
+      if (k >= 0x2e80) return 1;
+      if (c === ' ') return 0.25;
+      if ('iljI|'.includes(c)) return 0.28;
+      if ('ftr'.includes(c)) return 0.4;
+      if ('mwMW'.includes(c)) return 0.86;
+      if ('()[]'.includes(c)) return 0.34;
+      if ('.,:;'.includes(c)) return 0.27;
+      if (c === '-') return 0.36;
+      if (/[A-Z]/.test(c)) return 0.68;
+      if (/[0-9]/.test(c)) return 0.58;
+      if (/[a-z]/.test(c)) return 0.56;
+      return 0.6;
+    };
+    const width = (s) => [...s.trim()].reduce((a, c) => a + em(c), 0);
+
+    // Japanese breaks only at U+200B (between phrases); English at spaces too. A space stays with the phrase before it.
+    const segs = (lang === 'en' ? title.replace(/ +/g, ' ​') : title).split('​').filter((s) => s.length);
+
+    // Steps tried largest first: the first one at which the title fits the column in its line count wins.
+    const STEPS = [
+      { px: 80, lines: 2 },
+      { px: 68, lines: 2 },
+      { px: 56, lines: 3 },
+      { px: 48, lines: 3 },
+    ];
+    const COLUMN = 560;
+
+    // The fewest lines, then the most even split (narrowest widest line), so a title never ends on a lone word.
+    const split = (limit, maxLines) => {
+      let best = null;
+      const go = (i, acc) => {
+        if (i === segs.length) {
+          const widest = Math.max(...acc.map(width));
+          if (!best || acc.length < best.lines.length || (acc.length === best.lines.length && widest < best.widest)) best = { lines: acc.slice(), widest };
+          return;
+        }
+        if (acc.length === maxLines) return;
+        let line = '';
+        for (let j = i; j < segs.length; j++) {
+          line += segs[j];
+          if (width(line) > limit) break;
+          acc.push(line);
+          go(j + 1, acc);
+          acc.pop();
+        }
+      };
+      go(0, []);
+      return best;
+    };
+
+    let pick = null;
+    for (const s of STEPS) {
+      const r = split(COLUMN / s.px, s.lines);
+      if (r) { pick = { px: s.px, lines: r.lines }; break; }
+    }
+    // Too long even at the smallest step: the generator refuses it; the board shows it one phrase a line so it is seen.
+    if (!pick) pick = { px: 48, lines: segs };
+
+    return {
+      lang,
+      is_search: tag === 'search',
+      is_eval: tag === 'eval',
+      is_board: tag === 'board',
+      is_book: tag === 'book',
+      is_web: tag === 'web',
+      lines: pick.lines.map((t) => ({ text: t.trim() })),
+      size: pick.px + 'px',
+      lineHeight: lang === 'en' ? '1.12' : '1.25',
+      tracking: lang === 'en' ? '-0.01em' : '0',
+    };
+  }
+}
+</script>
+</body>
+</html>

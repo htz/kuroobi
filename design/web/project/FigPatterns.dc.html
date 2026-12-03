@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · パターンの図</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="figure.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-legend"><span><i class="fg-key"></i>代表の向き</span><span><i class="fg-key" style="background: color-mix(in srgb, var(--accent) 32%, var(--bg))"></i>残りの向き</span></div>
+<div class="fg-masks">
+<sc-for list="{{masks}}" as="m" hint-placeholder-count="9">
+<div>
+<div class="fg-mask-name">{{m.name}}</div>
+<div class="fg-mask"><sc-for list="{{m.cells}}" as="c" hint-placeholder-count="64"><i class="{{c}}"></i></sc-for></div>
+<div class="fg-mask-size">{{m.size}}</div>
+</div>
+</sc-for>
+</div>
+</div>
+<figcaption><b>図 1</b>NNUE の入力パターン (9 形、向きを含めて 32 個)</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":940}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // 8 rows of 8, the top row first; 2 = the shape as drawn, 1 = its other orientations (from the wiki's nnue-patterns.svg)
+    const M = [
+      ['内側 2×4', '8 マス × 4 向き', '..........2222...122221..11..11..11..11..111111...1111..........'],
+      ['大対角', '8 マス × 2 向き', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
+      ['中央 2×4 (横)', '8 マス × 1 向き', '..........................2222....2222..........................'],
+      ['中央 2×4 (縦)', '8 マス × 1 向き', '...................22......22......22......22...................'],
+      ['辺', '8 マス × 4 向き', '222222221......11......11......11......11......11......111111111'],
+      ['辺 2×4', '8 マス × 8 向き', '.222211.1222211111....1111....1111....1111....1111111111.111111.'],
+      ['隅 3×3', '9 マス × 4 向き', '222..111222..111222..111................111..111111..111111..111'],
+      ['中央寄り 3×3', '9 マス × 4 向き', '.........222111..222111..222111..111111..111111..111111.........'],
+      ['対角 7', '7 マス × 4 向き', '.2....1.1.2..1.1.1.21.1...1121....1112...1.11.2.1.1..1.2.1....1.'],
+    ];
+    const masks = M.map(([name, size, s]) => ({ name, size, cells: s.split('').map((ch) => (ch === '2' ? 'm2' : ch === '1' ? 'm1' : '')) }));
+    return { masks };
+  }
+}
+</script>
+</body>
+</html>

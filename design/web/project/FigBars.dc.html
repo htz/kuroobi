@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · 横棒</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="figure.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-bars">
+<sc-for list="{{cuts}}" as="r" hint-placeholder-count="5">
+<div class="fg-bar-label">{{r.label}}</div>
+<div class="fg-bar-track"><i class="fg-bar" style="{{r.bar}}"></i></div>
+<div class="fg-bar-val">{{r.val}}</div>
+</sc-for>
+</div>
+</div>
+<figcaption><b>図 1</b>終盤の並べ替え施策のノード削減</figcaption>
+</figure>
+
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-bars">
+<i class="fg-sp"></i><div class="fg-band-label"><span style="left: 12%">ノイズ帯 ±0.2 段</span></div><i class="fg-sp"></i>
+<sc-for list="{{methods}}" as="r" hint-placeholder-count="4">
+<div class="fg-bar-label">{{r.label}}</div>
+<div class="fg-bar-track"><i class="fg-band" style="left: 12%; width: 16%"></i><i class="fg-zero" style="left: 20%"></i><i class="{{r.cls}}" style="{{r.bar}}"></i></div>
+<div class="{{r.valCls}}">{{r.val}}</div>
+</sc-for>
+</div>
+</div>
+<figcaption><b>図 2</b>方式ごとの到達深さの差 (持ち時間制)</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":880}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // Simple bars start at 0 and fill the track at the largest value; diverging ones run from -0.5 to +2.0 段
+    const max = 25;
+    const cuts = [
+      ['評価ソート + 先読み', 25], ['静的 片側評価', 6], ['潜在モビリティ', 5.9], ['葉のモビリティ', 1.8], ['奇数象限', 1.2],
+    ].map(([label, v]) => ({ label, val: v + '%', bar: 'left: 0; width: ' + (v / max * 100) + '%' }));
+    const lo = -0.5, hi = 2.0, at = (v) => (v - lo) / (hi - lo) * 100;
+    const methods = [
+      ['(1) 予測手 1 本', 1.57, true], ['(2) 全合法手', -0.18, false], ['(4) 混合', 0.18, false], ['対照 (先読みなし)', 0.20, false],
+    ].map(([label, v, lead]) => ({
+      label,
+      val: (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' 段',
+      cls: lead ? 'fg-bar' : 'fg-bar fg-quiet',
+      valCls: lead ? 'fg-bar-val' : 'fg-bar-val fg-quiet',
+      bar: 'left: ' + Math.min(at(0), at(v)) + '%; width: ' + Math.abs(at(v) - at(0)) + '%',
+    }));
+    return { cuts, methods };
+  }
+}
+</script>
+</body>
+</html>

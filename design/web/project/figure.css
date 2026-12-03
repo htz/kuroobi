@@ -1,0 +1,211 @@
+/* Figures in a note: the canvas's draft of what the web design system will add (.fg-*). */
+
+/* Frame: the article's code and table frames (1px border, 12px corners), the caption in a foot bar. */
+.fg { margin: 8px 0 32px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.fg-body { padding: 24px 20px; overflow-x: auto; }
+.fg figcaption, .fg-cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--panel); font-size: var(--t-meta); line-height: 1.6; color: var(--sub); }
+.fg-cap b { color: var(--text); font-weight: 500; }
+@media (max-width: 560px) { .fg-body { padding: 20px 16px; } }
+
+/* Shared text */
+.fg-meta { font-size: var(--t-meta); line-height: 1.5; color: var(--sub); }
+.fg-num { font-family: var(--ff-code); font-variant-numeric: tabular-nums; }
+.fg-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 16px; font-size: var(--t-meta); color: var(--sub); }
+.fg-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.fg-key { width: 14px; height: 10px; border-radius: 2px; background: var(--accent); }
+.fg-key-line { position: relative; width: 22px; height: 0; border-top: 2.5px solid var(--accent); }
+.fg-key-line::after { content: ''; position: absolute; left: 6px; top: -5.75px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.fg-key-line.fg-quiet { border-top: 2px dashed var(--sub); }
+.fg-key-line.fg-quiet::after { top: -5.5px; background: var(--bg); box-shadow: inset 0 0 0 2px var(--sub); }
+.fg-key-quiet { background: color-mix(in srgb, var(--sub) 45%, transparent); }
+
+/* ---- Flow (A) ---- */
+/* Wide: three columns, the main line down the first (its centre), branches to the right through a labelled
+   connector into the third. Phone: one column, the main line 27px from the left, a branch on its own row under
+   its node: line | connector | node. Parallel parts use the first and third columns (two columns on a phone). */
+.fg-flow { --c2: 148px; display: flex; flex-direction: column; }
+.fg-flow.fg-narrow { max-width: 360px; margin: 0 auto; }
+.fg-step, .fg-par { display: grid; grid-template-columns: minmax(0, 1fr) var(--c2) minmax(0, 1fr); align-items: center; }
+.fg-flow.fg-narrow .fg-step { grid-template-columns: minmax(0, 1fr); }
+.fg-step > .fg-node, .fg-step > .fg-down, .fg-step > .fg-tee { grid-column: 1; }
+.fg-step > .fg-right { grid-column: 2; }
+.fg-step > :nth-child(3) { grid-column: 3; }
+
+/* Nodes: card ground, 8px corners, t-small; a decision is a pill; roles tint the ground and colour the edge */
+.fg-node { position: relative; z-index: 1; box-sizing: border-box; min-width: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: var(--t-small); line-height: 1.5; color: var(--text); text-align: center; }
+.fg-node small { display: block; font-size: var(--t-meta); color: var(--sub); }
+.fg-node code { font-family: var(--ff-code); font-size: var(--t-meta); }
+.fg-dec { border-radius: 22px; padding: 10px 20px; border-color: var(--sub); background: var(--panel); }
+.fg-main { border: 1.5px solid var(--accent); }
+.fg-ok { border: 1.5px solid var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--card)); }
+.fg-bad { border: 1.5px solid var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--card)); }
+.fg-approx { border: 1.5px solid var(--gold); background: color-mix(in srgb, var(--gold) 14%, var(--card)); }
+.fg-fixed { border: 1px dashed var(--sub); background: transparent; }
+.fg-ref { border: 1px dashed var(--sub); background: transparent; font-family: var(--ff-code); font-size: var(--t-meta); padding: 6px 10px; }
+.fg-val { display: block; font-family: var(--ff-code); font-size: var(--t-body); font-weight: 700; }
+.fg-ok .fg-val { color: var(--ok); } .fg-bad .fg-val { color: var(--bad); } .fg-main .fg-val { color: var(--accent); }
+
+/* Down: 1.5px sub line with an 8px head; the label right of the line */
+.fg-down { position: relative; display: flex; align-items: center; min-height: 32px; padding: 4px 0 4px calc(50% + 12px); box-sizing: border-box; font-size: var(--t-meta); line-height: 1.4; color: var(--sub); }
+.fg-down::before { content: ''; position: absolute; left: calc(50% - .75px); top: 0; bottom: 5px; border-left: 1.5px solid var(--sub); }
+.fg-down::after { content: ''; position: absolute; left: calc(50% - 5px); bottom: 0; border: 5px solid transparent; border-top: 6px solid var(--sub); border-bottom: 0; }
+.fg-dash::before { border-left-style: dashed !important; border-top-style: dashed !important; }
+
+/* The main line passing a branch row with no node of its own */
+.fg-tee { position: relative; align-self: stretch; min-height: 44px; }
+.fg-tee::before { content: ''; position: absolute; left: calc(50% - .75px); top: 0; bottom: 0; border-left: 1.5px solid var(--sub); }
+.fg-tee.fg-end::before { bottom: 50%; }
+.fg-tee::after { content: ''; position: absolute; left: 50%; right: 0; top: calc(50% - .75px); border-top: 1.5px solid var(--sub); }
+.fg-step.fg-gap { margin-top: 8px; }
+
+/* Right: the branch connector, label over the line; fg-back points back into the main line (a side input) */
+.fg-right { position: relative; align-self: stretch; display: flex; align-items: flex-end; justify-content: center; min-height: 44px; padding: 0 10px; align-items: center; box-sizing: border-box; font-size: var(--t-meta); line-height: 1.3; color: var(--sub); text-align: center; }
+.fg-right span { position: relative; top: -12px; white-space: nowrap; }
+.fg-step > .fg-tee ~ .fg-node { margin-top: 8px; }
+.fg-right code { font-family: var(--ff-code); font-size: var(--t-meta); }
+.fg-right::before { content: ''; position: absolute; left: 0; right: 5px; top: calc(50% - .75px); border-top: 1.5px solid var(--sub); }
+.fg-right::after { content: ''; position: absolute; right: 0; top: calc(50% - 5px); border: 5px solid transparent; border-left: 6px solid var(--sub); border-right: 0; }
+.fg-right.fg-back::before { left: 5px; right: 0; }
+.fg-right.fg-back::after { right: auto; left: 0; border-left: 0; border-right: 6px solid var(--sub); }
+
+/* Parallel: a split from the main line to the third column, and a join back */
+.fg-split, .fg-merge { position: relative; height: 16px; }
+.fg-split::before, .fg-merge::before { content: ''; position: absolute; left: calc((100% - var(--c2)) / 4); right: calc((100% - var(--c2)) / 4); border: 1.5px solid var(--sub); height: 100%; box-sizing: border-box; }
+.fg-split::before { top: 0; border-bottom: 0; border-radius: 6px 6px 0 0; }
+.fg-merge::before { bottom: 0; border-top: 0; border-radius: 0 0 6px 6px; }
+.fg-par > .fg-col:first-child { grid-column: 1; }
+.fg-par > .fg-col:last-child { grid-column: 3; }
+.fg-par { align-items: stretch; }
+.fg-col { display: flex; flex-direction: column; min-width: 0; }
+.fg-col::after { content: ''; flex: 1 0 0; margin-left: calc(50% - .75px); border-left: 1.5px solid var(--sub); }
+
+@media (max-width: 560px) {
+  .fg-flow { --sp: 27px; }
+  .fg-step { grid-template-columns: 28px max-content minmax(0, 1fr); }
+  .fg-step > .fg-node, .fg-step > .fg-down { grid-column: 1 / -1; }
+  .fg-step > .fg-node + .fg-right { grid-row: 2; }
+  .fg-step > .fg-node:nth-child(3) { grid-column: 3; }
+  .fg-step > .fg-node + .fg-right + * { grid-row: 2; margin: 8px 0; }
+  .fg-step > .fg-right { min-width: 56px; padding: 0 12px 0 8px; }
+  .fg-step > .fg-right::before { left: -1px; }
+  .fg-step:has(> .fg-node + .fg-right)::before { content: ''; grid-column: 1; grid-row: 2; align-self: start; height: 50%; margin-left: calc(var(--sp) - .75px); border-left: 1.5px solid var(--sub); }
+  .fg-step.fg-cont:has(> .fg-node + .fg-right)::before { align-self: stretch; height: auto; }
+  .fg-step > .fg-tee { grid-column: 1; }
+  .fg-tee::before { left: calc(var(--sp) - .75px); }
+  .fg-tee::after { left: var(--sp); }
+  .fg-down { padding-left: calc(var(--sp) + 14px); }
+  .fg-down::before { left: calc(var(--sp) - .75px); }
+  .fg-down::after { left: calc(var(--sp) - 5px); }
+  .fg-par { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+  .fg-par > .fg-col:last-child { grid-column: 2; }
+  .fg-col::after { margin-left: calc(var(--sp) - .75px); }
+  .fg-split::before, .fg-merge::before { left: var(--sp); right: calc(50% - 8px - var(--sp)); }
+}
+
+/* ---- Lanes (B) ---- */
+.fg-lanes { display: flex; flex-direction: column; gap: 20px; }
+.fg-lane-head { margin-bottom: 10px; font-size: var(--t-small); font-weight: 700; }
+.fg-lane-head small { margin-left: 8px; font-size: var(--t-meta); font-weight: 400; color: var(--sub); }
+.fg-lane { display: flex; align-items: stretch; }
+.fg-lane > .fg-node { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.fg-to { position: relative; flex: 0 0 28px; }
+.fg-to::before { content: ''; position: absolute; left: 3px; right: 7px; top: 50%; border-top: 1.5px solid var(--sub); }
+.fg-to::after { content: ''; position: absolute; right: 2px; top: calc(50% - 4.25px); border: 5px solid transparent; border-left: 6px solid var(--sub); border-right: 0; }
+.fg-to.fg-strong::before { border-top: 3px solid var(--ok); top: calc(50% - 0.75px); }
+.fg-to.fg-strong::after { border-left-color: var(--ok); }
+.fg-lane-note { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: var(--t-meta); color: var(--sub); }
+.fg-lane-note .fg-to { flex-basis: 28px; height: 12px; }
+
+/* Sequence: participants as columns, dashed lifelines, one row per message */
+.fg-seq { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fg-seq-who { position: relative; z-index: 1; margin: 0 6px 8px; padding: 8px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: var(--t-small); line-height: 1.4; text-align: center; }
+.fg-seq-life { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--border); }
+.fg-seq-msg { position: relative; grid-column: 1 / -1; min-height: 52px; }
+.fg-seq-msg span { position: absolute; top: 6px; font-size: var(--t-meta); line-height: 1.4; color: var(--text); }
+.fg-seq-msg span code { font-family: var(--ff-code); font-size: var(--t-meta); }
+.fg-seq-msg i { position: absolute; bottom: 10px; height: 0; border-top: 1.5px solid var(--sub); }
+.fg-seq-msg i::after { content: ''; position: absolute; top: -5.75px; border: 5px solid transparent; }
+.fg-seq-msg i.fg-r::after { right: -1px; border-left: 6px solid var(--sub); border-right: 0; }
+.fg-seq-msg i.fg-l::after { left: -1px; border-right: 6px solid var(--sub); border-left: 0; }
+.fg-seq-msg i.fg-seq-self { bottom: 4px; width: 28px; height: 18px; border: 1.5px solid var(--sub); border-left: 0; border-radius: 0 8px 8px 0; }
+.fg-seq-msg i.fg-seq-self::after { left: -1px; top: auto; bottom: -5.75px; border-right: 6px solid var(--sub); border-left: 0; }
+.fg-seq-note { position: relative; z-index: 1; grid-column: 3; margin: 4px 6px 4px; padding: 6px 8px; border: 1px solid var(--gold); border-radius: 6px; background: color-mix(in srgb, var(--gold) 14%, var(--card)); font-size: var(--t-meta); line-height: 1.4; text-align: center; }
+
+/* ---- Bars (C): label | bar | value, each in its own column; on a phone the label goes over its bar ---- */
+.fg-bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 12px 12px; align-items: center; }
+.fg-bar-label { font-size: var(--t-small); line-height: 1.4; }
+.fg-bar-track { position: relative; height: 18px; }
+.fg-bar { position: absolute; top: 0; height: 18px; border-radius: 3px; background: var(--accent); }
+.fg-bar.fg-quiet { background: color-mix(in srgb, var(--sub) 45%, transparent); }
+.fg-bar-val { font-family: var(--ff-code); font-size: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.fg-bar-val.fg-quiet { color: var(--sub); }
+/* Diverging: a zero line through all rows and a shaded band for the noise */
+.fg-zero { position: absolute; top: -8px; bottom: -8px; border-left: 1.5px solid var(--sub); }
+.fg-band { position: absolute; top: -8px; bottom: -8px; background: var(--track); }
+.fg-band-label { grid-column: 2; position: relative; height: 18px; font-size: var(--t-meta); line-height: 18px; color: var(--sub); }
+.fg-band-label span { position: absolute; white-space: nowrap; }
+@media (max-width: 560px) {
+  .fg-bars { grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 12px; }
+  .fg-bar-label, .fg-band-label { grid-column: 1 / -1; }
+  .fg-bar-label { margin-top: 8px; }
+  .fg-bars > .fg-sp { display: none; }
+  .fg-band-label { margin-right: calc(var(--val-w, 72px) + 12px); }
+}
+
+/* ---- Axis charts (D): plot in screen pixels, y ticks left, x labels under ---- */
+.fg-axis { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; }
+.fg-y { position: relative; width: 28px; height: var(--h, 220px); font-family: var(--ff-code); font-size: var(--t-meta); color: var(--sub); text-align: right; }
+.fg-y span { position: absolute; right: 0; transform: translateY(50%); line-height: 1; }
+.fg-plot { position: relative; height: var(--h, 220px); border-bottom: 1px solid var(--sub); }
+.fg-grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--border-weak); }
+.fg-cols { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: var(--gap, 6px); padding: 0 4px; }
+.fg-cols > div { position: relative; flex: 1 1 0; min-width: 0; display: flex; justify-content: center; align-items: flex-end; height: 100%; }
+.fg-cols b { display: block; width: 100%; max-width: 48px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.fg-cols b.fg-quiet { background: color-mix(in srgb, var(--sub) 45%, transparent); }
+.fg-cols em { position: absolute; font-style: normal; font-family: var(--ff-code); font-size: var(--t-meta); color: var(--text); padding-bottom: 4px; white-space: nowrap; }
+.fg-x { grid-column: 2; display: flex; gap: var(--gap, 6px); padding: 6px 4px 0; font-family: var(--ff-code); font-size: var(--t-meta); color: var(--sub); }
+.fg-x span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; }
+.fg-x-title { grid-column: 2; padding-top: 4px; font-size: var(--t-meta); color: var(--sub); text-align: center; }
+.fg-y-title { grid-column: 1 / -1; margin-bottom: 10px; font-size: var(--t-meta); color: var(--sub); }
+.fg-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fg-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); }
+.fg-dot.fg-quiet { background: var(--bg); box-shadow: inset 0 0 0 2px var(--sub); }
+.fg-pt { position: absolute; transform: translate(-50%, calc(-100% - 8px)); font-family: var(--ff-code); font-size: var(--t-meta); line-height: 1; white-space: nowrap; color: var(--text); padding: 1px 2px; background: var(--bg); }
+.fg-pt-down { transform: translate(-50%, 9px); color: var(--sub); }
+@media (max-width: 560px) {
+  .fg-x.fg-thin span:nth-child(even) { visibility: hidden; }
+  .fg-cols em.fg-wide { display: none; }
+}
+
+/* ---- Board (E): the site's board colours, square text in the dark mark ink ---- */
+.fg-boardfig { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 32px; }
+.fg-board-wrap { display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: 20px auto; width: min(340px, 100%); flex: none; }
+.fg-files, .fg-ranks { display: grid; font-family: var(--ff-code); font-size: var(--t-meta); color: var(--sub); text-align: center; }
+.fg-files { grid-column: 2; grid-template-columns: repeat(8, minmax(0, 1fr)); align-items: center; }
+.fg-ranks { grid-row: 2; grid-template-rows: repeat(8, minmax(0, 1fr)); align-items: center; }
+.fg-board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); aspect-ratio: 1 / 1; padding: 2px; gap: 1px; background: var(--line); border-radius: 4px; }
+.fg-sq { position: relative; display: flex; align-items: center; justify-content: center; background: var(--board); font-family: var(--ff-code); font-size: var(--t-meta); color: var(--mark-w-text); }
+.fg-sq.fg-hi { box-shadow: inset 0 0 0 2.5px var(--accent); }
+.fg-sq.fg-dim { background: color-mix(in srgb, var(--board) 55%, var(--bg)); color: transparent; }
+.fg-stone { width: 78%; aspect-ratio: 1 / 1; border-radius: 50%; }
+.fg-stone.b { background: var(--stone-black); box-shadow: inset 0 0 0 1px var(--stone-black-edge); }
+.fg-stone.w { background: var(--stone-white); box-shadow: inset 0 0 0 1px var(--stone-white-edge); }
+.fg-kv { flex: 1 1 240px; min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; align-content: center; font-size: var(--t-small); line-height: 1.5; }
+.fg-kv dt { color: var(--sub); }
+.fg-kv dd { margin: 0; font-family: var(--ff-code); overflow-wrap: anywhere; }
+.fg-kv dd.fg-plain { font-family: var(--ff-web); }
+
+/* ---- Patterns (F): small masks; dark = the shape as drawn, light = its other orientations ---- */
+.fg-masks { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 20px 16px; }
+.fg-mask-name { font-size: var(--t-small); font-weight: 500; line-height: 1.4; }
+.fg-mask-size { white-space: nowrap; font-size: var(--t-meta); color: var(--sub); }
+.fg-mask { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 1px; aspect-ratio: 1 / 1; margin: 6px 0; padding: 1px; background: var(--border); border-radius: 3px; }
+.fg-mask i { background: var(--bg); }
+.fg-mask i.m1 { background: color-mix(in srgb, var(--accent) 32%, var(--bg)); }
+.fg-mask i.m2 { background: var(--accent); }
+@media (max-width: 560px) { .fg-masks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; } }
+
+/* Code inside a figure is plain mono text, not the article's inline code chip */
+.na-body .fg code { font-variant-ligatures: none; padding: 0; border: 0; border-radius: 0; background: none; font-family: var(--ff-code); font-size: var(--t-meta); }
+.na-body .fg code:empty { display: none; }
+.fg i { font-style: normal; }

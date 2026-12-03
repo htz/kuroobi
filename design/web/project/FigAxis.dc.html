@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · 軸のあるグラフ</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="figure.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-axis" style="--h: 200px; --gap: 4px">
+<div class="fg-y-title">割合 (%)</div>
+<div class="fg-y"><sc-for list="{{hist.ticks}}" as="t" hint-placeholder-count="3"><span style="{{t.pos}}">{{t.label}}</span></sc-for></div>
+<div class="fg-plot">
+<sc-for list="{{hist.ticks}}" as="t" hint-placeholder-count="3"><i class="fg-grid" style="{{t.pos}}"></i></sc-for>
+<div class="fg-cols" style="gap: 4px">
+<sc-for list="{{hist.bars}}" as="b" hint-placeholder-count="16"><div><b style="{{b.h}}"></b><sc-if value="{{b.peak}}" hint-placeholder-val="{{false}}"><em style="{{b.top}}">{{b.val}}</em></sc-if></div></sc-for>
+</div>
+</div>
+<div class="fg-x fg-thin" style="gap: 4px"><sc-for list="{{hist.bars}}" as="b" hint-placeholder-count="16"><span>{{b.x}}</span></sc-for></div>
+<div class="fg-x-title">葉の空きマス数</div>
+</div>
+</div>
+<figcaption><b>図 1</b>葉で評価した局面の空きマス数 (持ち時間 1 分)</figcaption>
+</figure>
+
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-legend"><span><i class="fg-key-line"></i>奇偶をそろえた</span><span><i class="fg-key-line fg-quiet"></i>奇偶が混ざる</span></div>
+<div class="fg-axis" style="--h: 220px">
+<div class="fg-y-title">読み終えた深さ</div>
+<div class="fg-y"><sc-for list="{{depth.ticks}}" as="t" hint-placeholder-count="5"><span style="{{t.pos}}">{{t.label}}</span></sc-for></div>
+<div class="fg-plot">
+<sc-for list="{{depth.ticks}}" as="t" hint-placeholder-count="5"><i class="fg-grid" style="{{t.pos}}"></i></sc-for>
+<svg class="fg-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+<polyline points="{{depth.mixed}}" fill="none" stroke="var(--sub)" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"></polyline>
+<polyline points="{{depth.even}}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"></polyline>
+</svg>
+<sc-for list="{{depth.dots}}" as="d" hint-placeholder-count="8"><i class="{{d.cls}}" style="{{d.pos}}"></i><span class="{{d.labelCls}}" style="{{d.labelPos}}">{{d.val}}</span></sc-for>
+</div>
+<div class="fg-x"><sc-for list="{{depth.x}}" as="x" hint-placeholder-count="4"><span>{{x}}</span></sc-for></div>
+<div class="fg-x-title">根の空きマス数</div>
+</div>
+</div>
+<figcaption><b>図 2</b>同じ時間で読み終えた深さ</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":1170}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const ticks = (lo, hi, step) => {
+      const out = [];
+      for (let v = lo; v <= hi; v += step) out.push({ label: String(v), pos: 'bottom: ' + ((v - lo) / (hi - lo) * 100) + '%' });
+      return out;
+    };
+    // Histogram: bars start at 0; only the peak carries its value
+    const xs = [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34];
+    const vs = [2.7, 4.5, 6.2, 9.3, 12.0, 12.9, 11.4, 10.0, 8.6, 6.6, 5.3, 3.9, 2.7, 1.8, 1.1, 0.6];
+    const peak = Math.max(...vs);
+    const hist = {
+      ticks: ticks(0, 15, 5),
+      bars: xs.map((x, i) => ({ x: String(x), val: vs[i].toFixed(1), peak: vs[i] === peak,
+        h: 'height: ' + (vs[i] / 15 * 100) + '%', top: 'bottom: ' + (vs[i] / 15 * 100) + '%' })),
+    };
+    // Two series over an ordered axis: lines, so the axis may start above 0
+    const lo = 15, hi = 35, y = (v) => 100 - (v - lo) / (hi - lo) * 100, cx = (i) => 12.5 + i * 25;
+    const even = [32.3, 32.8, 26.0, 20.3], mixed = [31.6, 30.9, 23.1, 20.2];
+    const pts = (a) => a.map((v, i) => cx(i) + ',' + y(v)).join(' ');
+    const dots = [];
+    even.forEach((v, i) => dots.push({ cls: 'fg-dot', pos: 'left: ' + cx(i) + '%; top: ' + y(v) + '%', val: v.toFixed(1),
+      labelCls: 'fg-pt fg-pt-up', labelPos: 'left: ' + cx(i) + '%; top: ' + y(v) + '%' }));
+    mixed.forEach((v, i) => dots.push({ cls: 'fg-dot fg-quiet', pos: 'left: ' + cx(i) + '%; top: ' + y(v) + '%', val: v.toFixed(1),
+      labelCls: 'fg-pt fg-pt-down', labelPos: 'left: ' + cx(i) + '%; top: ' + y(v) + '%' }));
+    const depth = {
+      ticks: ticks(15, 35, 5),
+      even: pts(even), mixed: pts(mixed), dots,
+      x: ['50–45', '44–39', '38–33', '32–27'],
+    };
+    return { hist, depth };
+  }
+}
+</script>
+</body>
+</html>
