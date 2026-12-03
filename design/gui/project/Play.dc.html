@@ -54,7 +54,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <x-import component-from-global-scope="KuroobiUI.Button" variant="danger">投了</x-import>
 </sc-if>
 <sc-if value="{{liveWatch}}" hint-placeholder-val="{{false}}">
-<x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">観戦をやめる</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">観戦終了</x-import>
 </sc-if>
 <sc-if value="{{isFinished}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiUI.Button">棋譜</x-import>
@@ -75,7 +75,23 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <sc-for list="{{matchGroups}}" as="g" hint-placeholder-count="2">
 <div style="flex: none; height: var(--h-head); display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); padding: 0 var(--sp-3); font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap">{{g.title}}<span style="margin-left: auto; font-weight: 400; letter-spacing: 0">{{g.count}}</span></div>
 <sc-for list="{{g.items}}" as="m" hint-placeholder-count="6">
-<x-import component-from-global-scope="KuroobiUI.MatchRow" m="{{m.m}}" active="{{m.active}}" on-select="{{noop}}" on-close="{{noop}}"></x-import>
+<!-- MatchRow, drawn here with its new third line: the date and time the game started (month/day hours:minutes, this machine's zone), the same for one's own and watched games, in progress or over. A game in progress shows its latest evaluation under the format: the same value as the graph's last point (a synchro pair summed), from the first line's player; one decimal, colour by sign. Nothing until one is reported -->
+<div style="position: relative; border-bottom: 1px solid var(--border-weak); background: {{m.bg}}; box-shadow: {{m.ring}}">
+<button type="button" class="k-row" style="width: 100%; min-width: 0; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; padding: var(--sp-2) var(--sp-3); padding-right: {{m.padR}}; display: flex; align-items: center; gap: var(--sp-2)">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.3">
+<span style="display: flex; align-items: center; gap: var(--sp-0); min-width: 0"><span aria-hidden="true" style="flex: none; width: 3px; height: 14px; border-radius: 2px; background: {{m.a.tone}}"></span><span class="k-sel" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-5); font-weight: {{m.a.weight}}; color: {{m.a.color}}">{{m.m.black}}</span></span>
+<span style="display: flex; align-items: center; gap: var(--sp-0); min-width: 0"><span aria-hidden="true" style="flex: none; width: 3px; height: 14px; border-radius: 2px; background: {{m.b.tone}}"></span><span class="k-sel" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-5); font-weight: {{m.b.weight}}; color: {{m.b.color}}">{{m.m.white}}</span></span>
+<span style="padding-left: calc(3px + var(--sp-0)); font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap">{{m.when}}</span>
+</span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; line-height: 1.2">
+<span style="display: flex; align-items: center; gap: var(--sp-1)"><sc-if value="{{m.watched}}" hint-placeholder-val="{{false}}"><span style="display: grid; place-items: center; color: var(--sub)"><x-import component-from-global-scope="KuroobiUI.Icon" name="watch" size="{{13}}"></x-import></span></sc-if><x-import component-from-global-scope="KuroobiUI.Tag" tone="sub">{{m.m.kind}}</x-import></span>
+<sc-if value="{{m.diffText}}" hint-placeholder-val="{{false}}"><span style="font-size: var(--fs-5); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; color: {{m.a.tone}}">{{m.diffText}}</span></sc-if>
+<sc-if value="{{m.ev}}" hint-placeholder-val="{{false}}"><span style="font-size: var(--fs-5); font-variant-numeric: tabular-nums; white-space: nowrap; color: {{m.evColor}}">{{m.ev}}</span></sc-if>
+<sc-if value="{{m.adjourned}}" hint-placeholder-val="{{false}}"><x-import component-from-global-scope="KuroobiUI.Tag" tone="bad">中断</x-import></sc-if>
+</span>
+</button>
+<sc-if value="{{m.over}}" hint-placeholder-val="{{false}}"><span style="position: absolute; right: 4px; top: 4px"><x-import component-from-global-scope="KuroobiUI.IconButton" name="close" label="一覧から閉じる" size="{{14}}" on-click="{{noop}}"></x-import></span></sc-if>
+</div>
 </sc-for>
 </sc-for>
 </div>
@@ -116,7 +132,21 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 
 <!-- Eval: full width; for synchro, the sum of both boards -->
 <div style="flex: none; padding: var(--sp-2) var(--sp-4) var(--sp-2); border-top: 1px solid var(--border)">
-<x-import component-from-global-scope="KuroobiUI.EvalTrend" points="{{trend}}" plies="{{plies}}" height="{{trendH}}" title="{{trendTitle}}" split="{{split}}" names="{{trendNames}}"></x-import>
+<div style="position: relative">
+<x-import component-from-global-scope="KuroobiUI.EvalTrend" points="{{trend}}" plies="{{plies}}" height="{{trendH}}" title="{{trendTitle}}" split="{{splitX}}" names="{{trendNames}}"></x-import>
+<!-- Lines over the graph's chart (left 26px, right 30px, move n at n/plies of the width; chart from h-head + 10px, height trendH - 24px).
+     Split: the gold dashed line through the points of the first move the two games played differently, its move number above it.
+     Aligned: while in progress, the last move both games have reached (the slower game's move count), a --sub line; past it the graph is faded (not yet reported on the slower board) -->
+<sc-if value="{{splitX}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; pointer-events: none; top: calc(var(--h-head) + 1px); left: calc(26px + (100% - 56px) * {{splitX}} / {{plies}}); transform: translateX(-50%); font-size: var(--fs-7); line-height: 1; color: var(--gold); font-variant-numeric: tabular-nums">{{splitX}}</div>
+</sc-if>
+<sc-if value="{{alignX}}" hint-placeholder-val="{{false}}">
+<svg viewBox="0 0 {{plies}} {{trendH}}" preserveAspectRatio="none" style="position: absolute; pointer-events: none; top: var(--h-head); left: 26px; width: calc(100% - 56px); height: {{trendH}}px; overflow: visible"><path d="{{mineLine}}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="{{oppLine}}" fill="none" stroke="var(--text)" stroke-width="1" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><g opacity="0.4"><path d="{{mineHeld}}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="{{oppHeld}}" fill="none" stroke="var(--text)" stroke-width="1" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></g></svg>
+<sc-for list="{{dots}}" as="d" hint-placeholder-count="0"><div style="position: absolute; pointer-events: none; left: calc(26px + (100% - 56px) * {{d.x}} / {{plies}}); top: calc(var(--h-head) + {{d.y}}px); width: {{d.d}}px; height: {{d.d}}px; transform: translate(-50%, -50%); border-radius: 50%; box-sizing: border-box; background: {{d.bg}}; border: {{d.ring}}; opacity: {{d.op}}"></div></sc-for>
+<div style="position: absolute; pointer-events: none; top: calc(var(--h-head) + 10px); height: calc({{trendH}}px - 24px); left: calc(26px + (100% - 56px) * {{alignX}} / {{plies}}); border-left: 1.5px solid var(--sub)"></div>
+<div style="position: absolute; pointer-events: none; top: calc(var(--h-head) + 1px); left: calc(26px + (100% - 56px) * {{alignX}} / {{plies}}); transform: translateX(-50%); font-size: var(--fs-7); line-height: 1; color: var(--sub); font-variant-numeric: tabular-nums">{{alignX}}</div>
+</sc-if>
+</div>
 </div>
 </div>
 </div>
@@ -136,14 +166,14 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <div style="display: flex; gap: var(--sp-2); margin-top: var(--sp-2)">
 <sc-if value="{{empty.isIdle}}" hint-placeholder-val="{{true}}">
 <x-import component-from-global-scope="KuroobiUI.Button" variant="primary">対局を申し込む</x-import>
-<x-import component-from-global-scope="KuroobiUI.Button">ロビーで探す</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button">ロビーへ</x-import>
 </sc-if>
 <sc-if value="{{empty.isStored}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiUI.Button" variant="primary">再開</x-import>
-<x-import component-from-global-scope="KuroobiUI.Button">ロビーで見る</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button">ロビーへ</x-import>
 </sc-if>
 <sc-if value="{{empty.isWaiting}}" hint-placeholder-val="{{false}}">
-<x-import component-from-global-scope="KuroobiUI.Button" variant="primary">ロビーで見る</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" variant="primary">ロビーへ</x-import>
 <x-import component-from-global-scope="KuroobiUI.Button">取り消す</x-import>
 </sc-if>
 </div>
@@ -204,7 +234,7 @@ class Component extends DCLogic {
         state: pa + ' の手番 · ' + work, stateColor: 'var(--accent)',
       },
       {
-        face: '2 面目', score: '41 – 21', ply: '39 手目',
+        face: '2 面目', score: '40 – 21', ply: '38 手目',
         cells: P44, last: 6, legal: [], evals: {},
         top: { color: 'b', name: pb, rate: rb, meta: '評価値 +3.0 · 4 秒', clock: '2:47', active: true },
         bottom: { color: 'w', name: pa, rate: ra, meta: '評価値 -2.6 · 7 秒', clock: '2:58', active: false },
@@ -231,12 +261,35 @@ class Component extends DCLogic {
     // Synchro: every move, the sum of both boards (both lines have a point on every move). A single board alternates between two players, so every other move
     const trend = [];
     for (let x = 1; x <= (done ? 60 : 39); x++) {
-      const base = 1 + 3 * Math.sin(x / 8) + (x > 24 ? (x - 24) * 0.2 : 0);
+      const base = Math.min(7, 1 + 3 * Math.sin(x / 8) + (x > 24 ? (x - 24) * 0.2 : 0));
       const a = x % 2 === 1;
       trend.push(faces === 2
-        ? { x, mine: Math.round(base * 2) / 2, opp: Math.round((base - 1.2 + Math.sin(x)) * 2) / 2, mySecs: 2 + (x % 7) * 1.5, oppSecs: 1 + (x % 5) }
+        ? { x, mine: Math.round(base * 2) / 2, opp: Math.round((base - (x % 5 === 0 ? 1.5 : x % 7 === 0 ? -1 : 0)) * 2) / 2, mySecs: 2 + (x % 7) * 1.5, oppSecs: 1 + (x % 5) }
         : { x, mine: a ? Math.round(base) : null, opp: a ? null : Math.round(base - 1), mySecs: a ? 2 + (x % 7) * 1.5 : null, oppSecs: a ? null : 1 + (x % 5) });
     }
+    // The graph's lines and points as the design draws them, over EvalTrend's frame (EvalTrend gets the points without values,
+    // so it draws the axes and think-time bars only; every value here stays within ±8, its scale then).
+    // Both sides' points are the same size; where both values meet, a ring in the first player's colour holds the other's point.
+    // Past the aligned move (the slower board has not reported yet) everything is drawn the same, faded to 40%.
+    const graphOf = (pts, ax, H) => {
+      const y = (v) => (H - 14) / 2 - (v / 8) * ((H - 14) / 2 - 10);
+      const settled = (p) => ax == null || p.x <= ax;
+      const seg = (k, held) => pts.filter((p) => p[k] != null && (held ? ax != null && p.x >= ax : settled(p)))
+        .map((p, i) => (i ? 'L' : 'M') + p.x + ',' + y(p[k]).toFixed(1)).join('');
+      const dots = [];
+      for (const p of pts) {
+        const op = settled(p) ? 1 : 0.4;
+        if (p.mine != null && p.mine === p.opp) dots.push({ x: p.x, y: y(p.mine), d: 8, bg: 'var(--bg)', ring: '1.6px solid var(--accent)', op }, { x: p.x, y: y(p.opp), d: 4.4, bg: 'var(--text)', ring: '0', op });
+        else {
+          if (p.mine != null) dots.push({ x: p.x, y: y(p.mine), d: 4.4, bg: 'var(--accent)', ring: '0', op });
+          if (p.opp != null) dots.push({ x: p.x, y: y(p.opp), d: 4.4, bg: 'var(--text)', ring: '0', op });
+        }
+      }
+      return {
+        trend: pts.map((p) => ({ ...p, mine: null, opp: null })),
+        mineLine: seg('mine', false), oppLine: seg('opp', false), mineHeld: seg('mine', true), oppHeld: seg('opp', true), dots,
+      };
+    };
     const sq = ['f5','d6','c3','d3','c4','f4','f6','f3','e6','e7','d7','c6','c5','b5','b6','b4','a5','e3','g4','g3','h3','c7','e8','d8','c8','f8','b3','a4','g5','h5','g6','h6','f7','g8','c2','d2','e2','f2','b8'];
     const kifu = sq.map((move, i) => {
       const n = i + 1, b = n % 2 === 1;
@@ -258,8 +311,8 @@ class Component extends DCLogic {
       ...(() => {
         const c = this.props.confirm ?? 'none';
         const d = {
-          resign: ['投了しますか?', '負けになり、レートが動きます。相手の承諾は要りません。同期のときは 2 面とも投了します。', '投了する', 'danger'],
-          adjourn: ['中断しますか?', '棋譜と時計を残して中断します。あとでロビーの中断対局から再開できます。同期は 2 面とも中断します。', '中断する', 'primary'],
+          resign: ['投了しますか?', '負けになり、レートが動きます。相手の承諾は要りません。同期のときは 2 面とも投了します。', '投了', 'danger'],
+          adjourn: ['中断しますか?', '棋譜と時計を残して中断します。あとでロビーの中断対局から再開できます。同期は 2 面とも中断します。', '中断', 'primary'],
         }[c];
         return d ? { confirmOpen: true, confirmTitle: d[0], confirmBody: d[1], confirmOk: d[2], confirmDanger: d[3] === 'danger' } : { confirmOpen: false };
       })(),
@@ -284,30 +337,45 @@ class Component extends DCLogic {
       ...(() => {
         // After auto-play many finished games pile up: 8 in progress, 92 finished
         const live = [
-          { mine: true, live: !done, opponent: 'ymatioun', black: 'alice', white: 'ymatioun', kind: '同期・ランダム14手', result: done ? 'alice の勝ち +6' : undefined, ended: done ? 'finished' : undefined },
-          { mine: false, live: true, black: 'saio', white: 'Rhapsody', kind: '同期・ランダム14手' },
-          ...['viper 対 scorpion', 'fly 対 OO7', 'zebra 対 sunfish', 'edgar 対 Thor', 'keyano 対 nova', 'orion 対 vega'].map((t) => {
+          { mine: true, live: !done, opponent: 'ymatioun', black: 'alice', white: 'ymatioun', kind: '同期・ランダム14手', result: done ? 'alice の勝ち +6' : undefined, ended: done ? 'finished' : undefined, when: '12/02 21:40' },
+          { mine: false, live: true, black: 'saio', white: 'Rhapsody', kind: '同期・ランダム14手', when: '12/02 21:38' },
+          ...['viper 対 scorpion', 'fly 対 OO7', 'zebra 対 sunfish', 'edgar 対 Thor', 'keyano 対 nova', 'orion 対 vega'].map((t, i) => {
             const [b, w] = t.split(' 対 ');
-            return { mine: false, live: true, black: b, white: w, kind: '同期・ランダム14手' };
+            return { mine: false, live: true, black: b, white: w, kind: '同期・ランダム14手', when: '12/02 21:' + String(35 - i * 3).padStart(2, '0') };
           }),
         ];
         const over = Array.from({ length: 92 }, (_, i) => {
           const d = [6, -4, 12, 2, -8, 10, 0, 14][i % 8];
           const told = (a, b) => (d === 0 ? '引き分け' : (d > 0 ? a : b) + ' の勝ち +' + Math.abs(d));
+          const mins = 21 * 60 + 20 - i * 13;
+          const when = (mins >= 0 ? '12/02 ' : '12/01 ') + String(Math.floor(((mins % 1440) + 1440) % 1440 / 60)).padStart(2, '0') + ':' + String(((mins % 60) + 60) % 60).padStart(2, '0');
           return i % 5 === 3
-            ? { mine: false, live: false, black: 'ant', white: 'piglet', kind: '通常 (1局)', result: told('ant', 'piglet'), ended: 'finished' }
-            : { mine: true, live: false, opponent: 'ymatioun', black: 'alice', white: 'ymatioun', kind: '同期・ランダム14手', result: told('alice', 'ymatioun'), ended: i === 7 ? 'adjourned' : 'finished' };
+            ? { mine: false, live: false, black: 'ant', white: 'piglet', kind: '通常 (1局)', result: told('ant', 'piglet'), ended: 'finished', when }
+            : { mine: true, live: false, opponent: 'ymatioun', black: 'alice', white: 'ymatioun', kind: '同期・ランダム14手', result: told('alice', 'ymatioun'), ended: i === 7 ? 'adjourned' : 'finished', when };
         });
         const sel = self ? 0 : 1;
         const items = (xs, base) => xs.map((m, i) => ({ m, active: base + i === sel }));
         const liveItems = done ? live.slice(1) : live;
         const overItems = done ? [live[0], ...over] : over;
         // MatchRow's `m`: the disc difference from the first line's player, taken from the result text of the sample
+        const EV = ['+3.2', '−1.5', '+0.8', '−6.0', '0.0', '+12.4', '−2.2', undefined];
+        const evColor = (v) => (v == null || v === '0.0' ? 'var(--sub)' : v[0] === '+' ? 'var(--ok)' : 'var(--bad)');
         const item = (m, active) => {
           const fin = m.ended === 'finished';
+          const ev = m.live ? EV[live.indexOf(m)] : undefined;
           const won = fin ? /^(.+) の勝ち \+(\d+)$/.exec(m.result ?? '') : null;
-          return { active, m: { mine: m.mine, live: m.live, black: m.black, white: m.white, kind: m.kind, ended: m.ended,
-                                diff: !fin ? undefined : !won ? 0 : won[1] === m.black ? +won[2] : -won[2] } };
+          const d = !fin ? null : !won ? 0 : won[1] === m.black ? +won[2] : -won[2];
+          // Told per player, as MatchRow does: the winner green, the loser red, a draw grey
+          const side = (first) => {
+            const w = d != null && d !== 0 && (d > 0) === first;
+            return { tone: d == null ? 'transparent' : d === 0 ? 'var(--sub)' : w ? 'var(--ok)' : 'var(--bad)',
+                     weight: w ? 600 : 400, color: !m.live && !w ? 'var(--sub)' : 'var(--text)' };
+          };
+          return { active, ev, evColor: evColor(ev), when: m.when, over: !m.live, watched: !m.mine, adjourned: m.ended === 'adjourned',
+                   a: side(true), b: side(false), padR: m.live ? 'var(--sp-3)' : '32px',
+                   bg: active ? 'var(--card)' : 'transparent', ring: active ? 'inset 2px 0 0 var(--accent)' : 'none',
+                   diffText: d == null ? '' : d > 0 ? '+' + d : d < 0 ? '\u2212' + -d : '0',
+                   m: { mine: m.mine, live: m.live, black: m.black, white: m.white, kind: m.kind, ended: m.ended } };
         };
         return {
           matchGroups: [
@@ -321,7 +389,9 @@ class Component extends DCLogic {
       boardPx: '360px',
       faceOptions: [{ value: '1', label: '1 面目' }, { value: '2', label: '2 面目' }],
       kifu, kifuCur: 39,
-      trend, plies, trendH: 132, split: faces === 2 ? 21 : undefined,
+      plies, trendH: 132, splitX: faces === 2 ? 21 : undefined, ...graphOf(trend, faces === 2 && !done ? 38 : undefined, 132),
+      // Synchro in progress: board 2 is a move behind board 1
+      alignX: faces === 2 && !done ? 38 : undefined,
       trendNames: { mine: pa, opp: pb },
       trendTitle: '評価値 (' + pa + ' から見た値)',
     };

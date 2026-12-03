@@ -248,7 +248,7 @@ export function Results({ snap, onKifu }: {
                                  setHover(on ? (i < 0 ? null : i) : null);
                                }}
                                win={(r.my_diff ?? 0) > 0} draw={r.my_diff === 0} adjourned={r.my_diff == null}
-                               discs={r.my_diff ?? 0} when={whenShort(r.at)}
+                               discs={r.my_diff ?? 0} when={whenFull(r.at)}
                                note={gtypeLabel(baseType(r.base, r.raw))}
                                ending={endingOf(r, login)} boards={boardsOf(r, login)}
                                rating={hasRating ? r.my_rating : undefined}

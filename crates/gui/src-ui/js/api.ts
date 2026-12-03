@@ -155,6 +155,7 @@ export const fsApi = {
   refresh: (id: number) => call('fs_refresh', { id }),
   /** Reads the site's records of a disconnected bot's games since the last one kept. */
   sync: (id: number) => call('fs_sync', { id }),
+  readBots: () => call('fs_read_bots'),
   results: (id: number) => call<FsResult[]>('fs_results', { id }),
 };
 

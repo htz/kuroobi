@@ -39,7 +39,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <sc-if value="{{isRunning}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="KuroobiUI.Button" variant="primary">盤を開く</x-import></sc-if>
 <sc-if value="{{canJoin}}" hint-placeholder-val="{{false}}"><x-import component-from-global-scope="KuroobiUI.Button" variant="primary">参加</x-import></sc-if>
 <sc-if value="{{canWithdraw}}" hint-placeholder-val="{{false}}"><x-import component-from-global-scope="KuroobiUI.Button">辞退</x-import></sc-if>
-<x-import component-from-global-scope="KuroobiUI.Button">大会を作る</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button">大会を作成…</x-import>
 <x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">更新</x-import>
 </div>
 </x-import>
@@ -381,7 +381,7 @@ class Component extends DCLogic {
         h('span', { style: { flex: 1, minWidth: 0, fontSize: 'var(--fs-6)', lineHeight: 1.35, color: 'var(--bad)' } },
           dl === 'create-refused' ? '大会を作れませんでした (minutes to start must be between 0 and 30)' : ''),
         h(ui.Button, { size: 'field', variant: 'ghost' }, 'キャンセル'),
-        h(ui.Button, { size: 'field', variant: 'primary' }, '作る')) : null,
+        h(ui.Button, { size: 'field', variant: 'primary' }, '作成')) : null,
     };
     return {
       ...create,

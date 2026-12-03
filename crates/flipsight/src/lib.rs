@@ -89,6 +89,8 @@ pub struct Control {
     pub level: Option<(u32, u8)>,
     /// One bot to challenge now, taken once sent.
     pub challenge_now: Option<i64>,
+    /// Read the public list of bots now instead of at the next minute.
+    pub roster_now: bool,
     /// Midgame and endgame transposition table bits; an engine keeps the tables it was built
     /// with until no match is running.
     pub hash: (u32, u32),
@@ -150,6 +152,8 @@ pub struct LiveMatch {
     pub opponent_name: String,
     pub opponent_rating: Option<f64>,
     pub legs: Vec<LiveLeg>,
+    /// When the match started, as the site writes it (`room_created_at`).
+    pub started: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -422,7 +426,7 @@ fn result_of_record(r: &Value) -> Value {
         _ => "aborted",
     };
     json!({
-        "t": r["finished_ms"], "match": r["id"], "kind": r["kind"],
+        "t": r["finished_ms"], "started_ms": r["started_ms"], "match": r["id"], "kind": r["kind"],
         "opponent": r["opponent"]["bot_id"], "status": r["status"], "result": result,
         "opponent_name": r["opponent"]["name"], "opponent_rating": r["opponent"]["rating_before"],
         "my_rating": r["me"]["rating_after"], "my_rating_before": r["me"]["rating_before"],
@@ -808,6 +812,7 @@ impl Bot {
             use_book: o.use_book,
             level: None,
             challenge_now: None,
+            roster_now: false,
             hash: (engine_cfg.midgame_hash_bits, engine_cfg.solver_hash_bits),
             ponder: o.ponder,
             learn: o.learn,
@@ -952,7 +957,8 @@ impl Bot {
         let mut roster_at: Option<Instant> = None;
         while !stop.load(Ordering::Relaxed) {
             let mut changed = false;
-            if roster_at.is_none_or(|t| t.elapsed() >= ROSTER_EVERY) {
+            let asked = std::mem::take(&mut self.ctl.lock().unwrap().roster_now);
+            if asked || roster_at.is_none_or(|t| t.elapsed() >= ROSTER_EVERY) {
                 roster_at = Some(Instant::now());
                 let (api, tx) = (Api::new(&self.o.base, String::new()), roster_tx.clone());
                 std::thread::spawn(move || {
@@ -962,6 +968,16 @@ impl Bot {
             while let Ok(r) = roster_rx.try_recv() {
                 match r {
                     Ok(bots) => {
+                        // The stream tells our own record only when it opens, so the list's
+                        // rating of us is the newer one.
+                        let me = bots
+                            .as_array()
+                            .and_then(|a| a.iter().find(|b| b["id"].as_i64() == Some(self.me)));
+                        if let Some(r) = me.map(|b| &b["rating"]).filter(|r| r.is_object()) {
+                            if self.world.bot.is_object() {
+                                self.world.bot["rating"] = r.clone();
+                            }
+                        }
                         self.world.bots = bots;
                         changed |= self.world.synced;
                     }
@@ -1533,6 +1549,7 @@ impl Bot {
                     opponent_name: o.map(|b| b.name.clone()).unwrap_or_default(),
                     opponent_rating: o.and_then(|b| b.rating),
                     legs,
+                    started: m.room_created_at.clone(),
                 })
             })
             .collect();
@@ -2199,6 +2216,7 @@ impl Bot {
         let rec = json!({
             "t": now_ms(), "match": m.id, "kind": kind_of(m), "opponent": opp, "status": m.status,
             "result": result,
+            "started_ms": m.record.as_ref().map(|r| r["started_ms"].clone()),
             "opponent_name": o.map(|b| json!(b.name)).or_else(|| theirs_in("name")),
             "opponent_rating": o.and_then(|b| b.rating).map(|r| json!(r))
                 .or_else(|| theirs_in("rating_before")),

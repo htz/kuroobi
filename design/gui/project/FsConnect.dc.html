@@ -121,8 +121,8 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </div>
 <div style="display: flex; gap: var(--sp-2); margin-top: var(--sp-3)">
 <sc-if value="{{showGo}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="KuroobiUI.Button" variant="{{selGoVariant}}" disabled="{{selGoOff}}">{{selGo}}</x-import></sc-if>
-<x-import component-from-global-scope="KuroobiUI.Button" variant="{{tokenVariant}}">接続トークンを変える…</x-import>
-<span style="margin-left: auto"><x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">このボットを削除</x-import></span>
+<x-import component-from-global-scope="KuroobiUI.Button" variant="{{tokenVariant}}">トークン変更…</x-import>
+<span style="margin-left: auto"><x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">削除…</x-import></span>
 </div>
 <span style="font-size: var(--fs-6); color: {{msgColor}}; min-height: 1.5em">{{msg}}</span>
 </sc-if>
@@ -271,11 +271,11 @@ class Component extends DCLogic {
     const tokenErr = { 'token-other': 'ほかのボット (KUROOBI-x2) の接続トークンです', 'token-bad': 'この接続トークンは使えません' }[dlg] ?? '';
     return {
       yes: true, no: false, noop: () => {},
-      tokenDlg: dlg !== 'none', tokenTitle: sb.name + ' の接続トークンを変える', tokenErr, tokenBad: tokenErr !== '',
+      tokenDlg: dlg !== 'none', tokenTitle: sb.name + ' の接続トークンを変更', tokenErr, tokenBad: tokenErr !== '',
       tokenActions: h && ui ? h(window.React.Fragment, null,
         h('span', { style: { marginLeft: 'auto' } }),
         h(ui.Button, { size: 'field', variant: 'ghost' }, 'キャンセル'),
-        h(ui.Button, { size: 'field', variant: 'primary' }, '変える')) : null,
+        h(ui.Button, { size: 'field', variant: 'primary' }, '変更')) : null,
       navLocal: ui ? ui.navLocal() : [],
       ggsItems: ui ? ui.ggsNav(ggs ? 'online' : 'offline', ggsBusy ? { 'ggs-play': { count: 1 } } : {}).filter((it) => it.id !== 'ggs-standby') : [],
       ggsConn: ggs ? 'online' : 'offline',
@@ -303,7 +303,7 @@ class Component extends DCLogic {
       blocked: ggs,
       showSaved: !form,
       panelW: form ? 'var(--w-modal)' : 'var(--w-modal-wide)',
-      selGo: ggs ? 'GGS からログアウトして接続' : state === 'draining' ? '切断をやめる' : state === 'retry' ? '接続を切る' : offSel ? '接続' : '接続を切る',
+      selGo: ggs ? 'GGS からログアウトして接続' : state === 'draining' ? '切断取消' : state === 'retry' ? '切断' : offSel ? '接続' : '切断',
       selGoVariant: state === 'draining' ? 'secondary' : ggs || (offSel && state !== 'retry') ? 'primary' : 'danger',
       selGoOff: ggsBusy,
       // A refused token: the only way on is a new one, so that button takes the place of Connect

@@ -99,4 +99,13 @@ export function splitOf(legs: Leg[]): number | undefined {
   return undefined;
 }
 
+/** While the two games stand at different moves, the slower one's: the sum past it still holds that game's last value. */
+export function alignedOf(legs: (Leg & { active?: boolean })[]): number | undefined {
+  if (legs.length !== 2) return undefined;
+  const [a, b] = legs.map((l) => movesOf(l).length);
+  // A slower game that has already ended holds its final value, which is settled.
+  const slow = a < b ? legs[0] : legs[1];
+  return a === b || !slow.active ? undefined : Math.min(a, b);
+}
+
 export const pliesOf = (legs: Leg[]): number => Math.max(60, ...legs.map((l) => movesOf(l).length));

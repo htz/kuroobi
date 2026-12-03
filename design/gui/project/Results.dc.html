@@ -99,7 +99,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 150px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">2 面目</span>
 <span style="width: 60px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right">レート</span>
 <span style="width: 44px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; text-align: right">増減</span>
-<span style="width: 64px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right">日時</span>
+<span style="width: 88px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right">日時</span>
 </div>
 <div class="k-scroll" style="flex: 1; min-height: 0; display: flex; flex-direction: column">
 <sc-for list="{{rows}}" as="r" hint-placeholder-count="12">
@@ -113,7 +113,8 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 60px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--sub); font-size: var(--fs-6)">{{r.rating}}</span>
 <!-- What the game did to the rating: against the rated game before it, of the same type -->
 <span style="width: 44px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: {{r.deltaColor}}; font-size: var(--fs-6)">{{r.delta}}</span>
-<span style="width: 64px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--sub); font-size: var(--fs-6)">{{r.when}}</span>
+<!-- 日時: always month/day and the time the game started (whenFull), so every row reads the same; the chart axis below keeps the short form -->
+<span style="width: 88px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--sub); font-size: var(--fs-6)">{{r.when}}</span>
 </div>
 </sc-for>
 </div>
@@ -240,6 +241,9 @@ class Component extends DCLogic {
     const sgn = (d) => (d > 0 ? '+' + d : d < 0 ? '−' + -d : '0');
     const deltaOf = (i) => { if (games[i].r == null) return null; const p = games.slice(i + 1).find((x) => x.r != null); return p ? +(games[i].r - p.r).toFixed(1) : null; };
     const deltaText = (i) => { const d = deltaOf(i); return d == null ? '' : d > 0 ? '+' + d.toFixed(1) : d < 0 ? '−' + (-d).toFixed(1) : '0.0'; };
+    // Date-only samples get a time, newest first within each day, as the list is sorted
+    const perDay = {};
+    const clockOf = (d) => { const k = (perDay[d] = (perDay[d] ?? -1) + 1); const m = 23 * 60 + 10 - k * 47; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
     const rows = games.map((g, i) => ({
       opp: g.opp, note: g.kind,
       tag: g.d == null ? '中' : g.d > 0 ? '勝' : g.d < 0 ? '負' : '分',
@@ -249,7 +253,7 @@ class Component extends DCLogic {
       b1: g.end ? { d: '', tag: '', tagColor: 'var(--sub)' } : cellOf(g.bd[0]),
       b2: g.end || g.bd.length < 2 ? { d: '', tag: '', tagColor: 'var(--sub)' } : cellOf(g.bd[1]),
       discs: g.d == null ? '—' : sgn(g.d),
-      rating: g.r == null ? '' : g.r.toFixed(1), when: g.when,
+      rating: g.r == null ? '' : g.r.toFixed(1), when: g.when.includes(':') ? '10/26 ' + g.when : g.when + ' ' + clockOf(g.when),
       delta: deltaText(i), deltaColor: deltaOf(i) == null || deltaOf(i) === 0 ? 'var(--sub)' : deltaOf(i) > 0 ? 'var(--ok)' : 'var(--bad)',
       bg: i === PICK ? 'var(--hover)' : 'transparent', ring: i === PICK ? 'inset 2px 0 0 var(--accent)' : 'none',
       opacity: g.dim ? 0.5 : 1,

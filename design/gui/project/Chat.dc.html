@@ -179,7 +179,7 @@ class Component extends DCLogic {
       curName: this.props.thread === 'new' ? 'Zaxxon' : '全体チャット',
       isPerson: this.props.thread === 'new',
       ignored: !!this.props.ignored,
-      ignoreLabel: this.props.ignored ? '無視をやめる' : '無視する',
+      ignoreLabel: this.props.ignored ? '無視を解除' : '無視',
       curReach: this.props.thread === 'new' ? '本人にだけ届く' : '全員に届く',
       noRows: this.props.thread === 'new', hasRows: this.props.thread !== 'new',
       threads,
