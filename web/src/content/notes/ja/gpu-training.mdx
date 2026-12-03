@@ -5,6 +5,10 @@ date: 2026-12-02
 tags: [eval]
 ---
 
+import { FigBars } from '../../../components/notes/FigBars';
+import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigLanes } from '../../../components/notes/FigLanes';
+
 疎な特徴を持つ評価関数 ([NNUE](/notes/nnue/)) の学習を GPU に載せると、**重いのは前向き・
 逆伝播ではなく、最適化器の更新 (step) になる**ことがあります。特徴の表が百万行を超え、
 1 バッチが触るのはその 1 割、という形をしているからです。
@@ -41,21 +45,21 @@ tags: [eval]
 
 ## 1 バッチの流れ
 
-{/* FIG id="gpu-training-batch" kind="A"
-説明: 1 バッチの処理の順番。CPU で特徴と触れた行の CSR を作って転送し、GPU で前向き+逆伝播、行ごとの勾配の集約、またがった行の合流、密な勾配と勾配ノルム、Adam の更新、最終更新ステップの記録、Lookahead の畳み込み (周期のときだけ) と進む。CPU の段と step を色で区別する。
-元:
-flowchart TD
-  P["CPU: 特徴を作る<br/>触れた行の CSR を組む"] --> U["転送"]
-  U --> F["fwd_bwd<br/>例ごとの前向き+逆伝播"]
-  F --> RG["row_grad<br/>行ごとに勾配を集約"]
-  RG --> RF["row_finish<br/>複数 workgroup に<br/>またがった行を合流"]
-  RF --> D["bias_part / dense_grad<br/>finalize (勾配ノルム)"]
-  D --> S["step<br/>Adam の更新"]
-  S --> ST["stamp<br/>触れた行に<br/>ステップ番号を記録"]
-  ST --> LA["la_fold<br/>(Lookahead の周期だけ)"]
-  style P fill:#876819,color:#fff
-  style S fill:#b54c39,color:#fff
-*/}
+<FigFlow
+  caption="1 バッチの処理の順番"
+  legend={[['CPU の段', 'ref'], ['GPU 時間の 3 分の 2 を占めた段', 'bad']]}
+  steps={[
+    { n: '特徴を作り、触れた行の CSR を組む', sub: 'CPU', role: 'ref' },
+    { n: '転送' },
+    { n: '`fwd_bwd`', sub: '例ごとの前向き+逆伝播' },
+    { n: '`row_grad`', sub: '行ごとに勾配を集約' },
+    { n: '`row_finish`', sub: '複数の workgroup にまたがった行を合流' },
+    { n: '`bias_part` / `dense_grad` / `finalize`', sub: '密な勾配と勾配ノルム' },
+    { n: '`step`', sub: 'Adam の更新', role: 'bad' },
+    { n: '`stamp`', sub: '触れた行に最終更新ステップを記録' },
+    { n: '`la_fold`', sub: 'Lookahead の周期だけ' },
+  ]}
+/>
 
 CPU は例ごとの特徴を作り、表の行ごとに「その行を使った例」の一覧 (CSR) を組んで
 送ります。GPU は 1 例ずつ前向きと逆伝播を行い、その結果を行ごとに集めて勾配にし、
@@ -75,19 +79,24 @@ step が遅かった理由は単純です。**位相の表の 178 万行を、�
 帯域は出ていました。実測 158 GB/s で、M1 Max の上限は 400 GB/s です。**帯域の問題では
 なく、量の問題**です。
 
-{/* FIG id="gpu-training-sparse-step" kind="B"
-説明: 密な更新は全 178 万行を読んで更新して書く。疎な更新は触れた 19.6 万行だけを読み、欠席分をまとめて減衰させてから更新して書く。2 つのレーンを並べ、全行と触れた行を色で区別する。
-元:
-flowchart LR
-  subgraph D["密な更新"]
-    A1["全 178 万行"] --> A2["読む"] --> A3["更新"] --> A4["書く"]
-  end
-  subgraph S["疎な更新"]
-    B1["触れた 19.6 万行"] --> B2["読む"] --> B3["欠席分を<br/>まとめて減衰"] --> B4["更新"] --> B5["書く"]
-  end
-  style A1 fill:#b54c39,color:#fff
-  style B1 fill:#4b782b,color:#fff
-*/}
+<FigLanes
+  caption="密な更新は全行を、疎な更新は触れた行だけを歩く"
+  lanes={[
+    { head: '密な更新', steps: [
+      { n: '全 178 万行', role: 'bad' },
+      { n: '読む' },
+      { n: '更新' },
+      { n: '書く' },
+    ] },
+    { head: '疎な更新', steps: [
+      { n: '触れた 19.6 万行', role: 'ok' },
+      { n: '読む' },
+      { n: '欠席分をまとめて減衰' },
+      { n: '更新' },
+      { n: '書く' },
+    ] },
+  ]}
+/>
 
 疎にすると、「前回動いてから何バッチ欠席したか」の帳尻合わせが要ります。Adam の
 モーメントは欠席中も減衰し、weight decay も掛かり続けるからです。KUROOBI は**行ごとに
@@ -126,15 +135,15 @@ CPU で学習するときの参照実装は、はじめからこの疎な形で�
 
 この表は、最終更新ステップの書き込みを step と別のカーネルに分ける前の KUROOBI で測った値です。
 
-{/* FIG id="gpu-training-epoch" kind="C"
-説明: 1 エポックの時間 (600 万例 × 対称形 8)。密な step 41.3 秒と疎な step 29.8 秒の 2 本の横棒。
-元:
-xychart-beta
-  title "1 エポックの時間 (600 万例 × 対称形 8)"
-  x-axis ["密な step", "疎な step"]
-  y-axis "秒" 0 --> 45
-  bar [41.3, 29.8]
-*/}
+<FigBars
+  caption="1 エポックの時間 (600 万例 × 対称形 8)"
+  rows={[
+    ['密な `step`', 41.3],
+    ['疎な `step`', 29.8],
+  ]}
+  unit=" 秒"
+  digits={1}
+/>
 
 **1.39 倍**です。val は 0.006 しか動かず、同じ構成を 2 回走らせた差と同じでした。同じ
 時点の本番の学習データでは、1 エポックが 2.88 時間から 2.07 時間になりました。

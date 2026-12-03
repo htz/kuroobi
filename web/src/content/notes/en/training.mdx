@@ -1,0 +1,272 @@
+---
+title: Training the evaluation function
+summary: Supervised learning that sets the weights of the NNUE and the endgame network from game records and self-play positions. This note covers how the data is stored, the optimizer, parallelism, retraining only some stages, and how validation is split, as the setup needed to build the same thing.
+date: 2026-12-02
+tags: [eval]
+---
+
+import { FigFlow } from '../../../components/notes/FigFlow';
+
+The weights of an evaluation function are learned from pairs of positions and their values.
+KUROOBI trains both the [NNUE](/en/notes/nnue/) it plays with and the endgame network it uses
+for ordering in the solve with one and the same trainer.
+
+This note covers **the setup needed to build the same thing**: the data conventions, how to
+choose the optimizer, and how validation is split. The shape of the networks themselves is in
+[NNUE](/en/notes/nnue/), and making it fast on the GPU is in
+[Faster training on the GPU](/en/notes/gpu-training/).
+
+## Measurement conditions
+
+Measurements are on Apple Silicon Macs, with GPU training running on Metal. Accuracy is the
+mean squared error (MSE, in discs²) on validation positions not used in training. Game
+conditions are given with each table.
+
+## The overall flow
+
+<FigFlow
+  caption="From data to adopting the weights"
+  steps={[
+    { n: 'Public game records' },
+    { n: '24-byte records', sub: '`.rec`', from: { n: 'Self-play', label: '`gendata`' } },
+    { n: 'Weights (each epoch)', label: '`nnue_train`' },
+    { n: 'New best validation MSE?', dec: true, label: '`--val`', to: { n: 'Lower the learning rate or stop', label: 'no' } },
+    { n: 'Keep as the best weights', label: 'yes' },
+    { n: 'Wins head-to-head?', dec: true, label: 'games under the same conditions', to: { n: 'Rejected', role: 'bad', label: 'no' } },
+    { n: 'Adopted', role: 'ok', label: 'yes' },
+  ]}
+/>
+
+**MSE is used to decide when to stop training and which epoch to keep.** Adoption is always
+decided by head-to-head play. A lower MSE does not necessarily mean more strength.
+
+## Data conventions
+
+It stores **the board and score from the side to move's view**. In memory, one example is the
+board with the side to move's discs placed as black, and the target value from the side to
+move's view.
+
+On disk it is a fixed 24-byte record (extension `.rec`).
+
+| Content | Size |
+| --- | --- |
+| Discs of the side to move and of the opponent | 8 bytes × 2 |
+| Search value (f32) | 32 bits |
+| Kind of search value (unknown / midgame search / selective solve / solve) | 2 bits |
+| Search depth (for a selective solve, 10 times the confidence t) | 6 bits |
+| Final disc difference | 8 bits |
+| Source of the final disc difference (0 is the game result, K is a solve from K empties) | 6 bits |
+| Move, whether it was random, whether black is to move, whether it is the first of a game | 7 + 1 + 1 + 1 bits |
+
+The move number is not stored, as it follows from `60 − empties`. The board is laid out the
+same way as in the engine, so no transposition is needed on each read. 1.67 billion records
+take 40.0 GB. A round-trip test guards that a written record reads back the same.
+
+**Target values are not baked into the records; they are decided on reading.** Holding both the
+search value and the final disc difference means the data need not be rebuilt every time the
+target changes.
+
+- Moves 0 and 1: 0
+- Positions after a random move, and positions without a game result: the search value
+- Otherwise: the final disc difference
+- With `--search-value-to-ply n`, moves 2 to n use the search value
+
+**Which positions to leave out is also chosen on reading**: by move range (`--min-ply`,
+`--max-ply`), positions after a random move (`--drop-random`), and positions where the search
+value and the final disc difference disagree a lot (`--max-score-diff`). The same conditions
+apply to the validation set, so **validation MSEs under different conditions cannot be
+compared.**
+
+### Self-play
+
+Self-play positions are made under these conditions.
+
+- Openings of 12, 14 or 16 random moves. **This part is neither searched nor recorded** — the
+  random part of an opening is no target. Shorter than 12 moves and openings repeat (236
+  positions at 4 moves, 994 thousand at 12)
+- Midgame at depth 16, a solve from 20 empties, and a selective solve at 21–24 empties in between
+- Unless given, the random seed changes every run (the value used is printed at startup). The
+  search is deterministic, so **with a fixed default seed every machine would play the same games**
+
+### The validation set
+
+The validation set needs the following.
+
+- **None of its positions appear in the training data.** Even split by game, opening positions
+  show up in other games. KUROOBI's self-play can also start each game from a position in a
+  given set of records, so validation games can be made from earlier moves than random openings
+  reach
+- **Enough positions at every stage.** The error of a stage with a single position moves by
+  several discs every epoch
+
+The key is **to split off the validation set first**. Splitting later means measuring on data
+already used for training.
+
+## The optimizer
+
+KUROOBI trains both networks with **synchronous mini-batch AdamW**.
+
+Rows for common shapes are updated millions of times, rows for rare shapes only a few. The
+visit frequency per row is skewed by orders of magnitude, so it uses **an adaptive learning rate
+that sets the step per weight**.
+
+- Threads updating shared weights independently (Hogwild) does not work. With Adam, the moments
+  get corrupted by the races
+- Lookahead (k = 6, α = 0.5) and a cosine learning rate can be added on top
+
+Per-stage output layers **train less, the fewer positions a stage has.** Only when training on
+the GPU, KUROOBI can train one extra shared output layer added to every stage's output layer,
+and fold it into each of them as it goes (`--factor-heads`). The shape of the saved weights does
+not change.
+
+### Board symmetry
+
+The board has 8 symmetries, but NNUE keeps a separate table per orientation, so its structure
+is not symmetric ([NNUE](/en/notes/nnue/#input-patterns)). **Symmetry comes from the data.**
+
+| Option | How |
+| --- | --- |
+| `--sym-all` | Train each example in all 8 forms |
+| `--sym-train` | Each epoch, draw 1 form per example and train on it |
+
+## Units of parallelism
+
+| Where it trains | Unit of parallelism |
+| --- | --- |
+| CPU | Threads. Each thread collects gradients separately, with one update at the end of the batch |
+| GPU | GPU kernels ([Faster training on the GPU](/en/notes/gpu-training/)) |
+
+When the data does not fit in memory, it is split into shards at file boundaries and read one at
+a time.
+
+- **Reading files of different origin in a row pulls the weights toward the last one read.** The
+  file order is shuffled every epoch
+- With `--interleave`, every shard gets a little from every file
+
+## Retraining only certain stages
+
+The evaluation function is split into stages by the number of empties. Validation error by stage
+sometimes shows **only some stages doing badly**. Retraining the whole thing would fix them, but
+it also moves the stages that were doing well.
+
+NNUE is a feature table shared by all stages and phase tables per 10 stages, with per-stage
+output layers on top. So **the shared part is fixed, and only the target stages' output layers
+and their phase table are trained** (`--train-stages 50-59`).
+
+<FigFlow
+  caption="What moves and what stays fixed when only the target stages are trained"
+  legend={[['trained', 'main'], ['fixed', 'fixed']]}
+  steps={[
+    { n: 'Board', to: { n: 'Phase tables and output layers of other stages', role: 'fixed' } },
+    { par: [
+      [{ n: 'Feature table', sub: 'shared by all stages', role: 'fixed' }],
+      [{ n: 'Phase table', sub: 'the 10 target stages', role: 'main' }],
+    ] },
+    { n: 'Output layers', sub: 'the target stages', role: 'main' },
+  ]}
+/>
+
+The implementation only feeds positions of the target stages and zeroes the gradients going to
+the shared part. But **"the gradient is stopped, so it does not move" does not hold.**
+
+| Pitfall | Why | Remedy |
+| --- | --- | --- |
+| Range boundaries | Phase tables are shared by 10 stages, so cutting partway moves stages outside the target too | Accept only ranges aligned to the sharing unit (10 stages) |
+| Weight decay | Even with zero gradient, it pulls every weight toward 0 | Refuse to start unless it is 0 |
+| Weight averaging such as Lookahead | Likewise moves every weight | Refuse to start if given |
+| An output layer shared by all stages | The target stages' gradients move every stage's output layer | Refuse to start if given together |
+
+After training, it checks that **the validation error of the other stages is identical to the
+displayed digits**.
+
+The result of training only the 10 stages from 10 to 1 empties (Adam, learning rate fixed at
+1e-5, batch 65,536):
+
+| Range | Before | After |
+| --- | --- | --- |
+| 10 empties | 23.36 | 18.88 |
+| 9 empties | 22.19 | 19.14 |
+| The 10 target stages (weighted by count) | 12.40 | **11.07** |
+| All 60 stages | 12.05 | 11.82 |
+| The other 50 stages | — | unchanged |
+
+This table was measured starting from weights of an earlier generation than the current one.
+
+**Training only some layers plateaus early.** Over the last 120 epochs added, the best was
+improved 3 times, by 0.008 in total. With few weights free to move, the rest is set by what the
+shared part can express.
+
+### Seeing which stages the search's leaves land on
+
+Which stage to fix is decided by **where the search's leaves land**. Even with 44 empties on the
+board, a search to depth 34 calls the evaluation function at 10 empties.
+
+Re-searching positions from real games for the same seconds as in the game reached depths of
+28–41, and the leaves gathered at 12–4 empties. **The midgame search uses the evaluation of the
+endgame stages.** The deeper the search, the further the leaves move toward the endgame.
+
+This also matters for the measurement conditions. The weights above played at **a fixed depth of
+12, solving from 20 empties**, and scored an even 49.5% over 192 games. Under these conditions
+the leaves only land before 20 empties, so the trained stages' evaluation was never called once.
+**Unless measured under conditions where the leaves pass through the changed stages, nothing is
+measured.**
+
+The numbers in this section were measured on KUROOBI before the search took its current form.
+
+## Training a small network with the same trainer
+
+The endgame network is the NNUE's per-10-stage phase table and the output layer that reads it,
+taken out on their own. KUROOBI has no separate trainer for it; it trains it as **a small NNUE
+whose other layers start at 0**. A zero layer gets zero gradient and stays 0 throughout.
+Symmetry, learning rate, validation and the GPU step all carry over.
+
+- It trains on positions at 30–11 empties. The target is each record's search value, and the
+  data used has solve values at 22 empties or fewer
+- The initial values are the trained NNUE's phase table and output layer weights
+- In use, table rows are i8, so they are rounded after training (values beyond ±127/255 are clipped)
+
+Even with other work running, the GPU trains 1.3 million positions per second.
+
+The small network the browser uses for ordering in the solve is trained by the same trainer too
+([Running in the browser](/en/notes/wasm/#the-ordering-network)). It is narrowed to the stages it
+is used at, so **the best epoch is also chosen by the mean error of those stages**
+(`--select-stages 38-46`). Choosing by the overall error lets the error of unused stages pick the
+weights.
+
+## How validation works
+
+| Tool | Role |
+| --- | --- |
+| `--val` | Every epoch, freeze the weights and measure the validation set error. Keep the best epoch in a separate file |
+| `--val-by-stage` | Print MSE, MAE, bias and spread by stage. The difference between the quantized eval and f32 is listed too |
+| `--select-by` | The measure that picks the best. `mse` / `mae` / `spread` (error with a constant offset removed) |
+| `--plateau` | Lower the learning rate when improvement stops |
+| `--keep-every` | Also keep the weights every n epochs. An epoch that was not the best can be chosen later |
+| Head-to-head play | The only criterion for adoption. A match runner drives the engines |
+
+**Measuring by stage is the key.** A single overall MSE buries some stages doing worse in the average.
+
+The MSE shown during training is **measured on the weights while they are moving**. It can bottom
+out and rise while the validation set error is still falling. It is not used to decide when to stop.
+
+## Guidelines for building one
+
+- **Choose the optimizer by how skewed the tables are.** A network with rows whose visit
+  frequency differs by orders of magnitude gets mini-batch AdamW
+- **Decide target values and excluded positions on reading.** Give records both the search value
+  and the final disc difference, and where they came from
+- **Split off the validation set at conversion time.** Splitting later still measures on data
+  already used for training
+- **If the structure is not symmetric, use all 8 forms as targets**
+- **Have tools that measure by stage.** One overall number hides the weak spots
+- **Decide which stages to fix by where the search's leaves land.** Not by the empties on the board
+- **When training only part, confirm with numbers that what should not move did not move.**
+  Weight decay and weight averaging move weights regardless of the gradient
+- **Train a small network as part of a large one set to 0, with the same trainer**
+
+## Related
+
+- [NNUE](/en/notes/nnue/) — the network's shape, patterns, incremental updates and stages
+- [Faster training on the GPU](/en/notes/gpu-training/) — what limits training on the GPU, and how to stop and resume
+- [Running in the browser (wasm)](/en/notes/wasm/) — a narrower NNUE and the ordering network
+- [Endgame solve](/en/notes/endgame-solve/) — where the endgame network is used

@@ -1,0 +1,477 @@
+---
+title: Spending the clock
+summary: How to decide, from the clock and the disc count alone, how much time to spend on a move and where to start solving, in games with main time. Following KUROOBI's implementation and measurements, this note covers the per-move budget formula, stopping and extending within a move, making the solve the last pass of the search, why there is no depth cap and no reserve, and the metrics to judge it by.
+date: 2026-12-02
+tags: [search]
+---
+
+import { FigFlow } from '../../../components/notes/FigFlow';
+
+When a game has main time, this is the part that decides how much to spend on a move and
+where to start solving exactly. **Get this wrong, and no matter how strong the search is,
+that strength does not show.**
+
+KUROOBI decides with the clock and the disc count only. From leaving the book to the solve,
+**one search handles every move**, and when the deadline comes it plays the answer it has at
+that moment.
+
+<FigFlow
+  caption="One search adds passes until the deadline"
+  legend={[['Answer played at the deadline', 'ok']]}
+  steps={[
+    { n: 'Time left and disc count' },
+    { n: 'Budget and deadline for the move' },
+    { n: 'Iterative deepening', sub: '2 plies at a time', to: { n: 'Answer of the last finished pass', label: 'deadline', dashed: true, role: 'ok' } },
+    { n: 'Depth to the end', sub: 'widen the ProbCut width in 5 steps', to: { n: 'Answer of the last finished pass', label: 'deadline', dashed: true, role: 'ok' } },
+    { n: 'Exact solve', role: 'main', to: { n: 'Answer of the last finished pass', label: 'deadline', dashed: true, role: 'ok' } },
+  ]}
+/>
+
+## Measurement conditions
+
+All measurements are taken on an Apple Silicon Mac (8 performance cores, 2 efficiency cores).
+The main time, thread count and number of games are given with each table. Games are compared
+in pairs: two games from the same random opening of a fixed number of moves, with colours
+swapped.
+
+## The midgame and the solve behave differently
+
+**The midgame search can be stopped partway.** It deepens iteratively, reading a little
+deeper each time, so when the deadline comes it can return the answer of the last pass it
+finished. All it throws away is the one pass in progress.
+
+**The solve has no break points.** An exact solve fixes the final disc difference exactly,
+and its intermediate state means nothing. It can be stopped, but the value it stops with is
+unusable.
+
+This difference drives the design. **Before starting the solve, always hold an answer you can
+play.** If the deadline cuts it off, all that is lost is the time spent on the solve.
+
+## The per-move budget
+
+Subtract 2 seconds for communication from the time left, and divide by a denominator set by
+the disc count on the board, `n`.
+
+```
+r = max(time left − 2 s, 0.2 s)
+budget = max(0.02 s, 1.8 × r / max(4.8, 37 − n))
+```
+
+Only the first move searched in a game gets 1.2 times the budget, if there are fewer than 40
+discs. The transposition table is empty then.
+
+`37 − n` in the formula is the number of moves both sides play until there are 37 discs.
+Your own share is half of that, so `1.8 / (37 − n)` equals 0.9 times an equal split over your
+own moves until 37 discs (27 empties). The floor of 4.8 in the denominator is 2.4 of your own
+moves, so once there are more than 32 discs, each move uses up to 37.5% of what is left.
+
+In other words, **this split does not hold time back for the endgame**. Having a few seconds
+left around move 50 is exactly what the formula intends. Once the endgame is solved, a move
+takes almost no time, so time is spent at the empties the solve cannot yet reach.
+
+Only the clock and the disc count go into the denominator. Not the main time at the start of
+the game, and not the speed of the machine. On a slow machine, the same budget just reaches a
+shallower depth. A game resumed after an adjournment uses the same formula as is.
+
+### A denominator that counts moves that never happen leaves time over
+
+Dividing the time left by your own moves until the end, or until a shallow number of empties,
+leaves time over. With a split that divided the time left by your own moves until 18 empties,
+the time used was counted over 24 online games with main time against a strong opponent.
+
+| Empties | KUROOBI s/move | Opponent s/move |
+| --- | ---: | ---: |
+| 48–44 | 89.1 | 157.1 |
+| 43–38 | 78.8 | 77.0 |
+| 37–32 | 20.4 | 46.0 |
+| 31–27 | 11.1 | 36.4 |
+| 26–21 | **1.2** | 17.2 |
+
+**The games ended with only 63% of the main time used** (the opponent used 94%). In
+30-minute games, KUROOBI finished with 12–14 minutes left.
+
+The endgame is fast because the solve really is fast, and that in itself is right. The
+problem is that **the time left over never goes back to the opening**. The denominator
+assumes the endgame also needs a budget per move, but in practice the solve starts at 26–30
+empties and finishes in 1 second a move. **It is holding time for moves that never happen.**
+
+And it is the opening where games are lost. The same 24 games were measured with exact solves
+and the opponent's evals.
+
+| Empties | Loss per move |
+| --- | ---: |
+| 48–44 | **1.12 discs** |
+| 43–38 | **1.00 discs** |
+| 37–32 | 0.35 discs |
+| 31–27 | 0.14 discs |
+| 26 or fewer (solve) | **0.00 discs** (299 of 300 moves best) |
+
+These two tables were measured on KUROOBI before it took its current form, with one search
+playing every move from leaving the book to the solve.
+
+**Where time is left over and where discs are lost are opposite.** So the denominator stops
+at 37 discs, not at the end of the game.
+
+### No cap per move
+
+Trying to stop overspending in the opening with a "cap per move" does not fit the problem.
+Overspending is cumulative. With a split that thickened an equal share by a factor, the first
+4 moves of a 15-minute game used 590–618 seconds in total, but each move used about 150
+seconds. With a cap of 12% of the total, all 8 opening moves got a deadline equal to the cap.
+**It becomes the opening's deadline itself, not insurance against running out of time.**
+
+These numbers were measured on KUROOBI before the per-move budget took its current formula.
+
+The only per-move brake is the ratio to the time left. The budget is recomputed every move
+from **what is left now**, so the more is used, the smaller the next budget.
+
+## Stopping and extending within a move
+
+The budget is a deadline. A pass cut off at the deadline is discarded, but the search does
+not always read until the deadline.
+
+| Condition | Action |
+| --- | --- |
+| Past half the budget | Start the next pass only if the best move changed in the last pass, or the value fell below the window (fail low) |
+| Depth 20 or more, and the best move matched the previous pass twice in a row | Read every other move with a null window at "best value − 5 discs". If none exceeds it, play |
+| 38 or more empties, and depth 20 or more reached (once per move) | Read every other move with a null window at "best value − 2 discs". If one exceeds it (a move within 1 disc), extend the budget |
+| One legal move | Read one pass and play |
+| No legal move | Return a pass without searching |
+
+The two null-window checks run only in passes before the depth to the end is reached. A
+single legal move still gets one pass because the eval is sent to the opponent and drawn on
+the graph.
+
+An extension adds 1.8 moves' worth on average to the current budget.
+
+```
+extended budget = min(budget + 1.8 × r / max(4.8, 37 − n), r × 0.5)
+```
+
+The cap is half of `r`, and an extension never makes the budget smaller than it was.
+
+Passes with a null window over a narrowed set of root moves do not write the root entry to
+the transposition table. The bounds of a narrowed search are not bounds for that position.
+
+The effect of stopping early and extending: 3-minute games, 8 threads, 30 pairs from random
+8-move openings with colours swapped, against a version without them.
+
+| Item | Value |
+| --- | --- |
+| Total disc difference against the version without | +2 (4 pairs won, 3 lost, 23 drawn) |
+| Time used per game | 155 s (161 s without) |
+| 185 moves stopped early | All the same move as the version without |
+| 203 moves extended | 22 changed, 16 of which became the same move as the version without |
+
+This table was measured on KUROOBI before parallel search was split in its current form.
+
+## The solve is the last pass of the search
+
+KUROOBI does not decide at which number of empties to start solving. **The last pass of the
+deepening search is the solve.**
+
+<FigFlow
+  caption="Once the depth to the end is reached, the ProbCut width widens before the exact solve"
+  legend={[['Passes pruned by ProbCut', 'approx'], ['Exact solve', 'main']]}
+  steps={[
+    { n: 'Start at depth 6 or 7', sub: 'matching the parity of the disc count' },
+    { n: 'Deepen 2 plies at a time', id: 'deepen' },
+    { n: 'Next depth ≥ empties − 5?', dec: true, back: { to: 'deepen', label: 'no' } },
+    { n: 'Read at depth = empties', sub: 'ProbCut width 3', label: 'yes', role: 'approx' },
+    { n: 'Widen at the same depth', sub: '4 → 5 → 6 → 8', role: 'approx' },
+    { n: 'Exact solve', sub: 'to the same deadline', role: 'main' },
+  ]}
+/>
+
+The width is in units of half a σ, so 8 is 4σ. The wider it is, the less gets pruned and the
+closer the value is to exact. After width 8, the only pass left is the exact solve, so the
+solver is given the same deadline and reads.
+
+- If it finishes before the deadline, KUROOBI plays the exact value and move
+- If the deadline cuts it off, KUROOBI plays the move of the last finished pass (normally the
+  full-depth search at width 8) as is
+
+**Wherever it stops, the pass just before is the answer.** There is no need to guess in
+advance whether to start the solve. Past half the budget, no new pass starts unless the best
+move changed, and the solve is no different. So when the solve starts, usually half the
+budget or more is left.
+
+At 7 empties or fewer, the starting depth is already the depth to the end, and the search
+starts from the width reached on the previous move. With more empties, every move widens
+again from width 3. The shallow passes find the transposition table warm, so they are quick.
+
+### Compared with estimating and then entering
+
+Another way is to predict how long the solve will take, and enter it only when it fits in the
+budget. The estimate is made from three parts:
+
+```
+time = base nodes(empties) × parallel overhead(threads) ÷ nps
+       ~~~~~~~~~~~~~~~~~~~   ~~~~~~~~~~~~~~~~~~~~~~~~~~   ~~~
+       machine-independent   set by thread count alone   machine-dependent
+```
+
+This way has two weaknesses.
+
+**The estimate is always off.** At the same number of empties, the time taken varies widely
+from position to position. The ratio of the maximum to the median time for 110 problems at
+14–30 empties solved on 1 thread:
+
+| Empties | Max / median |
+| ---: | ---: |
+| 22 | 3.0× |
+| 24 | 2.4× |
+| 26 | **5.8×** |
+| 28 | 4.4× |
+| 30 | 3.1× |
+
+This table was measured on KUROOBI before the solve's move ordering and transposition table
+took their current form.
+
+The harder you try to hit the estimate, the more safety factor you need, and the more safety
+factor you apply, the less often you can enter the solve.
+
+**It needs calibration per machine.** nps changes with the machine and the thread count, so
+it would have to be measured at start-up and stored per thread count.
+
+And there remain seams where the search switches. From the midgame search to selective
+reading, and from selective reading to the exact solve: where to switch, and how much budget
+to hand over, each has to be decided separately. With one search there are no seams and no
+calibration.
+
+### No separate budget
+
+Giving the solve an independent allowance, such as "it may spend 80% of the time left",
+conflicts with the midgame split. With such an allowance in 30-second games, a long game was
+cut down to 0.9 seconds left. Tied to that move's budget instead, the minimum time left under
+the same conditions was 8.9 seconds.
+
+These numbers were measured on KUROOBI when it estimated the solve's time before entering.
+
+**The solve, too, runs within the move's budget**; that is the baseline.
+
+### The insurance is the best answer already in hand
+
+The move to play when cut off is more accurate if it is the answer of the selective search
+finished just before the solve than if a new shallow search is run for it. 40 positions at
+29–30 empties from real games were cut off at 3 seconds and compared.
+
+| Move played when cut off | Matches the exact solve's best move |
+| --- | ---: |
+| Midgame search (up to 5% of the deadline) | 33 / 40 |
+| Answer of the preliminary search | **40 / 40** |
+
+This table was measured on KUROOBI before the selective passes run ahead of the solve took
+their current form.
+
+The preliminary search here is the selective reading the solver runs before the exact solve.
+It costs no extra time. **Instead of computing new insurance, it just uses what is already
+computed.**
+
+In the search with main time, the full-depth searches at widths 3 to 8 play the part of this
+preliminary search.
+
+### With only a deadline and no main time
+
+When a deadline per move is put on a search that plays at a level (fixed depth and solve),
+the search is split. There, before the solve, a midgame search runs for **5% of the time to
+the deadline** to get an insurance move.
+
+<FigFlow
+  caption="A solve with only a deadline and no main time"
+  legend={[['Exact value', 'ok'], ['Answer of selective reading', 'approx']]}
+  steps={[
+    { n: 'Get an insurance move', sub: '5% of the time to the deadline' },
+    { n: 'Start the solve', role: 'main' },
+    { n: 'Deadline reached?', dec: true, to: { n: 'Exact answer', label: 'no', role: 'ok' } },
+    { n: 'Play the preliminary search’s answer', label: 'yes', role: 'approx', to: { n: 'Play the insurance move', label: 'none', dashed: true } },
+  ]}
+/>
+
+The return value of a search that was cut off contains sentinels, and playing it as is gives
+a badly losing move. So the value of the stopped solve itself is not used. A move cut off this
+way is returned marked as "not an exact value".
+
+## No depth cap
+
+The deadline can stop the search at any pass, so **there is no reason for a person to set a
+depth cap.**
+
+What happens if the cap stays was measured. With the setting at depth 24, 10 games each at
+5 and 10 minutes were played on 4 threads.
+
+| | 5 min | 10 min |
+| --- | ---: | ---: |
+| Time used | **27.7 s (9%)** | **28.9 s (5%)** |
+| Depth reached (44 empties) | 24 | 24 |
+| Depth reached (32 empties) | 24 | 24 |
+
+**Doubling the main time changes nothing.** The search hit the ceiling at depth 24 and threw
+away 90% of the budget. It could use 11.5 seconds a move, but stopped at 1.5.
+
+Without the cap, main time turns into depth.
+
+| Empties | With cap | 5 min | 10 min |
+| --- | ---: | ---: | ---: |
+| 44–47 | 24 | 27 | 29 |
+| 32–35 | 24 | 31 | 33 |
+| Usage | 5–9% | 83% | 84% |
+
+Strength did not drop either. With the same main time, 200 games each with and without the
+cap gave win rates of 49.5% and 56.2%, neither significant.
+
+These two tables and the win rates were measured on KUROOBI before it took its current form,
+with one search playing every move from leaving the book to the solve.
+
+In 1-minute games (4 threads, random openings of 14 discs, no thinking on the opponent's
+turn) the average depth reached was 33.5 at 60–41 empties, 30.9 at 40–31 empties, and 25.0
+at 30–25 empties. Depth levels off where few empties remain because the search cannot read
+deeper than the number of empties.
+
+These numbers were measured on KUROOBI before parallel search and the solve took their
+current form.
+
+**To play weaker, do not set main time.** In games without main time, the set depth applies
+as is. KUROOBI takes a clear line: with main time, it plays at full strength.
+
+### The same goes for where the solve starts
+
+The same reasoning applies to the solve. The number of empties at which it starts is not set
+either. With a cap in the setting ("solve from 26 empties") and without, 3 threads, 4 games
+each:
+
+| Main time | Solve rate at 28–31 empties | Solve rate at 24–27 empties |
+| --- | --- | --- |
+| 15 min | 0% → **50%** | 75% → **100%** |
+| 20 min | 0% → **50%** | 62% → **100%** |
+| 30 min | 0% → **75%** | 75% → **100%** |
+
+Entering deeper did not add cut-offs; there were 0. The minimum time left went up too.
+
+| Main time | Minimum left (with cap → without) |
+| --- | --- |
+| 15 min | 96.9 s → **247.8 s** |
+| 20 min | **2.3 s → 215.1 s** |
+| 30 min | 198.1 s → **493.4 s** |
+
+These two tables were measured on KUROOBI before it took its current form, with one search
+playing every move from leaving the book to the solve.
+
+The reason is simple: **once the game is solved, the remaining moves take almost zero
+seconds.** The earlier it solves, the more time it saves.
+
+**"Reading deep" and "saving time" go together.** The solve looks expensive, but counting
+what comes after it, it is cheap.
+
+### Fix the side that cannot stop first
+
+Removing the cap while a solve that does not stop at the deadline remains gives the opposite
+conclusion. Remove the cap → spend time in the midgame → little time left when the solve
+starts → the solve does not stop → over the limit: this chain adds losses on time.
+
+The cause is not the cap but a solve that does not stop. **Fixing the side that cannot stop,
+not the side where the symptom shows**, makes removing the cap safe.
+
+## The only reserve is for communication
+
+All KUROOBI holds back from the clock is the 2 seconds it allows for sending a move. There is
+no reserve for the solve and no safety factor.
+
+### Stacked margins become unused time
+
+When the solve is entered by estimate, it is tempting to stack margins against a miss. In
+5-minute games, the time left over observed for each margin:
+
+| Margin | Its value | Observed in 5-minute games |
+| --- | --- | --- |
+| Safety factor on the solve's estimate | 2.0 | The solve's entry stayed at 30 empties, taking 13 s there. About 1 minute left |
+| What the solve may spend | Up to one midgame move | 1 min 22 s – 1 min 46 s left |
+| Reserve for the solve, cap per midgame move | The larger of the estimate and one midgame move; 0.85× an equal share | 35–71 s left |
+
+This table was measured on KUROOBI when it estimated the solve's time before entering.
+
+Each looks reasonable on its own. **Stacked, they become time that no position uses.** Time
+left over is depth not read.
+
+If a miss costs little, there is no need to pay for it in every position. If the deadline
+cuts the search off, the answer of the pass just before can be played, so no margins need to
+be stacked.
+
+### The client subtracts communication costs, as measured
+
+In games where a server keeps the clock, time also runs down outside the search: waiting to
+learn it is your turn, sending the move, and processing on the server. The client subtracts
+this from the clock before handing it to the engine. One of KUROOBI's clients sets the clock
+it hands over with this formula:
+
+```
+clock handed over = max(0.05 s, left − 2 s − max(0.5 s, 1.1 × measured mean) × own moves still to play)
+```
+
+The measured mean is a moving average (new values weighted 0.2) of the time the clock lost
+between your own turns, minus the time spent searching. Even if the cost per move is small,
+it builds up over the remaining moves, so it is multiplied by their number. These 2 seconds
+are separate from the 2 seconds the engine subtracts itself.
+
+## What to measure
+
+When judging a time-management implementation, **looking only at win rate leads to the wrong
+call.**
+
+Playing split A against split B in self-play gives about 50%, since both are the same engine.
+The goal is not to raise strength but to keep it under the limits of the main time, so these
+are what to look at:
+
+| Priority | Metric | Pass condition |
+| --- | --- | --- |
+| Primary | Losses on time | 0 |
+| Primary | **Minimum time left** | No game drops below the communication allowance |
+| Secondary | Strength | Not lower |
+| Secondary | Average time left | Not too much left |
+
+**The minimum time left is the primary metric.** An average does not show it. Even with 15
+seconds left on average, a split is dangerous if the worst game drops below the communication
+allowance. Having little left partway through is not a problem. A few seconds left around
+move 50 just means no time is held back for an endgame that can be solved.
+
+One more: look at **the depth reached per number of empties**.
+
+```
+ empties | moves | midgame depth (median) | solved | s/move
+ --------+-------+------------------------+--------+-------
+  32-35  |    40 |                     31 |     0% |   18.4
+  24-27  |    40 |                     29 |    75% |    3.8
+```
+
+Win rate only exists relative to an opponent, but this is absolute. You can say "at 5
+minutes, 31 plies at 32 empties, solving from 26 empties". **It also shows whether a setting
+actually takes effect.** The earlier "ceiling at depth 24" shows up in a table of this form
+(the numbers above are an example).
+
+## Guidelines for building one
+
+- **Decide the per-move budget from the time left and the disc count only.** KUROOBI uses
+  `1.8 × r / max(4.8, 37 − n)`. Do not count, in the denominator, moves that the solve will
+  finish instantly
+- **Do not cap a single move.** Recompute every move from what is left now
+- **Stop early on settled moves, and extend on close ones**
+- **Do not decide whether to enter the solve.** Make the solve the pass after depth and the
+  ProbCut width are fully widened
+- **Do not measure the machine's speed.** On a slow machine, let the reached depth just be
+  shallower
+- **When a guess misses, cut off at the deadline and play the move of the last finished
+  pass.** Make the insurance an answer already computed
+- **Reserve only for communication.** The client subtracts its own communication costs, as
+  measured
+- **Set neither a depth cap nor a solve entry point.** The deadline decides. To play weaker,
+  do not set main time
+- **Judge mainly by losses on time and minimum time left, with depth reached per number of
+  empties alongside**
+
+## Related
+
+- [Midgame search](/en/notes/midgame-search/) — how the time per move stretches and shrinks
+- [Exact endgame solving](/en/notes/endgame-solve/) — the implementation of the solve itself
+- [ProbCut](/en/notes/probcut/) — handling the region the solve does not reach
+- [Parallel search](/en/notes/parallel-search/) — how nps grows with the thread count
+- [Pondering](/en/notes/pondering/) — reading ahead with the same search on the opponent's turn

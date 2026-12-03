@@ -1,0 +1,358 @@
+---
+title: Transposition table
+summary: A table that reuses earlier search results when the same position is reached by a different move order. Following KUROOBI's implementation and measurements, this note covers what goes in, how many ways, how to hash, splitting by size, prefetching, ETC, and sharing between threads.
+date: 2026-12-02
+tags: [search]
+---
+
+import { FigFlow } from '../../../components/notes/FigFlow';
+
+A transposition table reuses earlier search results when the same position is reached by a
+different move order. In Othello **the same arrangement of discs is reached by many orders**,
+so this table directly decides the size of the search tree.
+
+This note covers **the design decisions needed to build the same thing**: what goes in, how
+many ways, how to split it, and how to share it.
+
+## Measurement conditions
+
+Measurements are on an Apple Silicon Mac (M1 Max, 8 performance cores, 2 efficiency cores).
+Comparisons are mostly by time and node count to finish **the FFO problem set** (given as a
+range of problem numbers, such as FFO40-49).
+
+- Some table changes **change the node count** and some **do not**. The former change the
+  search tree itself; the latter only change how memory is touched
+- **Which one it is is stated every time.** Whether nodes went down or the same tree is walked
+  faster changes what to do next
+- Table sizes are held equal. For the FFO measurements the endgame main table is 2^25 entries
+  (1.07 GB), cleared outside the measurement for each problem
+
+## What goes in
+
+An entry holds **a pair of upper and lower bounds**, not "one value plus an upper, lower or
+exact tag". KUROOBI has three searches, each with its own table, but this point is common to all.
+
+| Search | Entry | Associativity | Value usable when |
+| --- | ---: | --- | --- |
+| Games with a clock | 16 B | 2-way | depth and ProbCut width are enough |
+| Fixed-depth midgame search (level setting, analysis) | 24 B | 4-way | depth and ProbCut width are enough |
+| Endgame exact solve | 32 B | 2-way | written at the current level, or 12 or fewer empties |
+
+The contents of a midgame search entry:
+
+```rust
+struct TtEntry {
+    key: u64,
+    lower: f32,
+    upper: f32,
+    best: u8,   // best move
+    best2: u8,  // previous best move
+    depth: u8,
+    flag: u8,
+    relax: u8,  // how far the ProbCut width was widened for this search
+    epoch: u8,  // table generation
+}
+```
+
+A tagged value **can answer only half the question.** When a node fails low and leaves only an
+upper bound, a search that later visits it with a window needing a lower bound gains nothing and
+searches again. With both ends gathered in the same entry, the table can hand over **whichever
+end the caller can use**.
+
+<FigFlow
+  caption="Probing the transposition table"
+  steps={[
+    { n: 'Need this position’s value', sub: 'window `[alpha, beta)`' },
+    { n: 'In the table?', dec: true, to: { n: 'Search', role: 'main', label: 'no' } },
+    { n: '`depth` and `relax` enough?', dec: true, label: 'yes', to: { n: 'Search', role: 'main', label: 'no' } },
+    { n: 'Which bound is usable?', dec: true, label: 'yes', to: [
+      { n: 'Return fail-high', role: 'ok', label: '`lower >= beta`' },
+      { n: 'Return fail-low', role: 'ok', label: '`upper <= alpha`' },
+    ] },
+    { n: 'Search with a narrower window', role: 'main', label: 'neither' },
+  ]}
+/>
+
+**Because it is a pair of bounds, "which end is usable" can be chosen.** With one tagged value,
+half of this branch has no answer.
+
+`relax` is how far the ProbCut width was widened for the search (larger means more cautious
+pruning). The table hands over a value only if **both** depth and `relax` meet the request. The
+game search's table also records the ProbCut width, and a re-search with a widened width does not
+use values searched with a narrow one. Without this gate, the value of loose pruning becomes the
+answer of a cautious search. Nodes go down, so **it looks faster but actually plays weaker**, a
+nasty way to break.
+
+`epoch` is the table's generation. Clearing the table only advances the generation by one,
+without writing to the whole table. Entries of another generation are treated as absent.
+
+## Associativity — shallow positions evict deep results
+
+In a 1-way (direct-mapped) table, every write evicts the existing entry. Shallow writes coming
+from near the leaves throw away the deep entries the next iteration needs.
+
+KUROOBI's endgame table is **2-way**: of the two, the one with fewer empties (the shallower) is
+the candidate, and it is overwritten only when it has no more empties than the position being
+written. The total number of entries is the same as 1-way.
+
+Going from 1-way to 2-way took FFO40-45 from 442M to 440M nodes. Small on its own, but **it
+matters in parallel.** At 6 threads, shallow writes arrive from every thread at once, and in a
+1-way table almost no deep entries survive.
+
+In the midgame table, going from 1-way to a depth-preferring 3-way **cut 1-thread nodes by 34%**
+(depth 16, 20 positions).
+
+These two were measured on KUROOBI before the table's shape and the endgame ordering took their
+current form.
+
+The current bucket shapes:
+
+- **Endgame: 2-way** — Two 32 B entries make 64 B, one cache line. 4-way gave the same nodes as
+  2-way on FFO50 and 51 (2^26 entries). With the rule of evicting the shallower one, capacity
+  matters more than associativity
+- **Midgame: 4-way** — Four 24 B entries, aligned to two 64 B cache lines (128 B)
+- **Game search: 2-way** — Two 16 B entries make 32 B
+
+## Hashing — two CRC32 instructions
+
+Updating a Zobrist hash incrementally looks up a table and XORs **for every flipped disc**.
+Move generation computes it for every legal move, too, so **it pays for moves never searched at
+nodes that cut**. At 7 moves × 2–4 flipped discs per node, that is 20–30 table look-ups, each
+waiting on the previous result.
+
+KUROOBI makes the hash directly from the board.
+
+```
+crc = crc32c_u64(0, player);
+hash = (crc << 32) | crc32c_u64(crc, opponent)
+```
+
+On arm64, CRC32 is a mandatory extension, so it takes two instructions. On x86-64, SSE4.2's
+CRC32 instruction returns the same value. Where neither exists (the browser, for instance), **the
+same CRC32C is computed with a table look-up**. With matching hashes, the table collides the same
+way too.
+
+Switching from the incremental update to this took **6.2% off the time on FFO40-49**. This value
+was measured on KUROOBI before the endgame ordering took its current form.
+
+**An incremental update is not always cheap.** When the number of updates grows as "discs ×
+moves", rebuilding from the board can be faster.
+
+## Splitting the table — big tables are slow
+
+The endgame main table is 2^24 entries × 32 bytes, **537 MB** by default in the app, and every
+probe makes a round trip to main memory. So **only nodes with many empties probe the main
+table**, and the side near the leaves is split into small per-thread tables.
+
+| Empties | Window | Table probed | Size |
+| --- | --- | --- | ---: |
+| 13 or more | any | main table (shared by all threads) | 2^n × 32 B |
+| 11–12 | wide window | main table | (same) |
+| 12 | width-1 window | also the main table. Results that took 256 or more nodes are written to the main table too | (same) |
+| 6–12 | width-1 window | width-1 window table | 2^14 × 19 B = 311 KB |
+| 7–10 | wide window | 7–10 empties table | 2^15 × 19 B = 622 KB |
+| 5 (6 too, in wide windows) | — | 5–6 empties table | 2^14 × 19 B = 311 KB |
+| 4 | — | 4 empties table | 2^13 × 19 B = 156 KB |
+
+The small tables are 1-way, with position, bounds and best move packed into 19 bytes. Values in
+this range get no selective pruning, so they are usable across levels of the exact solve, and in
+the next exact solve too.
+
+| Change | Measured on | Effect |
+| --- | --- | ---: |
+| Lowest empties probing the main table from 9 to 11 (10 and 12 are worse) | FFO40-49 | time -1.1% |
+| On top of that, lowest empties for ETC from 12 to 13 | FFO40-49 | time -2.2%, nodes +2.1% |
+| The table below it from 256 KiB to 1 MiB (2^15 entries; 14, 16 and 17 bits are worse) | FFO40-49 | time -0.5%, nodes -0.6% |
+| The 5–6 empties table from 1.57 MB to 192 KB | FFO | time -7.1% |
+
+This table was measured on KUROOBI before the small tables' entries were packed into 19 bytes
+and before the endgame ordering took its current form.
+
+**More nodes yet faster**, because what matters is **memory latency**, not the hit rate. Just
+splitting off positions under 10 empties into a separate 12.6 MB table (2^19 entries) took 2.7%
+off the time over all of FFO40-59, but the 2^21-entry version, 4 times the size, **was slower
+than the 2^19 one despite fewer nodes**. Now only small tables that fit in L2 are used, and no
+table of that size is kept.
+
+A dedicated table for 5–6 empties is itself worth -13% nodes (FFO40-45). The main table, which
+decides overwrites by empties, keeps no shallow entries, so without a split it is as if there
+were no table.
+
+### Main table capacity
+
+Results for 30 problems at 26–30 empties, close to exact solves in real games, on 8 threads:
+
+| Entries | Size | Time | Nodes |
+| ---: | ---: | ---: | ---: |
+| 2^22 | 134 MB | 137.7 s | 71.5G |
+| **2^24** | **537 MB** | **131.3 s** | 67.9G |
+| 2^26 | 2.15 GB | 130.7 s | 66.7G |
+
+The gap to 2^26 is small, so the app defaults to 2^24. For problems that search billions of
+nodes, a bigger table helps. On FFO50, 51, 53, 54 and 57, going from 2^22 to 2^26 gave -14 to
+-16% nodes and -23 to -31% time.
+
+## Prefetching
+
+Before probing the main table, a prefetch is issued from the hash. At 11–12 empties in a wide
+window, **the stable-disc cutoff computation hides the memory latency** before the table is read.
+At 14 or more empties, move generation issues the prefetch as it makes each child's hash, so the
+ETC right after, which touches every child's entry, is hidden as is.
+
+Prefetching uses the `prfm` instruction on arm64 and `_mm_prefetch` on x86-64. There is a version
+that loads into L1 and one that loads into L2.
+
+In the endgame exact solve, it was **-2.2% time on FFO40-49, with the node count matching at
+593,042,373**. Besides that, **no longer probing the same position twice** was -1.0%, and in the
+wide-window search **moving the table probe after the stable-disc cutoff, and neither ordering
+nor storing at nodes with only one move**, was -1.1%.
+
+**Prefetch only the tables the children actually probe.** The small per-thread tables are in
+L2, and computing the hash costs more than the latency it would hide. Limiting it to the main
+table made the same tree another 0.35% faster.
+
+The endgame numbers in this section were measured on KUROOBI before the endgame ordering took its
+current form.
+
+The midgame and game searches use the L2 version.
+
+| Search | Where it is issued | Effect |
+| --- | --- | ---: |
+| Midgame | when ordering makes a child's board | 9.81 → 10.49 Mnps (depth 14, 1 thread) |
+| Games | before searching the current child, for the next one | 2.245 → 2.198 s (depth 20, 1 thread, 2^26 entries) |
+
+## ETC (Enhanced Transposition Cutoff)
+
+Before searching the children, it **goes once through the transposition table entries of the
+children it made**. If any of their upper bounds shows that the node fails high, it can cut
+without searching.
+
+A child's hash takes two CRC32 instructions, and the entries are already prefetched, so what it
+pays is little more than the probes.
+
+The lowest empties where it is used is set by **which table the children are in**. Probing the
+main table at empties where the children are in another table finds nothing. In the endgame it is
+used at 13 or more empties.
+
+- **14 or more empties** — probe the children's (13 or more empties) main table
+- **13 empties** — width-1 windows only. The children's (12 empties) bounds are in the per-thread
+  width-1 window table, so that table is probed instead of the main one
+- **12 or fewer empties** — not used. Starting from 12 empties reduces nodes but increases time
+
+Adding it gave **717M → 552M nodes and 50.5 s → 38.1 s on FFO40-45** (measured using it from 8
+empties up). This value was measured on KUROOBI before the endgame ordering took its current form.
+
+### In the midgame it depends on the search
+
+In the game search it is used **at non-PV nodes of depth 6 or more**. At depth 24 on 1 thread,
+with every move and value the same, it went **from 4.95–5.02 to 4.83–4.97 s (-2.0%), with -2%
+nodes**. The children's tables are probed **before any child is searched**, the transposition
+table move included.
+
+In the fixed-depth midgame search, on the other hand, it was measured and **not added.**
+
+| Lowest depth for ETC | Probes | Cutoffs | Nodes |
+| ---: | ---: | ---: | ---: |
+| 4 | 40,598 | **52 (0.13%)** | −1.3% |
+| 8 | 2,934 | **0** | no fewer |
+| 12 | 167 | **0** | no fewer |
+
+Only 0.13% of the probes at depth 4 cut, and at depths 8 and 12 not a single one did. **Deep
+nodes never cut** because the searches progress differently.
+
+- **Endgame** — the position follows from the set of empty squares, so **the same position is
+  easily reached by another order.** A child is likely to be in the table already
+- **Fixed-depth midgame search** — iterative deepening goes from shallow to deep, so **the
+  children of deep nodes have not been searched yet.** Only the side near the leaves is in the
+  table, and the trees below are small there, so cutting gains little
+
+This search reads the transposition table move alone before ordering to take its cutoff, and
+eval-based ordering narrows the branches actually searched to about 3. **The child that helps
+most had already been searched before ETC would look.**
+
+**The same technique gives different results depending on where it is placed.** Before bringing
+in a technique that worked elsewhere, look at which parts of your own search are already covered.
+
+## Sharing between threads
+
+Every shared table's entry is 16 bytes or more and does not fit in one 64-bit atomic. A
+concurrent reader may read an entry mixed from separate writes.
+
+KUROOBI uses no locks and **writes the position XORed with the contents.** The endgame table is
+three 64-bit atomics, and every read and write is `Relaxed`.
+
+```rust
+// write: d is one word packing the bounds, empties, best move and so on
+a.store(black ^ d);
+b.store(white ^ d.rotate_left(32));
+w.store(d);
+
+// read
+let d = w.load();
+let black = a.load() ^ d;
+let white = b.load() ^ d.rotate_left(32);
+// a miss if black and white differ from the position probed
+```
+
+When two writes mix, `d` and its XOR partner disagree. The restored board matches no position,
+so **a mixed entry is read as a miss.**
+
+<FigFlow
+  caption="An entry mixed from two writes is read as a miss"
+  steps={[
+    { n: 'Writer A', sub: '`black_A ^ d_A`, `d_A`' },
+    { n: 'Entry', sub: '`black_A ^ d_A`, `d_B`', role: 'bad', from: { n: 'Writer B', sub: '`black_B ^ d_B`, `d_B`' } },
+    { n: 'Reader', sub: '`black_A ^ d_A ^ d_B`' },
+    { n: 'Position does not match: miss', role: 'ok' },
+  ]}
+/>
+
+All of KUROOBI's shared tables take this form.
+
+| Table | How it is written |
+| --- | --- |
+| Endgame main table | The 2 board words, each XORed with the contents word (3 words) |
+| Game search table | The 64-bit hash XORed with the contents word (2 words) |
+| Fixed-depth midgame search table | The 64-bit hash XORed with both the bounds word and the extra-info word (3 words) |
+| NNUE eval cache (2 MB) | The 2 board words, each XORed with the value word (3 words) |
+
+Compared with locks:
+
+| Method | Measured |
+| --- | --- |
+| 4096 spinlocks, chosen by the low bits of the hash | 475.9 Mnps on 8 threads (FFO40-59). Even on 1 thread, 2% slower for taking the lock |
+| **XOR (current form)** | **486.1 Mnps (+2.2%)**. Same node count on 1 thread |
+
+This table was measured on the endgame main table, on KUROOBI before the endgame ordering took its
+current form.
+
+The eval cache also went from 76.6 to 70.9 ns per node on 8 threads (depth 21) when it switched
+from a sequence lock to XOR. The compare-and-swap on every write was taking cache lines away
+from the other cores.
+
+**Losing an entry only costs nodes, never correctness.** The table is only advice, so a
+doubtful entry can be thrown away. The one thing to guard is **never returning another
+position's value**.
+
+## Guidelines for building one
+
+- **Make entries a pair of bounds.** One tagged value answers only half the question
+- **Make the pruning width a gate, just like depth.** Handing a loose pruning's value to a
+  cautious search looks faster and plays weaker
+- **Associativity matters in parallel.** When shallow writes arrive from every thread, deep
+  results do not survive in 1-way
+- **Incremental updates are not always cheap.** A hash made from the board takes two instructions
+- **Probe big tables only at nodes with many empties.** Near the leaves, use small tables that
+  fit in L2, and decide by time, not nodes
+- **Prefetch only the tables the children actually probe**
+- **ETC helps only where the children's tables are filled.** Measure it wherever it is placed
+- **Instead of locks, write the position XORed with the contents.** A mixed entry only becomes a
+  miss and never returns another position's value
+
+## Related
+
+- [Search and move ordering](/en/notes/move-ordering/) — the transposition table move and pulling in child rows
+- [Endgame solve](/en/notes/endgame-solve/) — paths by empties and the small tables
+- [Selective search (ProbCut)](/en/notes/probcut/) — the pruning width the table records
+- [Parallel search](/en/notes/parallel-search/) — threads sharing the table
+- [Running in the browser (wasm)](/en/notes/wasm/) — the same hash on every target

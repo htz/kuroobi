@@ -1,0 +1,541 @@
+---
+title: Running in the browser (wasm)
+summary: How to bring an Othello engine that runs natively into the browser with WebAssembly, without rewriting it. Following KUROOBI's implementation, this note covers replacing the clock, threads and files, checking that node counts match the native build, speeding up with SIMD and threads, and how to build the models it ships.
+date: 2026-12-02
+tags: [web]
+---
+
+import { FigColumns } from '../../../components/notes/FigAxis';
+import { FigMasks } from '../../../components/notes/FigBoard';
+import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigLanes, FigSequence } from '../../../components/notes/FigLanes';
+
+Build an engine that runs natively to WebAssembly (wasm), and it **searches on the
+reader's own CPU, with nothing to install.** No position has to be sent to a server either.
+
+A build that compiles is not a build that works, though. The browser **has no clock,
+no threads and no files**, and CPU-specific SIMD instructions are not available. This note
+covers **what KUROOBI replaces to bring its existing engine over without rewriting it,
+how it makes it fast, and how it checks that it is correct**.
+
+The native mechanisms themselves have their own notes
+([move ordering](/en/notes/move-ordering/), [NNUE](/en/notes/nnue/), [parallel search](/en/notes/parallel-search/)).
+
+## Measurement conditions
+
+KUROOBI is written in Rust, and its evaluation function is an NNUE. All measurements are on
+an Apple Silicon Mac (8 performance cores, 2 efficiency cores). The SIMD gains are from Node;
+thread counts and ordering are from Chrome. Absolute values change with the environment,
+but the ratios should carry over.
+
+## The overall shape
+
+<FigFlow
+  caption="How the page, the Workers, wasm and the shared memory connect"
+  steps={[
+    { n: 'Page', sub: 'the screen' },
+    { n: 'Engine Worker', role: 'main', label: '`postMessage`', both: true },
+    { par: [
+      [{ n: 'wasm', sub: 'the engine', label: 'plain function calls' }],
+      [{ n: 'Thread Workers', sub: 'several', label: 'started before the search', dashed: true }],
+    ] },
+    { n: 'Shared memory', sub: 'transposition tables, eval tables', role: 'approx' },
+  ]}
+/>
+
+**The engine always runs inside a Worker.** A search holds the calling thread until it
+finishes, so if it runs on the same thread as the screen, not even a button responds while
+it thinks.
+
+KUROOBI has two builds and picks one by the state of the page.
+
+| | Single-thread build | Threaded build |
+| --- | --- | --- |
+| Target | `wasm32-unknown-unknown` | `wasm32-wasip1-threads` |
+| Runs when | the browser has SIMD | in addition, the page is cross-origin isolated |
+| `std::time` | not available | available through WASI |
+| `std::thread` | not available | available through WASI |
+| wasm size (brotli) | 0.12 MB | 0.16 MB |
+
+## Only numbers cross the boundary
+
+The page and wasm talk through `extern "C"` functions, and **only numbers pass between them**.
+
+- A board is two 64-bit integers and the side to move. The JS side passes them as BigInt
+- Byte arrays such as a model: wasm provides `alloc(len)`, JS writes into it and passes the
+  pointer and length
+- Results are read one at a time through getters such as `last_score()` and `last_depth()`
+
+```rust
+#[no_mangle]
+pub extern "C" fn set_position(black: u64, white: u64, black_to_move: u32) { /* ... */ }
+
+#[no_mangle]
+pub extern "C" fn choose(clock_ms: u32) -> i32 { /* square index, or -1 if there is no move */ }
+```
+
+A dozen or so functions are enough, and no binding generator is needed. The JS wrapper that
+hides the calling details is about 150 lines.
+
+**Inside, they call the same engine as the native build.** If the way levels are chosen or
+the clock is spent is copied over for the browser, the two places drift apart with every fix.
+
+## Replacing the three things that do not work
+
+On `wasm32-unknown-unknown`, the following three **compile but do not work**.
+
+| Missing | Replacement |
+| --- | --- |
+| Clock (`Instant::now`) | Import JS's `performance.now()` and wrap it in a type of the same shape |
+| Threads (`thread::spawn`) | The single-thread build never takes the path that starts one. The threaded build leaves it to WASI |
+| Files | Provide an entry point that reads from a byte array |
+
+For the clock, a type with the same name and only the operations the search uses is
+switched in by target. The calling code does not change.
+
+### Watching the deadline
+
+Natively, a **watcher thread** watches the deadline of the clock and sets a stop flag once
+it passes. The single-thread build cannot start that watcher.
+
+So **the side that checks the stop flag looks at the clock itself**.
+
+<FigLanes
+  caption="Who sets the stop flag"
+  lanes={[
+    { head: 'With threads', steps: [
+      { n: 'Watcher thread', sub: 'sets it at the deadline', role: 'main' },
+      { n: 'Stop flag' },
+      { n: 'Search', sub: 'reads it every time' },
+    ] },
+    { head: 'Single thread', steps: [
+      { n: 'Clock (JS)', sub: 'read once in 1024', role: 'main' },
+      { n: 'Stop flag' },
+      { n: 'Search', sub: 'reads it every time' },
+    ] },
+  ]}
+/>
+
+It does not look at the clock every time. Reading the clock is a **JS function call**, and
+the stop check comes at every node. KUROOBI reads the clock only once in 1024 checks.
+
+### Stopping mid-thought
+
+Sending "stop" to a Worker in the middle of a search does not reach it. A Worker does not
+take the next message until it returns from the search.
+
+So when KUROOBI stops a search partway, it **rebuilds the Worker**. With the model kept in the
+browser's cache (Cache Storage), a rebuild does not fetch it again.
+
+## Matching node counts with the native build
+
+The port is checked by **the move, the eval and the node count all matching the native
+build**. Matching values is not enough. Even when pruning or the transposition table behave
+differently, the values usually still agree.
+
+When only the node count differs, the first suspect is the **position hash**. If the hash is
+computed differently by target, the transposition table collides differently, and only the
+tree that is walked changes while the move and value stay the same. KUROOBI's hash is
+CRC32C, using the CPU instruction where there is one. wasm has no CRC32C instruction, but
+**a table look-up computes the same value**. With that, the same position has the same hash
+on every target.
+
+The comparison goes like this.
+
+- Run the native build, wasm (no SIMD) and wasm (SIMD) on the same positions, same depth, 1 thread
+- The positions are 12 midgame positions at a fixed depth and 6 solves from 20 empties
+- If the move, value and node count all match across the three, they walk the same tree
+- If they do not, the number representation, the hash or the order differs
+
+Once this check passes, **only speed** is left to compare. Compare on 1 thread, with the same
+network on both sides. KUROOBI's default native build uses a separate endgame network for
+the solve. The native build being compared is built with the same network setup as the
+browser's.
+
+## Writing SIMD
+
+The evaluation function is written with wasm's 128-bit SIMD (`simd128`). It handles eight
+16-bit integers at once. The compiler gets `-C target-feature=+simd128`.
+
+| To do | Instruction |
+| --- | --- |
+| Add in a feature row | `i16x8_add` |
+| Multiply-accumulate in a layer | `i32x4_dot_i16x8` (adds each adjacent pair of products into 32 bits) |
+| Multiply keeping the high half | None. Widen to 32 bits with `i32x4_extmul_low/high_i16x8` and shift right back |
+
+The multiply-accumulate has the same shape as AVX2's `_mm256_madd_epi16`. **The weight layout
+can be shared with AVX2**, and with the inputs reordered into pairs, one instruction advances
+four outputs.
+
+The condition is **the same integers as the scalar version**. Moving a single rounding or
+saturation step changes the value, and the match check above catches it.
+
+Total time for the 12 fixed-depth midgame positions and the 6 solves. Measured while other
+work was running on the same machine, so only the ratio matters.
+
+| | Time |
+| --- | --- |
+| wasm (no SIMD) | 63.9 s |
+| **wasm (SIMD)** | **10.8 s** |
+
+This table was measured on KUROOBI before the solve's ordering and transposition table took
+their current form.
+
+That is **5.9 times**. For an engine with a heavy evaluation, SIMD is the first thing worth
+adding.
+
+## Using threads
+
+### Shared memory and the page's conditions
+
+Searching with threads needs the Workers to share one memory (`SharedArrayBuffer`). The
+browser allows this only when the page is **cross-origin isolated**. Add these two headers to
+the page's response.
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+With them, images and fonts from other domains can no longer be loaded unless those domains
+allow it. Serving from your own domain leaves less to think about.
+
+`crossOriginIsolated` tells whether the page is isolated. If it is `false`, the single-thread
+build is used. **Without the headers, it keeps working, only slower.**
+
+### Using `std::thread` as is
+
+Built for `wasm32-wasip1-threads`, `std::thread` works on stable Rust. **KUROOBI's parallel
+search code runs on wasm unchanged.** In return, the host JS provides the WASI functions.
+The engine needs about these.
+
+| Function | Provided by |
+| --- | --- |
+| `clock_time_get` | `performance.timeOrigin + performance.now()` |
+| `random_get` | `crypto.getRandomValues` |
+| `poll_oneoff` (sleep) | Waiting out the time with `Atomics.wait` |
+| `fd_write` | Writing to the console |
+| `thread-spawn` | Handing over to a waiting Worker (next section) |
+
+There are two pitfalls.
+
+- The origin of `performance.now()` **differs per Worker.** Without adding `timeOrigin`,
+  times drift between threads and deadlines go wrong
+- `crypto.getRandomValues` **cannot write directly into shared memory.** Receive into a
+  normal array and copy
+
+### Start the Workers before the search
+
+Creating a Worker only when a thread start arrives leaves it stuck. **A Worker does not start
+until its creator returns to the event loop.** A searching thread does not return.
+
+So the needed number of Workers are created in advance and left waiting on the same memory.
+
+<FigSequence
+  caption="Handing a thread to a waiting Worker"
+  who={['Searching thread', 'Shared control array', 'Waiting Worker']}
+  steps={[
+    { note: 2, text: 'waits in `Atomics.wait`' },
+    { from: 0, to: 1, text: 'claim a free slot with `compareExchange`' },
+    { from: 0, to: 1, text: 'write the thread id and argument' },
+    { from: 0, to: 2, text: '`Atomics.notify`' },
+    { self: 2, text: 'run `wasi_thread_start`' },
+    { from: 2, to: 1, text: 'mark the slot free when done' },
+  ]}
+/>
+
+No messages are used, only a shared array and `Atomics`. Any thread can start any other.
+
+**The first instance to be created is the searching one.** Initialising the memory and
+setting up the first thread's area happen only in the first instance on that memory.
+Creating the Workers first breaks the searching side's area.
+
+### How many to keep waiting
+
+**The search's thread count is not enough.** KUROOBI's search keeps midgame helpers (thread
+count − 1) and solve helpers (thread count − 1) separately, and clearing the solve's
+transposition table is also split over as many threads as the thread count. These can all
+exist at once, so the most in use at the same time is 10 at 4 threads and 22 at 8 threads.
+
+```
+needed = 3 × (threads − 1) + 1
+```
+
+Add 4 spares to that. No more than the configured thread count compute at once; the rest
+only wait. Too few, and a thread start fails and the search crashes.
+**Count for the moment that uses the most (a midgame search going straight into a solve,
+for example).**
+
+### How many threads to search with
+
+The solve is the total time for 4 positions at 22–26 empties; the midgame is the total time
+for 4 depth-18 searches.
+
+<FigColumns
+  caption="Total solve time by thread count"
+  x={[1, 2, 4, 6, 8, 10]}
+  values={[33.78, 17.72, 9.22, 6.11, 4.86, 4.63]}
+  digits={2}
+  yLabel="seconds"
+  xLabel="threads"
+/>
+
+| Threads | Solve | vs 1 thread | Midgame | vs 1 thread |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 33.78 s | 1.0 | 2.08 s | 1.0 |
+| 2 | 17.72 s | 1.9 | 1.04 s | 2.0 |
+| 4 | 9.22 s | 3.7 | 0.48 s | 4.3 |
+| 6 | 6.11 s | 5.5 | 0.45 s | 4.6 |
+| **8** | **4.86 s** | **7.0** | **0.40 s** | **5.2** |
+| 10 | 4.63 s | 7.3 | 0.42 s | 5.0 |
+
+This table and figure were measured on KUROOBI before the solve's ordering, transposition
+table and parallel small solves took their current form.
+
+It scales cleanly up to the number of performance cores (8), and hardly at all from the
+9th thread, which lands on an efficiency core. The midgame even gets a little slower.
+
+All the browser can tell is the total number of cores (`navigator.hardwareConcurrency`), not
+the number of performance cores. KUROOBI uses "**cores − 2, at most 8**". The two are left
+for the screen.
+
+Safari answers 4 whatever the actual core count. When Safari answers 4, KUROOBI takes it as
+6. Every iPhone and Mac has at least 6 cores.
+
+### Memory
+
+The limit of the shared memory is set at build time, and the browser **reserves it up
+front.** The default 1 GB is too much for a phone. KUROOBI uses about 250 MB (two 32 MB
+transposition tables), so the limit is 512 MB.
+
+```toml
+[target.wasm32-wasip1-threads]
+rustflags = ["-C", "target-feature=+simd128", "-C", "link-arg=--max-memory=536870912"]
+```
+
+## Evaluation models
+
+In the browser too, KUROOBI uses NNUE both for the midgame eval and for ordering in the
+solve. There are two networks.
+
+| | Role | Shipped file | After brotli |
+| --- | --- | ---: | ---: |
+| **Main** | Midgame eval; ordering and selective pruning in solves at 21 or more empties | 43.7 MB | 25.1 MB |
+| **Ordering** | Ordering in solves at 20 or fewer empties | 2.0 MB | 1.4 MB |
+
+### Input patterns
+
+The board is read by cutting it into fixed shapes (patterns). Each square in a shape is one
+of three, "empty, black, white", which makes a **base-3 index**, and that index is one
+feature. A shape of n squares has 3ⁿ indices.
+
+<FigMasks
+  caption="The NNUE input patterns (9 shapes, 32 with their orientations)"
+  keys={['Orientation drawn', 'Other orientations']}
+  masks={[
+    ['Inner 2×4', '8 squares × 4', '..........2222...122221..11..11..11..11..111111...1111..........'],
+    ['Main diagonal', '8 squares × 2', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
+    ['Center 2×4 (horizontal)', '8 squares × 1', '..........................2222....2222..........................'],
+    ['Center 2×4 (vertical)', '8 squares × 1', '...................22......22......22......22...................'],
+    ['Edge', '8 squares × 4', '222222221......11......11......11......11......11......111111111'],
+    ['Edge 2×4', '8 squares × 8', '.222211.1222211111....1111....1111....1111....1111111111.111111.'],
+    ['Corner 3×3', '9 squares × 4', '222..111222..111222..111................111..111111..111111..111'],
+    ['Near-center 3×3', '9 squares × 4', '.........222111..222111..222111..111111..111111..111111.........'],
+    ['Diagonal 7', '7 squares × 4', '.2....1.1.2..1.1.1.21.1...1121....1112...1.11.2.1.1..1.2.1....1.'],
+  ]}
+/>
+
+| Shape | Squares | Orientations | Rows per table |
+| --- | ---: | ---: | ---: |
+| Inner 2×4 | 8 | 4 | 6,561 |
+| Main diagonal | 8 | 2 | 6,561 |
+| Center 2×4 (horizontal, vertical) | 8 | 1 each | 6,561 |
+| Edge | 8 | 4 | 6,561 |
+| Edge 2×4 | 8 | 8 | 6,561 |
+| Corner 3×3 | 9 | 4 | 19,683 |
+| Near-center 3×3 | 9 | 4 | 19,683 |
+| Diagonal 7 | 7 | 4 | 2,187 |
+
+That makes 32, and every position always yields **exactly 32 features**. None is larger than
+9 squares. The network learns how shapes combine, so the shapes themselves need not be fine.
+
+**The shapes are the same as the native build's.** Incremental index updates and the midgame
+search code carry over unchanged; in the main network only the width changes. In the solve,
+the ordering network differs from the native one ([see below](#the-ordering-network)), so
+build settings switch the ordering weights and lookahead depth, the selective search's
+levels and the pruning formula.
+
+The two networks look up the same indices in **differently laid-out tables**.
+
+| | Main | Ordering |
+| --- | --- | --- |
+| Table layout | Separate per orientation (32 tables) | Shared by symmetric orientations (9 tables) |
+| Features (rows) | 297,432 | 80,919 |
+
+The shared side also **keeps the main network's pattern order and square order.** It can read
+the indices the search updates incrementally as they are, with no need to rebuild them for
+ordering. Only where each table starts differs.
+
+### The main network
+
+<FigFlow
+  caption="The main network for the browser"
+  legend={[['table look-up', 'approx'], ['dense layer', 'main'], ['output', 'ok']]}
+  steps={[
+    { n: '32 features' },
+    { par: [
+      [{ n: 'Feature table', sub: '297,432 rows × 128', role: 'approx' }, { n: 'first 64 × last 64', sub: '→ 64', label: 'sum 32 rows' }],
+      [{ n: 'Phase table', sub: '297,432 rows × 16', role: 'approx' }, { n: 'clip to 0–1, square', sub: '→ 16', label: 'sum 32 rows' }],
+    ] },
+    { n: '80' },
+    { n: 'L1', sub: '81 → 16', role: 'main', from: { n: 'mobility of the side to move' } },
+    { n: 'L2', sub: '32 → 64', role: 'main', label: 'squared and plain: 32' },
+    { n: 'Output', sub: '144 → 1', role: 'main', from: { n: '80', role: 'ref', label: 'as is', dashed: true } },
+    { n: 'Disc difference', role: 'ok' },
+  ]}
+/>
+
+- **Feature table** — The 128 values from summing 32 rows are split into a first and last half,
+  and each position is multiplied with its counterpart to give 64. The multiplication lets it
+  hold relations between features that sums alone cannot express
+- **Phase table** — A second, narrower table looked up from the same features
+- **L1 onward** — 60 sets of weights, one per game stage (number of discs placed); one eval
+  uses one set. The mobility of the side to move is added to the input here
+- **Output** — Besides L2's 64 values, the 80 values before L1 connect to it directly
+
+**The table sums are built at the leaves.** During the search only the 2-byte indices are
+updated incrementally. Summing 32 rows only at the positions being evaluated reads and writes
+less memory than fixing a wide sum on every move.
+
+The size is set almost entirely by the two tables.
+
+| | Native main | Browser main |
+| --- | --- | --- |
+| Feature table width | 256 (128 after the product) | 128 (64 after the product) |
+| Phase table | width 128 × 6 sets (10 stages each) | width 16 × 1 set (shared by all stages) |
+| L1 / L2 | 16 / 64 | 16 / 64 |
+| Sets per stage | 60 | 60 |
+| Tables in 16 bits (2 sides to move) | 1.2 GB | 171 MB |
+
+The native one is not a size a page can make you download. **What shrinks is the row width;
+the shapes, the per-stage sets and the size of L1 onward stay.** The browser one is retrained
+at the chosen width.
+
+There are two sides to move because indices are kept in black and white colours. White to move
+needs the rows of indices with black and white swapped, so a pre-swapped table is kept too and
+each look-up stays a single one. **Only one side is shipped**; the other is built at load time.
+
+### The ordering network
+
+The structure is the same as the main one; only the widths differ.
+
+| | Main | Ordering |
+| --- | ---: | ---: |
+| Feature table width | 128 (64 after the product) | 16 (8 after the product) |
+| Phase table width | 16 | 8 |
+| L1 | 81 → 16 | 17 → 4 |
+| L2 | 32 → 64 | 8 → 16 |
+| Output | 144 → 1 | 32 → 1 |
+
+**It trains only on positions with 14–22 empties.** It is used at 20 or fewer, but a little
+beyond the boundary is included. The tables start from the main network's leading columns,
+averaged over the orientations that share a table.
+
+Starting from random values needs small initial values. Summing 32 positive random rows exceeds
+the activation's upper limit from the start, the gradient vanishes and training never begins.
+KUROOBI divides the feature table's initial values by 4.
+
+The native solve also has an endgame network, but **its structure is different**, and neither
+can read the other.
+
+| | Native endgame network | Browser ordering network |
+| --- | --- | --- |
+| Empties read | 30 or fewer | 20 or fewer |
+| Tables | width 128 in i8, 3 sets of 10 stages | widths 16 and 8 (shipped as i8, computed in i16), shared by all stages |
+| After the tables | clip to 0–1, square, one dot product | L1, L2 and output of the same shape as the main network |
+| Indices | indices from black's and from white's view side by side, updated incrementally | the same indices as the main network |
+| Used for | ordering, and pruning in the selective search before the exact solve (20 or fewer empties) | ordering |
+
+In the browser, selective pruning is decided by a shallow search with the main network, not
+the ordering one.
+
+Why it switches at few empties is explained [in a later section](#a-small-network-for-the-last-empties-of-the-solve).
+
+## Shipping the models
+
+In the file, **only the two tables are i8**. The step is per column: "largest absolute value ÷ 127".
+L1 onward is small (just under 1 MB for the main network) and stays f32.
+
+- **The shipped form and the computed form can differ.** i8 is the form for shipping; at load
+  time it is widened to 16-bit tables. Computation stays in 16 bits
+- **Convert one row at a time.** Building the whole f32 table before converting needs several
+  times the memory for that moment
+- **Make the same file readable natively.** Games and measurements can then use the shipped
+  file itself
+
+### Caching
+
+Models and wasm **carry a hash of their content in their names** and are cached for a long time
+(1 year). The current names are written in a small index (JSON), which is not cached. Shipping
+a new model only means the index points to a new name.
+
+Compression is **done before upload**. Many CDNs' automatic compression has a size limit
+(CloudFront's is 10 MB), and a large model would be served uncompressed.
+
+## A small network for the last empties of the solve
+
+The browser's solve uses the evaluation function to order moves. **Near the leaves, the cost
+of the eval outweighs the quality of the ordering.** So KUROOBI switches to the ordering network
+only at 20 or fewer empties.
+
+The comparison is the time to finish FFO problems 33–51 and 40–59 twice each, in Chrome with 8
+threads. The control orders everything with the main network, and every answer is checked to be
+correct.
+
+| Problems | All with the main network | Small one near the end | Time | Nodes | Nodes/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FFO 33–51 | 13.09 s | **11.35 s** | −13.3% | +7% | +24% |
+| FFO 40–59 | 122.7 s | **105.8 s** | −13.7% | +22% | +42% |
+
+This table was measured on KUROOBI before the transposition table and parallel small solves
+took their current form.
+
+**Nodes go up, and time goes down.** The small network makes each node's eval lighter, so even
+though slightly rougher ordering adds nodes, it runs faster by more than that. Judged only by the
+native yardstick of "fewer nodes", this setup would be dropped. Moving the boundary to 18 or 22
+empties made FFO 40–59 slower, and 22 was slower on FFO 33–51 too.
+
+With this small network, **the eval cache is not used either.** Recomputing is 2–3% faster than
+8 threads fighting over the same cache lines.
+
+## Cautions when comparing speed
+
+- **Do not compare nodes per second between engines.** What counts as one node differs. Compare
+  the time to finish the same problems
+- **Short problems show low nodes per second.** Fixed per-problem costs (clearing the
+  transposition table, waking threads) take a larger share
+- **Do not carry over native results.** The same change can flip from gain to loss when the
+  ratio of eval cost to search cost differs
+
+## Guidelines for building one
+
+- **Do not copy the engine.** Replace only the clock, the watcher and the loading entry points
+- **Match node counts before making it fast.** Matching values alone cannot reveal a different
+  tree being walked
+- **Write SIMD to give the same integers as the scalar code**
+- **Keep `std::thread` and start the Workers first.** Creating them when a start arrives does
+  not work
+- **Count waiting Workers for the moment that uses the most**
+- **Keep a single-thread build.** If the page's conditions are missing, it is only slower
+- **Keep the native patterns and shrink only the network's width.** Incremental updates and
+  search carry over
+- **Separate the shipped form (i8) from the computed form (i16)**
+- **Decide by the time wasm takes to finish**
+
+## Related
+
+- [NNUE](/en/notes/nnue/) — quantization and SIMD
+- [Parallel search](/en/notes/parallel-search/) — YBWC and Lazy SMP
+- [Transposition table](/en/notes/transposition-table/) — hashing and collisions
+- [Time control](/en/notes/time-control/) — how deadlines are set
+- [Endgame solve](/en/notes/endgame-solve/) — ordering and the paths by empties
