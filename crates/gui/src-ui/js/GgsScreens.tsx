@@ -14,6 +14,7 @@ import { FormulaEditor, MatchRow, Tag, type Match, type NavId } from './componen
 import { Board, type Cell, type EvalInfo } from './components/board';
 import { EvalTrend, PlayerRow } from './components/data';
 import { flipped, type Prefs } from './prefs';
+import { secsOfDt } from './when';
 import { askSheet } from './AskSheet';
 import { Lobby, takeFocus } from './ggs/Lobby';
 import { focusPlayer, Players } from './ggs/Players';
@@ -22,7 +23,7 @@ import { Chat } from './ggs/Chat';
 import { Tourney } from './ggs/Tourney';
 import { Console } from './ggs/Console';
 import { Login } from './ggs/Login';
-import { act, condLine, ListHead, ListPane, Page, signed as signedNum, sumBoards, TitleBit, type TrendPoint } from './ggsui';
+import { act, condLine, lastEval, ListHead, ListPane, Page, signed as signedNum, sumBoards, TitleBit, type TrendPoint } from './ggsui';
 
 export function GgsScreen({ nav, snap, onNav, prefs, onKifu }: {
   nav: NavId; snap: GgsSnapshot | null; onNav: (id: NavId) => void; prefs: Prefs;
@@ -147,7 +148,7 @@ function GgsPlay({ snap, onNav, prefs, onKifu }: {
                         <Button onClick={() => act(ggsApi.raw(`tell /os cancel ${sent[0].id}`))}>{t('lobby.cancel')}</Button>
                       )}
                     </> : <>
-                      <Button variant="primary" onClick={() => askSheet.open({})}>{t('ask.title')}</Button>
+                      <Button variant="primary" onClick={() => askSheet.open({})}>{t('ask.open')}</Button>
                       <Button onClick={() => onNav('ggs-lobby')}>{t('play.to_lobby')}</Button>
                     </>} />
       </>
@@ -249,6 +250,7 @@ function GgsPlay({ snap, onNav, prefs, onKifu }: {
                 <EvalTrend points={trendOf(pair, names[0])} plies={Math.max(...pair.map(pliesOf))} height={h}
                            title={t('play.trend_title', { name: names[0] })}
                            split={pair.length === 2 ? splitAt(pair[0], pair[1]) : undefined}
+                           aligned={pair.length === 2 ? alignedAt(pair[0], pair[1]) : undefined}
                            names={{ mine: names[0], opp: names[1] }} />
               )} />
           )}
@@ -309,12 +311,16 @@ function matchRowOf(g: MatchView[], login: string): Match {
   const a = mine ? login : blackOf(m);
   const b = mine ? (m.opp_name || '?') : m.players.find((p) => p.name !== a)?.name ?? '?';
   const sum = matchSum(g, a);
+  const live = !g.every((x) => x.over);
   return {
-    mine, live: !g.every((x) => x.over),
+    mine, live,
+    ev: live ? lastEval(trendOf(g, a)) : null,
     black: a, white: b,
     kind: gtypeLabel(m.gtype),
     diff: sum,
     ended: g.map((x) => x.ended).find(Boolean) || undefined,
+    // A record carries its date only once it ends; until then, when this app first saw the match.
+    when: secsOfDt(/DT\[([^\]]*)\]/.exec(m.ggf)?.[1] ?? '') || Math.floor(m.started_ms / 1000) || undefined,
   };
 }
 
@@ -409,6 +415,14 @@ function splitAt(a: MatchView, b: MatchView): number | undefined {
   const n = Math.min(pa.length, pb.length);
   for (let i = 0; i < n; i++) if (pa[i] !== pb[i]) return i + 1;
   return undefined;
+}
+
+// While the two boards stand at different moves, the slower one's: the sum past it still holds that board's last value.
+function alignedAt(a: MatchView, b: MatchView): number | undefined {
+  const [na, nb] = [placed(a), placed(b)];
+  // A slower board that has already ended holds its final value, which is settled.
+  const slow = na < nb ? a : b;
+  return na === nb || slow.over ? undefined : Math.min(na, nb);
 }
 
 const pliesOf = (m: MatchView) => m.cells.filter((c) => c === 0).length + placed(m);

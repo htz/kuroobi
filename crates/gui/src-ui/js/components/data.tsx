@@ -505,7 +505,7 @@ export function RateChart({ points, height, width, dates, labels, hover, onHover
   );
 }
 
-const W_OUTCOME = 28, W_DISCS = 44, W_RATING = 72, W_DELTA = 44, W_WHEN = 64, W_ENDING = 72, W_BOARD = 170;
+const W_OUTCOME = 28, W_DISCS = 44, W_RATING = 72, W_DELTA = 44, W_WHEN = 88, W_ENDING = 72, W_BOARD = 170;
 // The board columns give way first, so the opponent column survives the narrowest window.
 const W_OPP_MIN = 80;
 const BOARD_COL: React.CSSProperties = { flex: `0 1 ${W_BOARD}px`, minWidth: 100 };
@@ -737,7 +737,7 @@ export function MoveScrub({ plies, cursor, blunder, onSeek, nav = true }: {
   );
 }
 
-export function EvalTrend({ points, plies, height = 96, title, split, names }: {
+export function EvalTrend({ points, plies, height = 96, title, split, aligned, names }: {
   points: {
     x: number; mine: number | null; opp: number | null;
     mySecs?: number | null; oppSecs?: number | null;
@@ -747,6 +747,9 @@ export function EvalTrend({ points, plies, height = 96, title, split, names }: {
   title?: string;
   /** The move at which a synchro pair's two boards first played differently. */
   split?: number;
+  /** While a pair's boards stand at different moves, the slower one's move: past it the sum holds that board's
+   * last value, so the graph is faded there. */
+  aligned?: number;
   /** Player names for the two lines (the graph never says "me": GGS screens name everyone). */
   names: { mine: string; opp: string };
 }) {
@@ -790,12 +793,14 @@ export function EvalTrend({ points, plies, height = 96, title, split, names }: {
   // A short graph keeps every grid line but labels only as many as fit without touching.
   const every = Math.max(1, Math.ceil(14 / Math.max(1, y(0) - y(step))));
 
-  const path = (pick: (p: (typeof points)[number]) => number | null) => {
+  const settled = (p: (typeof points)[number]) => aligned == null || p.x <= aligned;
+  const path = (pick: (p: (typeof points)[number]) => number | null, part: 'settled' | 'held' = 'settled') => {
     let d = '';
     let pen = false;
     points.forEach((p, i) => {
       const v = pick(p);
       if (v == null) return;
+      if (part === 'settled' ? !settled(p) : aligned == null || p.x < aligned) return;
       d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
       pen = true;
     });
@@ -829,7 +834,7 @@ export function EvalTrend({ points, plies, height = 96, title, split, names }: {
         {/* Only the key; the numbers for the move under the pointer float in the graph. */}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 'var(--sp-3)', minWidth: 0, overflow: 'hidden' }}>
           <span><span style={{ color: 'var(--accent)' }}>—</span> {names.mine}</span>
-          <span><span style={{ color: 'var(--sub)' }}>—</span> {names.opp}</span>
+          <span><span style={{ color: 'var(--text)' }}>—</span> {names.opp}</span>
         </span>
       </div>
       <svg ref={attach} viewBox={`0 0 ${w} ${height}`}
@@ -868,6 +873,14 @@ export function EvalTrend({ points, plies, height = 96, title, split, names }: {
           <g pointerEvents="none">
             <line x1={xAt(split)} y1={pad} x2={xAt(split)} y2={height - padB}
                   stroke="var(--gold)" strokeWidth={1.5} strokeDasharray="4 3" />
+            <text x={xAt(split)} y={pad - 1} textAnchor="middle" fontSize={10} fill="var(--gold)">{split}</text>
+          </g>
+        )}
+        {aligned != null && aligned <= slots && (
+          <g pointerEvents="none">
+            <line x1={xAt(aligned)} y1={pad} x2={xAt(aligned)} y2={height - padB}
+                  stroke="var(--sub)" strokeWidth={1.5} />
+            <text x={xAt(aligned)} y={pad - 1} textAnchor="middle" fontSize={10} fill="var(--sub)">{aligned}</text>
           </g>
         )}
         {marks.map((n) => (
@@ -878,27 +891,38 @@ export function EvalTrend({ points, plies, height = 96, title, split, names }: {
                   fontSize={9} fill="var(--sub)">{n}</text>
           </g>
         ))}
-        <path d={path((p) => p.opp)} fill="none" stroke="var(--sub)"
-              strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        {/* The opponent's thinner line goes over ours, so a stretch both share still shows both. */}
         <path d={path((p) => p.mine)} fill="none" stroke="var(--accent)"
               strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        {points.map((p, i) => (
-          <g key={i}>
-            {p.opp != null && (
-              <circle cx={x(i)} cy={y(p.opp)} r={1.6} fill="var(--sub)" />
-            )}
-            {p.mine != null && (
-              <circle cx={x(i)} cy={y(p.mine)} r={1.6} fill="var(--accent)" />
-            )}
+        <path d={path((p) => p.opp)} fill="none" stroke="var(--text)"
+              strokeWidth={1} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        {aligned != null && (
+          <g opacity={0.4}>
+            <path d={path((p) => p.mine, 'held')} fill="none" stroke="var(--accent)"
+                  strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+            <path d={path((p) => p.opp, 'held')} fill="none" stroke="var(--text)"
+                  strokeWidth={1} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           </g>
-        ))}
+        )}
+        {points.map((p) => {
+          // Where both values meet, ours rings theirs; past the aligned move everything is faded.
+          const mark = (v: number, c: string) => <circle cx={xAt(p.x)} cy={y(v)} r={2.2} fill={c} />;
+          const meet = p.mine != null && p.mine === p.opp;
+          return (
+            <g key={p.x} opacity={settled(p) ? 1 : 0.4}>
+              {meet && <circle cx={xAt(p.x)} cy={y(p.mine!)} r={3.2} fill="var(--bg)" stroke="var(--accent)" strokeWidth={1.6} />}
+              {!meet && p.mine != null && mark(p.mine, 'var(--accent)')}
+              {p.opp != null && mark(p.opp, 'var(--text)')}
+            </g>
+          );
+        })}
         {at != null && (
           <g pointerEvents="none">
             <line x1={x(at)} y1={pad} x2={x(at)} y2={height - padB}
                   stroke="var(--sub)" strokeWidth={1} strokeDasharray="2 2" />
             {points[at].opp != null && (
               <circle cx={x(at)} cy={y(points[at].opp)} r={3}
-                      fill="var(--bg)" stroke="var(--sub)" strokeWidth={2} />
+                      fill="var(--bg)" stroke="var(--text)" strokeWidth={2} />
             )}
             {cur && (() => {
               // A box beside the pointer's line: the move, then each side's eval and think time.
@@ -915,7 +939,7 @@ export function EvalTrend({ points, plies, height = 96, title, split, names }: {
                   {lines.map((l, i) => (
                     <g key={i}>
                       {i > 0 && <line x1={bx + 6} y1={9.5 + i * 13} x2={bx + 16} y2={9.5 + i * 13}
-                                      stroke={i === 1 ? 'var(--accent)' : 'var(--sub)'} strokeWidth={2} />}
+                                      stroke={i === 1 ? 'var(--accent)' : 'var(--text)'} strokeWidth={2} />}
                       <text x={bx + 6 + (i ? 14 : 0)} y={13 + i * 13} fontSize={10}
                             fill={i ? 'var(--text)' : 'var(--sub)'}>{l}</text>
                     </g>

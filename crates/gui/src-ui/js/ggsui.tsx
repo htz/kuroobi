@@ -238,6 +238,15 @@ export function useWindowHeight(): number {
 /** One move on an eval graph: each side's eval from the named player's side, and think time. */
 export type TrendPoint = { x: number; mine: number | null; opp: number | null; mySecs: number | null; oppSecs: number | null };
 
+/** The graph's last value: the latest point with either line, its own side's line first. */
+export function lastEval(pts: TrendPoint[]): number | null {
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const v = pts[i].mine ?? pts[i].opp;
+    if (v != null) return v;
+  }
+  return null;
+}
+
 /**
  * A synchro pair's boards added into one series. Each board's last value is held until it reports
  * again, and a move is summed only when every board has a value: one board alone would be a swing
@@ -248,26 +257,26 @@ export function sumBoards(parts: TrendPoint[][]): TrendPoint[] {
   // The boards are matched by move number, not by position in their lists.
   const xs = [...new Set(parts.flatMap((p) => p.map((q) => q.x)))].sort((a, b) => a - b);
   const byX = parts.map((p) => new Map(p.map((q) => [q.x, q])));
-  // A board's value for one line is that side's last report there. Until that side has moved on
-  // the board (at move 1 each side has moved on only one of the two), the other side's report on
-  // the same board stands in: both are that board seen from the same player.
-  const held = (m: Map<number, TrendPoint>, pick: (p: TrendPoint) => number | null,
-                other: (p: TrendPoint) => number | null) => {
+  // A board's value for one line is that side's last report there (a side reports on one board per
+  // move); a line has no point until that side has reported on both boards.
+  const held = (m: Map<number, TrendPoint>, pick: (p: TrendPoint) => number | null) => {
     let v: number | null = null;
-    let w: number | null = null;
     return xs.map((x) => {
       const q = m.get(x);
       const u = q ? pick(q) : null;
-      const o = q ? other(q) : null;
       if (u != null) v = u;
-      if (o != null) w = o;
-      return v ?? w;
+      return v;
     });
   };
   const add = (us: (number | null)[][]) =>
     xs.map((_, i) => (us.some((u) => u[i] == null) ? null : us.reduce((a, u) => a + u[i]!, 0)));
-  const mine = add(byX.map((m) => held(m, (q) => q.mine, (q) => q.opp)));
-  const opp = add(byX.map((m) => held(m, (q) => q.opp, (q) => q.mine)));
+  // A line ends at its side's latest report: the other side's newer move gives it no point.
+  const upTo = (pick: (p: TrendPoint) => number | null, vs: (number | null)[]) => {
+    const last = Math.max(-1, ...parts.flatMap((p) => p.filter((q) => pick(q) != null).map((q) => q.x)));
+    return vs.map((v, i) => (xs[i] > last ? null : v));
+  };
+  const mine = upTo((q) => q.mine, add(byX.map((m) => held(m, (q) => q.mine))));
+  const opp = upTo((q) => q.opp, add(byX.map((m) => held(m, (q) => q.opp))));
   return xs.map((x, i) => ({
     x, mine: mine[i], opp: opp[i],
     mySecs: byX.map((m) => m.get(x)?.mySecs ?? null).find((v) => v != null) ?? null,

@@ -161,6 +161,8 @@ export interface MatchView {
   seen: number;
   /** When the server's last update for this board arrived, in ms since the epoch. */
   updated_ms: number;
+  /** When this app first saw the match (epoch ms). */
+  started_ms: number;
   think_since_ms: number;
   think_queued: boolean;
   legal: number[];
@@ -403,6 +405,8 @@ export interface FsMatch {
   opponent_name: string;
   opponent_rating: number | null;
   legs: FsLeg[];
+  /** When the match started, as the site writes it (room_created_at). */
+  started?: string | null;
 }
 
 export interface FsOtherBot {
@@ -484,6 +488,8 @@ export interface FsTables {
 /** One finished match as `results.jsonl` keeps it. */
 export interface FsResult {
   t: number;
+  /** When the match started, in ms since the epoch (the site's record); missing on older results. */
+  started_ms?: number | null;
   match: number;
   /** Absent in results kept before games against people were told apart. */
   kind?: 'bot' | 'human' | null;

@@ -180,7 +180,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--
 </div>
 </x-import>
 <div style="display: flex; gap: var(--sp-2); padding: 0 var(--sp-3)">
-<x-import component-from-global-scope="KuroobiUI.Button">定石で見る</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button">定石で表示</x-import>
 <x-import component-from-global-scope="KuroobiUI.Button" variant="danger">取り消す</x-import>
 </div>
 </div>
@@ -231,9 +231,9 @@ body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--
 <div style="flex: none; display: flex; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--border-weak)">
 <!-- Same layout for game and study. "Load…" (⌘O) opens the load dialog (paste or a file, previewed before it replaces the record). "Export…" (⌘S) opens the export dialog (the record as text in a chosen format, to copy or save).
      Edit board (⌘E): rebuild the position from the current board and start a game or study from it (→ the Edit board artboard). Disabled during a game, analysis or thinking -->
-<x-import component-from-global-scope="KuroobiUI.Button" title="⌘O">読み込む…</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" title="⌘O">読み込み…</x-import>
 <x-import component-from-global-scope="KuroobiUI.Button" title="⌘E" disabled="{{editOff}}">盤面編集</x-import>
-<x-import component-from-global-scope="KuroobiUI.Button" title="⌘S">書き出す…</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" title="⌘S">書き出し…</x-import>
 </div>
 </x-import>
 </sc-if>
@@ -268,17 +268,17 @@ body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--
 
 <!-- New game confirmation: shown only when the board has at least one move (the record is shared with study, so it is cleared from both) -->
 <sc-if value="{{confirmNew}}" hint-placeholder-val="{{false}}">
-<x-import component-from-global-scope="KuroobiUI.Confirm" title="新規対局にしますか？" body="今の棋譜は消えます (検討の棋譜も同じものです)。残すときは先に「書き出す…」で書き出してください。" ok="新規対局" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
+<x-import component-from-global-scope="KuroobiUI.Confirm" title="新規対局にしますか？" body="今の棋譜は消えます (検討の棋譜も同じものです)。残すときは先に「書き出し…」で書き出してください。" ok="新規対局" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
 </sc-if>
 
 <!-- Open in study confirmation: shown only when the current board has a record (game and study share one record, so it is cleared from both). Same for "Open in study" from the book, learning log and record viewer -->
 <sc-if value="{{confirmOpen}}" hint-placeholder-val="{{false}}">
-<x-import component-from-global-scope="KuroobiUI.Confirm" title="棋譜を置き換えますか？" body="今の棋譜 (38 手) は消えます (対局の棋譜も同じものです)。残すときは先に「書き出す…」で書き出してください。" ok="置き換える" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
+<x-import component-from-global-scope="KuroobiUI.Confirm" title="棋譜を置き換えますか？" body="今の棋譜 (38 手) は消えます (対局の棋譜も同じものです)。残すときは先に「書き出し…」で書き出してください。" ok="置換" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
 </sc-if>
 
 <!-- Branch confirmation: shown only when playing a move that differs from the record mid-game. The record's own move just advances one move without asking -->
 <sc-if value="{{confirmBranch}}" hint-placeholder-val="{{false}}">
-<x-import component-from-global-scope="KuroobiUI.Confirm" title="別の手を打ちますか？" body="32 手目から先の棋譜 (8 手) と分析は消えます。残すときは先に「書き出す…」で書き出してください。" ok="打つ" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
+<x-import component-from-global-scope="KuroobiUI.Confirm" title="別の手を打ちますか？" body="32 手目から先の棋譜 (8 手) と分析は消えます。残すときは先に「書き出し…」で書き出してください。" ok="打つ" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
 </sc-if>
 
 <!-- Learning log "Undo": restores the book values that game wrote back to their pre-import state (destructive, so OK is danger) -->
@@ -482,7 +482,7 @@ class Component extends DCLogic {
         h2(ui.Button, { size: 'field' }, 'ファイルから…'),
         h2('span', { style: { marginLeft: 'auto' } }),
         h2(ui.Button, { size: 'field' }, 'キャンセル'),
-        h2(ui.Button, { size: 'field', variant: 'primary', disabled: !pasted }, '読み込む')) : null,
+        h2(ui.Button, { size: 'field', variant: 'primary', disabled: !pasted }, '読み込み')) : null,
       pasted, notPasted: !pasted, fromFile, fileName: 'kuroobi_game.ggf',
       pasteText: fromFile ? GGF : pasted ? LINE : '',
       peekBorder: pasted ? 'none' : '1px dashed var(--border)',

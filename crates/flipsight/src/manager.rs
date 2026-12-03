@@ -121,6 +121,8 @@ pub enum Cmd {
     /// Reads the site's records of a disconnected bot's games since the last one kept (a
     /// connected one reads them itself).
     Sync(i64),
+    /// Reads the site's public list of bots now, for every bot, connected or not.
+    ReadBots,
     /// The app's table sizes changed: running bots that follow them take the new ones.
     AppTables,
 }
@@ -609,18 +611,15 @@ impl Manager {
                     self.check(Check::Refresh(id), token);
                 }
             }
+            Cmd::ReadBots => {
+                for r in self.running.values() {
+                    r.ctl.lock().unwrap().roster_now = true;
+                }
+                self.read_roster();
+            }
             Cmd::Sync(id) => {
                 if self.roster_at.is_none_or(|t| t.elapsed() >= SYNC_EVERY) {
-                    self.roster_at = Some(Instant::now());
-                    let (roster, synced) = (self.roster.clone(), self.synced.clone());
-                    let ids: Vec<i64> = self.saved.iter().map(|b| b.id).collect();
-                    std::thread::spawn(move || match Api::new(&base(), String::new()).roster() {
-                        Ok(list) => {
-                            *roster.lock().unwrap() = Some(list);
-                            synced.lock().unwrap().extend(ids);
-                        }
-                        Err(e) => eprintln!("flipsight: list of bots not read: {e}"),
-                    });
+                    self.read_roster();
                 }
                 let live = self.running.get(&id);
                 if live.is_some_and(|r| !r.done.load(Ordering::Relaxed))
@@ -852,6 +851,20 @@ impl Manager {
                 }
             }
         }
+    }
+
+    /// The public list of bots, for the views of the bots that are not connected.
+    fn read_roster(&mut self) {
+        self.roster_at = Some(Instant::now());
+        let (roster, synced) = (self.roster.clone(), self.synced.clone());
+        let ids: Vec<i64> = self.saved.iter().map(|b| b.id).collect();
+        std::thread::spawn(move || match Api::new(&base(), String::new()).roster() {
+            Ok(list) => {
+                *roster.lock().unwrap() = Some(list);
+                synced.lock().unwrap().extend(ids);
+            }
+            Err(e) => eprintln!("flipsight: list of bots not read: {e}"),
+        });
     }
 
     fn publish(&mut self) {

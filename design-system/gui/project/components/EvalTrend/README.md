@@ -9,10 +9,11 @@ A small graph drawn during a GGS match, overlaying the evals sent by the two pla
 - `plies`: the move count on the horizontal axis. `height`: the drawing height (default 96. In the app, the height shared with the board in Play / observe (normally 132, 64–260), 132 in FlipSight matches, and 180 in the result details).
 - `title`: the heading (defaults to "Eval". In the app, "Evaluations (from alice's side)").
 - `names` (required): `{ mine, opp }`. The names of the two lines in the legend. Pass the players' names (do not write "me" or "opponent").
-- `split`: the move number where the boards diverged. Draws a vertical dotted `gold` line at that move and shows "Split at move 7" in `gold` in the heading.
+- `split`: the move number where the boards diverged (the first placed move that differs). Draws a vertical dotted `gold` line through that move's points, the move just split, never between two moves; the number sits above the line in `gold` `fs-7`, and the heading shows "Split at move 7" in `gold`.
+- `aligned`: the move up to which both boards have values of their own: the slower board's move count, while the boards stand at different moves. A solid 1.5px `sub` line at that move with its number above in `sub` `fs-7`, and everything past it (lines and points, drawn as before it) faded to 40%: there the slower board's last value is held, so the sum is not yet both boards'. Omit it when the boards stand at the same move or the slower board has ended (its final value is settled).
 
 ## Rules
-- The `mine` line and points are `accent`; `opp` is `sub`. The zero line is `border`; the other gridlines are `border-weak`.
+- The `mine` line (1.5px) and points are `accent`; the `opp` line (1px, drawn over `mine`'s) and points are `text`. Both sides' points are the same size (4.4px across). Where both values meet at a move, `mine`'s point becomes an 8px ring (1.6px `accent` on `bg`) with `opp`'s point inside it, so a value both sides share still shows two marks. The legend's marks take the same colours. The zero line is `border`; the other gridlines are `border-weak`.
 - Thinking time is overlaid in the same frame: `mine` grows up from the zero line (`accent` 22%), `opp` grows down (`sub` 30%). Seconds scale on the right edge.
 - The heading row is height `h-head`, `fs-7`, `sub`, with only the title and legend (the names of the two lines).
 - For the hovered move, it shows a vertical dotted line, rings on the points, and beside them a tooltip with "Move n", both players' evals and thinking times (only when that move has a time). The tooltip goes to the right of the dotted line, or to the left if it does not fit.

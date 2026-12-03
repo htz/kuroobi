@@ -60,9 +60,9 @@ poor moves get a ▼ with how much they lost. The node count and speed are
 in the status bar at the bottom.*
 
 Choose which side KUROOBI plays with **KUROOBI plays** (Black, White,
-Both, None) and press **Start game**, or simply play your move on the
+Both, None) and press **Start Game**, or simply play your move on the
 board, which starts the game. On KUROOBI's turn the board takes no
-move. With None both sides are human; with Both KUROOBI plays itself. **Stop game**
+move. With None both sides are human; with Both KUROOBI plays itself. **Stop Game**
 pauses. **Evals** shows the evaluation of every legal move on the board
 while you play (off by default in Play, kept separately from Study).
 
@@ -87,8 +87,8 @@ The right panel's **Strength** chooses between:
 
 The **Book** switch below decides whether book moves are played (on by
 default; turn it off when research calls for the engine's own move).
-From **Start game** on, and while the record has a move, Level / Time
-control and the clock are fixed until **New game**.
+From **Start Game** on, and while the record has a move, Level / Time
+control and the clock are fixed until **New Game**.
 
 The clock runs only while a game is being played (from Start game until
 Stop game, the end, or a pause), and each move is charged to the side
@@ -97,7 +97,7 @@ of time" / "White ran out of time". The times are kept per move, so a
 take-back or a jump in the record puts them back; moves nobody timed (a
 loaded record, moves played without a clock) count as both clocks full.
 
-- **Take back** (⌘Z) returns to before your own last move, taking
+- **Take Back** (⌘Z) returns to before your own last move, taking
   KUROOBI's replies and passes with it. With None it takes back one move
   at a time, with Both one move. If KUROOBI has only made the first move,
   nothing happens.
@@ -106,7 +106,7 @@ loaded record, moves played without a clock) count as both clocks full.
   KUROOBI answers.
 - **Leaving Play** for another screen pauses the game and its clock;
   Start game continues from the same position.
-- **New game** (⌘N) asks first when the board has a record, since Play
+- **New Game** (⌘N) asks first when the board has a record, since Play
   and Study share one record ("Start a new game?").
 
 A finished game is imported into the book when learning is on (see
@@ -129,7 +129,7 @@ from Play's strength) decide how strongly positions are measured.
 - **Analyze** scores every position of the record under identical
   conditions and draws the eval graph (legend Book / Solve / Search);
   the losing move gets a red mark on the strip and on the graph.
-  **Stop analysis** stops it, keeping the points measured so far.
+  **Stop Analysis** stops it, keeping the points measured so far.
   Switching between a running analysis and a game asks first.
 - **Evals** (on by default in Study) shows every legal move's value on
   the board. The record's values and the graph are always Black's
@@ -146,7 +146,7 @@ Analysis is held off during a GGS game.
 ## Game records
 
 **Load…** (⌘O; the record panel in Play and Study) reads a paste, or a
-file picked with **From a file…**. The form is worked out from the text:
+file picked with **From File…**. The form is worked out from the text:
 
 - **GGF** (Generic Game Format), which GGS uses, so a game that does not
   start from the initial position (a random opening) is reproduced along
@@ -163,28 +163,28 @@ Before loading, a preview shows the form, the discs and the position at
 the move picked with its slider (the last one at first), which is where
 the record opens; a board alone shows whose turn it is. If the board
 already holds a record, loading asks first ("Replace the record?"),
-wherever the record comes from — a paste, a file, or **Open in study**
+wherever the record comes from — a paste, a file, or **Open in Study**
 on another screen.
 
 **Export…** (⌘S) shows the record as **Moves** (the first default), **GGF**,
 **Board + moves** or **Board** (the position on screen), remembering the last
-choice, to **Copy** or **Save to a file…** (`.ggf` for GGF, `.txt` for the
+choice, to **Copy** or **Save to File…** (`.ggf` for GGF, `.txt` for the
 rest). The move list drops the colours, the result and the starting
 position, so GGF is the better choice for handing a game to other
 software.
 
 ## Board editor
 
-**Edit board** (⌘E; the record panel in Play and Study) sets up any position by hand, a puzzle for example, starting from the
+**Edit Board** (⌘E; the record panel in Play and Study) sets up any position by hand, a puzzle for example, starting from the
 board on screen. Pick black, white or erase on the right (keys 1–3) and
 press or drag across squares. A press that starts on a stone of the
-picked colour erases for the whole drag. **Start position**, **Clear**
-and **Swap colors** (every stone turned over, and the side to move with
+picked colour erases for the whole drag. **Start Position**, **Clear**
+and **Swap Colors** (every stone turned over, and the side to move with
 them) change the whole board; ⌘Z / ⇧⌘Z undo and redo one press or
 button at a time. The side to move's legal moves are marked as in a
 game, and the panel says how many there are.
 
-**Play from here** (⌘↩) and **Open in study**, at the foot of the
+**Play from Here** (⌘↩) and **Open in Study**, at the foot of the
 panel, replace the record with
 the position (asking first if the record has moves). If the side to
 move has no move, the record starts with its pass; if neither side can
@@ -206,13 +206,13 @@ study** takes the line into Study. On the board only book moves can be
 pressed. The right panel shows **This position** (its value, depth and
 **Source**: book.txt or Learned from play) and **Next move**. ← goes
 back, ↑ to the start, → follows the best move. Without a book file the
-screen says so and offers **Open settings**.
+screen says so and offers **Open Settings**.
 
 The **Learning log** tab lists every imported game (filter by All / Lost
 games and by period). For the selected game it shows the move that lost
-the most on a board, **Open in study** for that position, and **Updated
+the most on a board, **Open in Study** for that position, and **Updated
 book entries** — each move whose value was rewritten (old → new, or
-New). **Show in book** opens the position in the Book tab, and **Undo**
+New). **Show in Book** opens the position in the Book tab, and **Undo**
 removes the game's import.
 
 ## Settings
@@ -226,7 +226,7 @@ Settings is a screen of its own; changes apply at once.
   study, learning and GGS games) and the midgame / endgame **hash table**
   sizes (from the next launch). **Learning**: the **Import this board's
   games** switch (games finished in Play), the counts of stored and
-  learned positions, and **View learning log**.
+  learned positions, and **Learning Log**.
 - **Display** — theme, language, decimals of evaluations, and the board:
   coordinates, the grain of the tatami, the disc flip (None / Fast /
   Slow), orientation (Black at bottom / White at bottom / You at bottom,
@@ -366,13 +366,13 @@ Hovering shows both players' evals and times for that move.
 The toolbar holds **Watching** with the number of spectators (pressing it
 lists them; a name opens that player), **Adjourn** and **Resign** for
 your own game (both ask first; tournament games cannot be adjourned),
-**Stop observing** for an observed game, and **Record** once the game is
+**Stop Observing** for an observed game, and **Record** once the game is
 over. With no game, the screen offers what can start one: resuming an
 adjourned game, requests waiting in the lobby, or **Ask for a game**.
 
 **Record** (and the finished games on Players and Results) opens the
 game viewer: replay with autoplay, **Board 1 / Board 2** for a synchro
-pair, **Copy game record**, **Save to file**, and **Open in study**.
+pair, **Copy Game Record**, **Save to File**, and **Open in Study**.
 
 ### Lobby
 
@@ -383,7 +383,7 @@ pair, **Copy game record**, **Save to file**, and **Open in study**.
   Press **Refresh** to bring the adjourned list up to date before
   resuming.
 - **In progress** — the games being played on the server, with
-  **Observe** / **Stop observing**. Observing opens the game on Play /
+  **Observe** / **Stop Observing**. Observing opens the game on Play /
   observe.
 - **Open requests** — requests without a named opponent, with
   **Accept**.
@@ -467,14 +467,14 @@ out first cannot win it). A row opens the drawer with the opponent's
 rating, format, time control, your colour per board, date, the rating
 change, each board's players with the clock they ended on (the main time
 left, or the extension left once in it), the eval graph of the game when
-its record carries evals, **Open kifu** and **Rematch**. Games recorded
+its record carries evals, **Open Record** and **Rematch**. Games recorded
 before this get the disc difference per board from their record, and how
 they were decided and the clocks from the GGS wire log for as long as
 the log (with its previous generation) still holds them.
 
 ### Chat
 
-Public chat and one conversation per person (**New person** starts one
+Public chat and one conversation per person (**New Conversation** starts one
 with anyone online). Unread messages are counted on the menu.
 Nothing is translated on its own: **Translate** under someone's message
 puts that one message into the app's language (Japanese or English)
@@ -500,7 +500,7 @@ the five standing columns stay put while the cells scroll both ways.
 **All games** steps through the pairings round by round, or picks one or
 two players to list their games across all rounds, the first pick on the
 left with the result from their side; your own games are found by
-picking yourself (**Open board** for the one in progress is in the
+picking yourself (**Open Board** for the one in progress is in the
 toolbar). If auto match is on
 while you are in a tournament, a band warns that other games will still
 be accepted and offers to change it.

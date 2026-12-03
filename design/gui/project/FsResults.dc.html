@@ -74,7 +74,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 150px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap">2 局目</span>
 <span style="width: 72px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; text-align: right">レーティング</span>
 <span style="width: 44px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; text-align: right">増減</span>
-<span style="width: 64px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; text-align: right">日時</span>
+<span style="width: 88px; flex: none; font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub); white-space: nowrap; text-align: right">日時</span>
 </div>
 <div class="k-scroll" style="flex: 1; min-height: 0; display: flex; flex-direction: column">
 <sc-for list="{{rows}}" as="r" hint-placeholder-count="12">
@@ -87,7 +87,8 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 72px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--sub); font-size: var(--fs-6)">{{r.rating}}</span>
 <!-- What the match did to the rating: after minus before -->
 <span style="width: 44px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: {{r.deltaColor}}; font-size: var(--fs-6)">{{r.delta}}</span>
-<span style="width: 64px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--sub); font-size: var(--fs-6)">{{r.when}}</span>
+<!-- 日時: always month/day and the time the game started (whenFull), so every row reads the same; the chart axis below keeps the short form -->
+<span style="width: 88px; flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--sub); font-size: var(--fs-6)">{{r.when}}</span>
 </div>
 </sc-for>
 </div>
@@ -170,11 +171,14 @@ class Component extends DCLogic {
     const deltaOf = (i) => (i + 1 < games.length ? +(games[i].r - games[i + 1].r).toFixed(1) : 0);
     const delta = (i) => { const d = deltaOf(i); return d > 0 ? '+' + d.toFixed(1) : d < 0 ? '−' + (-d).toFixed(1) : '0.0'; };
     const chartOn = (this.props.chart ?? 'on') === 'on';
+    // Date-only samples get a time, newest first within each day, as the list is sorted
+    const perDay = {};
+    const clockOf = (d) => { const k = (perDay[d] = (perDay[d] ?? -1) + 1); const m = 23 * 60 + 10 - k * 47; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
     const rows = games.map((g, i) => ({
       opp: g.opp, photo: tile(opps.indexOf(g.opp)), tag: g.d > 0 ? '勝' : g.d < 0 ? '負' : '分',
       tone: g.d === 0 ? 'var(--sub)' : g.d > 0 ? 'var(--ok)' : 'var(--bad)',
       discs: sgn(g.d), end: g.end, endColor: g.end.endsWith('勝ち') ? 'var(--gold)' : 'var(--bad)',
-      b1: sgn(g.a), b2: sgn(g.b), rating: g.r.toFixed(1), when: g.when,
+      b1: sgn(g.a), b2: sgn(g.b), rating: g.r.toFixed(1), when: g.when.includes(':') ? '11/16 ' + g.when : g.when + ' ' + clockOf(g.when),
       delta: delta(i), deltaColor: deltaOf(i) > 0 ? 'var(--ok)' : deltaOf(i) < 0 ? 'var(--bad)' : 'var(--sub)',
       bg: open && i === 0 ? 'var(--hover)' : 'transparent', ring: open && i === 0 ? 'inset 2px 0 0 var(--accent)' : 'none',
     }));

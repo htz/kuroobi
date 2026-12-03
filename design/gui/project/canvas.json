@@ -1279,6 +1279,24 @@
    "x": 17680,
    "y": 0,
    "page": "tourney"
+  },
+  "TrendTentative.dc.html": {
+   "x": 20400,
+   "y": 0,
+   "w": 1280,
+   "h": 800,
+   "title": "Play / observe · Eval graph past the aligned move (options)",
+   "expand": "fill",
+   "page": "watch"
+  },
+  "TrendOverlap.dc.html": {
+   "x": 21760,
+   "y": 0,
+   "w": 1280,
+   "h": 800,
+   "title": "Play / observe · Eval graph where the two lines overlap (options)",
+   "expand": "fill",
+   "page": "watch"
   }
  },
  "createdOnFiles": {
@@ -1571,7 +1589,7 @@
   },
   "uc-fs-1840": {
    "page": "flipsight",
-   "text": "FlipSight bots (ボット) use cases (※ marks one not yet met)\n\n• FS-Bots-1 Pick one of this Mac's bots; see its rating and rank ※\n• FS-Bots-2 Challenge one bot ※\n\nA challenge stands for 2 minutes; a bot that does not take it is left alone for 15 minutes (\"Turned down · 12 min\").",
+   "text": "FlipSight bots (ボット) use cases (※ marks one not yet met)\n\n• FS-Bots-1 Pick one of this Mac's bots; see its rating and rank ※\n• FS-Bots-2 Challenge one bot ※\n\nA challenge stands for 2 minutes; a bot that does not take it is left alone for 15 minutes (\"Turned down · 12 min\").\n\nThe list (ratings, online, playing) is read again every minute while Bots is open, whether or not the bot is connected; 更新 reads it at once.",
    "w": 520,
    "x": -1200,
    "y": 1840,
@@ -1770,7 +1788,9 @@
   "SettingsTourneyOff.dc.html",
   "SettingsTourneyNone.dc.html",
   "SettingsTourneyNoOne.dc.html",
-  "SettingsTourneyAny.dc.html"
+  "SettingsTourneyAny.dc.html",
+  "TrendTentative.dc.html",
+  "TrendOverlap.dc.html"
  ],
  "pages": [
   {

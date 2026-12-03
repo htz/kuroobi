@@ -128,7 +128,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <div style="flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-5)">
 <span style="color: var(--sub)">登録局面 <b style="color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums">71,555</b></span>
 <span style="color: var(--sub)">うち学習 <b style="color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums">2,559</b></span>
-<x-import component-from-global-scope="KuroobiUI.Button">学習ログを見る</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button">学習ログ</x-import>
 </div>
 </div>
 </div>
@@ -442,7 +442,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <sc-for list="{{tdPlayers}}" as="p" hint-placeholder-count="2">
 <div class="k-row" style="display: flex; align-items: center; gap: var(--sp-3); height: var(--h-row); padding: 0 var(--sp-2); border-bottom: 1px solid var(--border-weak); font-size: var(--fs-5); white-space: nowrap">
 <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis">{{p}}</span>
-<x-import component-from-global-scope="KuroobiUI.Button" size="row" variant="ghost">外す</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" size="row" variant="ghost">削除</x-import>
 </div>
 </sc-for>
 <div style="display: flex; align-items: center; gap: var(--sp-2); padding-top: var(--sp-2)">
@@ -549,7 +549,7 @@ class Component extends DCLogic {
       catGroups,
       ...(() => {
         const d = {
-          'delete-account': ['kuroobi を削除しますか?', 'GGS 本番 の kuroobi を保存したアカウントから消します。サーバーのアカウントや、このアプリに残った対局の記録は消えません。', '削除する', true],
+          'delete-account': ['kuroobi を削除しますか?', 'GGS 本番 の kuroobi を保存したアカウントから消します。サーバーのアカウントや、このアプリに残った対局の記録は消えません。', '削除', true],
           'reset-files': ['ファイルの指定を既定に戻しますか？', '選んだ重みと定石の場所を忘れ、既定の探し方に戻します。ファイルそのものは消えません。', '戻す', false],
         }[this.props.dialog ?? 'none'];
         const dl = this.props.dialog ?? 'none';
@@ -559,7 +559,7 @@ class Component extends DCLogic {
             pwActions: h && ui ? h(window.React.Fragment, null,
               h('span', { style: { marginLeft: 'auto' } }),
               h(ui.Button, { size: 'field', variant: 'ghost' }, 'キャンセル'),
-              h(ui.Button, { size: 'field', variant: 'primary' }, '変更する')) : null };
+              h(ui.Button, { size: 'field', variant: 'primary' }, '変更')) : null };
         }
         if ((this.props.dialog ?? 'none') === 'server') {
           const h = window.React ? window.React.createElement : null;

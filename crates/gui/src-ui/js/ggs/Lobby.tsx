@@ -59,7 +59,7 @@ export function Lobby({ snap, onNav }: { snap: GgsSnapshot; onNav: (id: NavId) =
         void ggsApi.listMatches().catch(() => {});
         void ggsApi.listStored().catch(() => {});
       }}>{t('ggs.refresh')}</Button>}>
-        <Button variant="primary" onClick={() => askSheet.open({})}>{t('ask.title')}</Button>
+        <Button variant="primary" onClick={() => askSheet.open({})}>{t('ask.open')}</Button>
         <Divider />
         <Toggle checked={snap.open} label={t('ggs.lobby.open_toggle')} onChange={(on) => act(ggsApi.setOpen(on))} />
       </Toolbar>

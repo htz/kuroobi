@@ -295,7 +295,7 @@ function PlayerDetail({ snap, name, tab, onNav, onKifu }: {
                   return (
                     <ResultRow key={h.id} opponent={black ? h.white : h.black}
                                win={(v ?? 0) > 0} draw={v === 0} adjourned={v == null} discs={v ?? 0}
-                               when={whenShort(secsOfText(h.at)) || h.at} note={gtypeLabel(h.gtype)}
+                               when={whenFull(secsOfText(h.at)) || h.at} note={gtypeLabel(h.gtype)}
                                onClick={() => onKifu(t('ggs.vs', { a: h.black, b: h.white }), '', h.id)} />
                   );
                 })}
@@ -370,7 +370,7 @@ function PlayerDetail({ snap, name, tab, onNav, onKifu }: {
         </div>
         {name !== snap.login && (
           <div style={{ display: 'flex', gap: 'var(--sp-2)' }}>
-            <Button variant="primary" onClick={() => askSheet.open({ opponent: name })}>{t('ask.title')}</Button>
+            <Button variant="primary" onClick={() => askSheet.open({ opponent: name })}>{t('ask.open')}</Button>
             <Button onClick={() => { openChat(name); onNav('ggs-chat'); }}>{t('ggs.nav.chat')}</Button>
           </div>
         )}

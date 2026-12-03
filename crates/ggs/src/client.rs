@@ -319,6 +319,8 @@ pub struct MatchView {
     pub seen: u64,
     /// Arrival of the last server update (epoch ms); the screen runs the clock from here.
     pub updated_ms: u64,
+    /// When this client first saw the match (epoch ms): its start for one's own games, the record carrying no date until it ends.
+    pub started_ms: u64,
     /// When our search for this board began (epoch ms); our clock runs from here, not from the update.
     pub think_since_ms: u64,
     /// Our move is waiting for the other board's search; the server charges none of the wait.
@@ -553,6 +555,7 @@ struct MatchState {
     last_played_hash: u64, // double-move protection
     seen: u64,
     updated_ms: u64,
+    started_ms: u64,
     order: u64,
     over: bool,
     result: String,
@@ -645,6 +648,7 @@ impl MatchState {
             last_played_hash: 0,
             seen: 0,
             updated_ms: 0,
+            started_ms: 0,
             order: MATCH_ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             over: false,
             result: String::new(),
@@ -2564,6 +2568,9 @@ fn handle_block(
     let m = matches.entry(mid.clone()).or_insert_with(MatchState::new);
     m.seen += 1;
     m.updated_ms = epoch_ms();
+    if m.started_ms == 0 {
+        m.started_ms = m.updated_ms;
+    }
     if let Some(t) = block[0].split_whitespace().nth(3) {
         if t.starts_with('8') || t.starts_with("s8") {
             m.gtype = t.to_string();
@@ -3326,6 +3333,7 @@ fn sync_matches(ctx: &mut Ctx, matches: &HashMap<String, MatchState>) {
             watch_best: m.watch_best.clone(),
             seen: m.seen,
             updated_ms: m.updated_ms,
+            started_ms: m.started_ms,
             think_since_ms: 0,
             think_queued: false,
             legal: legal_squares(m),

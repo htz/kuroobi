@@ -65,8 +65,8 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <x-import component-from-global-scope="KuroobiUI.Button" variant="primary">再開</x-import>
 </sc-if>
 <sc-if value="{{o.isIn}}" hint-placeholder-val="{{false}}">
-<x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">断る</x-import>
-<x-import component-from-global-scope="KuroobiUI.Button" variant="primary">受ける</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">辞退</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" variant="primary">承諾</x-import>
 </sc-if>
 <sc-if value="{{o.isOut}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiUI.Button" variant="ghost">取り消す</x-import>
@@ -107,7 +107,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <div style="flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--sp-5); text-align: center">
 <div style="display: flex; flex-direction: column; gap: var(--sp-2); align-items: center">
 <span style="font-size: var(--fs-5); color: var(--sub)">相手を指定しない申し込みを受け取っていません</span>
-<x-import component-from-global-scope="KuroobiUI.Button" size="row">受け取る</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" size="row">受信</x-import>
 </div>
 </div>
 </sc-if>
@@ -119,7 +119,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="overflow: hidden; text-overflow: ellipsis"><b style="font-weight: 600">{{p.name}}</b> <span style="font-size: var(--fs-6); color: var(--sub)">{{p.rate}}</span></span>
 <span style="font-size: var(--fs-6); color: var(--sub); overflow: hidden; text-overflow: ellipsis">{{p.cond}}</span>
 </div>
-<x-import component-from-global-scope="KuroobiUI.Button" size="row">受ける</x-import>
+<x-import component-from-global-scope="KuroobiUI.Button" size="row">承諾</x-import>
 </div>
 </sc-for>
 </div>

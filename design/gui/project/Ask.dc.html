@@ -230,7 +230,7 @@ class Component extends DCLogic {
           lead: outline.lead, rows: outline.rows, hasRest: outline.hasRest, rest: outline.rest,
           gtype: outline.gtype, clock: outline.clock, rated: !unregistered,
           times: '1', repeat: false,
-          go: '申し込む', blocked: true,
+          go: '申し込み', blocked: true,
         },
       ] : []).concat(unfit ? [] : [
         {
@@ -239,7 +239,7 @@ class Component extends DCLogic {
           stored: true,
           gtype: 's8r14', clock: '5', rated: !unregistered,
           times: '1', repeat: false,
-          go: '申し込む', blocked: false,
+          go: '申し込み', blocked: false,
           ...(this.props.clock === 'custom' ? { clock: 'custom', customClock: true } : {}),
         },
         {
@@ -248,7 +248,7 @@ class Component extends DCLogic {
           stored: false,
           gtype: 's8r14', clock: '5', rated: !unregistered,
           times: 'n', repeat: true,
-          go: '自動対局を始める', blocked: false,
+          go: '自動対局を開始', blocked: false,
         },
       ]),
     };

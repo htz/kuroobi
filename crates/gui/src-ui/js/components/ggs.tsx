@@ -4,6 +4,7 @@ import { Dot, Button, Select, TextField } from './primitives';
 import { Caption, Note, picked } from './layout';
 import { BotPhoto } from './data';
 import { t } from '../i18n';
+import { whenFull } from '../when';
 import logo from '../../assets/kuroobi.svg?raw';
 import {
   colorChoices, boolOps, FORMULA_OPS, formulaVars, varOf, condToSrc, condLabel, groupChoices, groupLabel,
@@ -174,7 +175,24 @@ export type Match = {
   /** A finished game's disc difference from the first player's side. */
   diff?: number | null;
   ended?: string;
+  /** A game in progress: its latest evaluation from the first player's side (a synchro pair summed). */
+  ev?: number | null;
+  /** When the game started, in epoch seconds (the record's DT). */
+  when?: number;
 };
+
+const whenLine: React.CSSProperties = { fontSize: 'var(--fs-6)', color: 'var(--sub)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
+
+/** A game in progress's latest evaluation under its format: one decimal, its colour by sign. */
+function LiveEval({ v }: { v: number }) {
+  const r = Math.round(v * 10) / 10;
+  return (
+    <span style={{ fontSize: 'var(--fs-5)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+                   color: r > 0 ? 'var(--ok)' : r < 0 ? 'var(--bad)' : 'var(--sub)' }}>
+      {r > 0 ? '+' + r.toFixed(1) : r < 0 ? '\u2212' + (-r).toFixed(1) : '0.0'}
+    </span>
+  );
+}
 
 /** A GGS game in the list: one player per line, the format and the result at the right. */
 export function MatchRow({ m, active, onSelect, onClose }: {
@@ -206,6 +224,7 @@ export function MatchRow({ m, active, onSelect, onClose }: {
       }}>
         <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.3 }}>
           {line(m.black, true)}{line(m.white, false)}
+          {!!m.when && <span style={{ ...whenLine, paddingLeft: 'calc(3px + var(--sp-0))' }}>{whenFull(m.when)}</span>}
         </span>
         <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, lineHeight: 1.2 }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
@@ -220,6 +239,7 @@ export function MatchRow({ m, active, onSelect, onClose }: {
               {d > 0 ? '+' + d : d < 0 ? '\u2212' + -d : '0'}
             </span>
           )}
+          {m.live && m.ev != null && <LiveEval v={m.ev} />}
           {m.ended === 'adjourned' && <Tag tone="bad">{t('ggs.state.adjourned')}</Tag>}
           {m.ended === 'aborted' && <Tag tone="sub">{t('ggs.state.aborted')}</Tag>}
         </span>
@@ -234,12 +254,16 @@ export function MatchRow({ m, active, onSelect, onClose }: {
 }
 
 /** A bot's match in the list: the opponent with this machine's bot under it; at the right the format over the disc difference. */
-export function BotMatchRow({ name, photo, own, ownPhoto, kind, diff, outcome, active, onSelect, onClose }: {
+export function BotMatchRow({ name, photo, own, ownPhoto, kind, diff, outcome, ev, when, active, onSelect, onClose }: {
   name: string; photo?: string | null; own: string; ownPhoto?: string | null; kind: string;
+  /** When the match started, in epoch seconds (the site's room_created_at). */
+  when?: number;
   /** undefined: still playing; null: ended without a result. */
   diff?: number | null;
   /** Colours the difference when it does not tell (a resignation at equal discs). */
   outcome?: 'win' | 'loss' | 'draw';
+  /** A match in progress: this machine's latest evaluation, both games summed. */
+  ev?: number | null;
   active: boolean; onSelect: () => void;
   /** Given on a finished match: it can be closed. */
   onClose?: () => void;
@@ -260,9 +284,11 @@ export function BotMatchRow({ name, photo, own, ownPhoto, kind, diff, outcome, a
           <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', minWidth: 0, fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>
             <BotPhoto src={ownPhoto} name={own} size={14} /><span style={one}>{own}</span>
           </span>
+          {!!when && <span style={whenLine}>{whenFull(when)}</span>}
         </span>
         <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, lineHeight: 1.2 }}>
           <Tag tone="sub">{kind}</Tag>
+          {!over && ev != null && <LiveEval v={ev} />}
           {over && (
             <span style={{ fontSize: 'var(--fs-5)', fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
                            color: diff == null || (outcome ?? (diff > 0 ? 'win' : diff < 0 ? 'loss' : 'draw')) === 'draw' ? 'var(--sub)'

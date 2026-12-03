@@ -10,9 +10,9 @@ import { Icon } from '../components/Icons';
 import { Button, Dot, Segmented, Select, TextField, Toggle } from '../components/primitives';
 import { Combobox, Divider, Drawer, EmptyBoard, Field, KeyValue, Modal, Overlay, Section, Toolbar } from '../components/layout';
 import { BotPhoto, EvalTrend, PlayerRow, RateChart, ResultHead, ResultRow } from '../components/data';
-import { Band, Blank, ListHead, ListPane, Page, Rows, Sections, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
-import { whenFull, whenShort } from '../when';
-import { boardCells, boardIndex, clockText, endBytes, legDiff, liveConn, matchesOf, midBytes, myRating, pliesOf, sizeText, splitOf, tablesOf, threadsOf, trendOf } from '../fs';
+import { Band, Blank, lastEval, ListHead, ListPane, Page, Rows, Sections, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
+import { secsOfDt, whenFull, whenShort } from '../when';
+import { alignedOf, boardCells, boardIndex, clockText, endBytes, legDiff, liveConn, matchesOf, midBytes, myRating, pliesOf, sizeText, splitOf, tablesOf, threadsOf, trendOf } from '../fs';
 import { flipped } from '../prefs';
 import { Strength, presetOf } from '../components/strength';
 import { LEVELS } from '../state';
@@ -512,7 +512,8 @@ function FsPlay({ fs, onNav, prefs, onKifu }: { fs: FsSnapshot; onNav: (id: NavI
             <ListHead aside={t('fs.count', { n: live.length })}>{t('play.group_live')}</ListHead>
             {live.map((x) => (
               <BotMatchRow key={liveKey(x)} name={opp(x.m)} photo={photos.get(x.m.opponent)}
-                           {...ownSide(x.bot, x.m.kind === 'human')} active={pickedLive === x} onSelect={() => setPick(liveKey(x))} />
+                           {...ownSide(x.bot, x.m.kind === 'human')} ev={lastEval(trendOf(x.m.legs))}
+                           when={secsOfDt(x.m.started ?? '') || undefined} active={pickedLive === x} onSelect={() => setPick(liveKey(x))} />
             ))}
           </>}
           {filter !== 'live' && over.length > 0 && <>
@@ -521,7 +522,7 @@ function FsPlay({ fs, onNav, prefs, onKifu }: { fs: FsSnapshot; onNav: (id: NavI
               const k = `over:${x.bot.id}:${x.r.match}`;
               return <BotMatchRow key={k} name={oppName(x.r)} photo={overPhoto(x.r)}
                                   {...ownSide(x.bot, humanResult(x.r))} diff={x.r.result === 'aborted' ? null : x.r.diff} outcome={outcomeOf(x.r)}
-                                  active={pickedOver === x} onSelect={() => setPick(k)}
+                                  when={startOf(x.r)} active={pickedOver === x} onSelect={() => setPick(k)}
                                   onClose={() => setClosed(new Set([...closed, `${x.bot.id}:${x.r.match}`]))} />;
             })}
           </>}
@@ -535,6 +536,9 @@ function FsPlay({ fs, onNav, prefs, onKifu }: { fs: FsSnapshot; onNav: (id: NavI
     </>
   );
 }
+
+/** When a finished match started; older records only know when it ended. */
+const startOf = (r: FsResult): number | undefined => Math.round((r.started_ms || r.t) / 1000) || undefined;
 
 /** A finished leg drawn as a live one that has stopped, without clocks. */
 const overLegs = (r: FsResult): FsLeg[] | null =>
@@ -598,6 +602,7 @@ function Boards({ legs, prefs, ...who }: Sides & { legs: FsLeg[]; prefs: Prefs }
       </div>
       <div style={{ flex: 1, minHeight: 0, padding: 'var(--sp-2) var(--sp-4)', borderTop: '1px solid var(--border)' }}>
         <EvalTrend points={trendOf(legs)} plies={pliesOf(legs)} height={132} title={t('play.trend_title', { name: nm(who.bot) })} split={splitOf(legs)}
+                   aligned={alignedOf(legs)}
                    names={{ mine: nm(who.bot), opp: who.them }} />
       </div>
     </div>
@@ -654,6 +659,9 @@ function useBotPick(fs: FsSnapshot): [FsBotRow | undefined, (id: number) => void
   return [sel, setPick, mine.map((b): [string, string] => [String(b.id), nm(b)])];
 }
 
+/** The site's own bot page reads the list at most every 5 minutes; once a minute keeps ours current. */
+const ROSTER_EVERY_MS = 60_000;
+
 function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
   const run = act(say);
   const [sel, setPick, opts] = useBotPick(fs);
@@ -662,6 +670,11 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
   const now = useNow(!!sel?.view?.outstanding, 1000);
   const [hideBuiltin, setHideBuiltin] = useKept('fs.bots.hide_builtin', false);
   const [onlineOnly, setOnlineOnly] = useKept('fs.bots.online_only', false);
+  useEffect(() => {
+    void fsApi.readBots();
+    const id = setInterval(() => void fsApi.readBots(), ROSTER_EVERY_MS);
+    return () => clearInterval(id);
+  }, []);
   if (!sel) return <><Toolbar><span /></Toolbar><Page><Blank title={t('fs.bots.none')} /></Page></>;
   const v = sel.view;
   const bots = v?.bots ?? [];
@@ -686,6 +699,9 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
         <Divider />
         <Toggle checked={hideBuiltin} onChange={setHideBuiltin} label={t('fs.bots.hide_builtin')} />
         <Toggle checked={onlineOnly} onChange={setOnlineOnly} label={t('fs.bots.online_only')} />
+        <span style={{ marginLeft: 'auto' }}>
+          <Button variant="ghost" onClick={() => run(fsApi.readBots())}>{t('ggs.refresh')}</Button>
+        </span>
       </Toolbar>
       <Page>
         {pausedOf(sel) && <Band>{t('fs.bots.paused')}</Band>}
@@ -856,7 +872,7 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                     <ResultRow key={r.match} noOutcome opponent={oppName(r)} picked={r.match === pickRow}
                                photo={r.opponent_photo ?? photos.get(r.opponent) ?? null}
                                onHover={(on) => { const i = rated.indexOf(r); setHover(on && i >= 0 ? i : null); }}
-                               win={outcomeOf(r) === 'win'} draw={outcomeOf(r) === 'draw'} discs={r.diff} when={whenShort(r.t / 1000)}
+                               win={outcomeOf(r) === 'win'} draw={outcomeOf(r) === 'draw'} discs={r.diff} when={whenFull(r.t / 1000)}
                                ending={ending(r)} boards={r.legs.map((x) => ({ diff: legDiff(x) }))}
                                rating={myRating(r)} delta={myRating(r) != null && r.my_rating_before != null ? myRating(r)! - r.my_rating_before : null}
                                onClick={() => setPickRow(r.match)} dim={!r.legs.some((x) => x.moves)} />

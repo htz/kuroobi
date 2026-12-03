@@ -222,6 +222,11 @@ pub fn fs_sync(app: State<App>, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn fs_read_bots(app: State<App>) -> Result<(), String> {
+    send(&app, Cmd::ReadBots)
+}
+
+#[tauri::command]
 pub fn fs_clear_pending(app: State<App>) -> Result<(), String> {
     send(&app, Cmd::ClearPending)
 }
