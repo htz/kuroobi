@@ -123,7 +123,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 
 <div style="flex: none; padding: var(--sp-2) var(--sp-4) var(--sp-2); border-top: 1px solid var(--border)">
 <div style="position: relative">
-<x-import component-from-global-scope="KuroobiUI.EvalTrend" points="{{trend}}" plies="{{plies}}" height="{{trendH}}" title="{{trendTitle}}" split="{{splitX}}" names="{{trendNames}}"></x-import>
+<x-import component-from-global-scope="KuroobiUI.EvalTrend" points="{{trend}}" plies="{{plies}}" height="{{trendH}}" title="{{trendTitle}}" split="{{splitX}}" opening="{{opening}}" names="{{trendNames}}"></x-import>
 <!-- Lines over the graph's chart (left 26px, right 30px, move n at n/plies of the width; chart from h-head + 10px, height trendH - 24px).
      Split: the gold dashed line through the points of the first move the two games played differently, its move number above it.
      Aligned: while in progress, the last move both games have reached (the slower game's move count), a --sub line; past it the graph is faded (not yet reported on the slower board) -->
@@ -235,8 +235,10 @@ class Component extends DCLogic {
       empty: { title: '申込を待っています', lines: ['KUROOBI', 'KUROOBI-lite'], body: '' },
       challenging: { title: 'KUROOBI が nova に申込中 · 0:42', lines: ['KUROOBI-lite · 申込を待っています'], body: '' },
     };
-    const trend = [];
-    for (let x = 1; x <= (done ? 60 : 39); x++) {
+    // The site's bot matches start from a random 8-move opening: both lines start at its end from 0.
+    const opening = 8;
+    const trend = [{ x: opening, mine: 0, opp: 0, mySecs: null, oppSecs: null }];
+    for (let x = opening + 1; x <= (done ? 60 : 39); x++) {
       const base = Math.min(7, 1 + 3 * Math.sin(x / 8) + (x > 24 ? (x - 24) * 0.2 : 0));
       trend.push({ x, mine: Math.round(base), opp: Math.round(base - (x % 6 === 0 ? 1 : x % 7 === 0 ? -1 : 0)), mySecs: 1 + (x % 7) * 0.4, oppSecs: null });
     }
@@ -307,7 +309,7 @@ class Component extends DCLogic {
       boardPx: '360px',
       plies: 60, trendH: 132, ...graphOf(trend, done || empty ? undefined : 35, 132),
       // Game 2 is at move 35 while game 1 is at 39: past 35 the graph is faded
-      splitX: empty ? undefined : 17, alignX: done || empty ? undefined : 35,
+      splitX: empty ? undefined : 17, alignX: done || empty ? undefined : 35, opening: empty ? undefined : opening,
       trendNames: { mine: pa, opp: pb },
       trendTitle: '評価値 (' + pa + ' から見た 2 局の合計)',
       cpu: state === 'live' ? 790 : 4,

@@ -1,5 +1,5 @@
 import type { Account } from './components/accounts';
-import type { BookNode, ClockView, EvalPoint, FsResult, FsSnapshot, GameResult, GameView, GgsSnapshot, HintView, LearnEntry, StandbyCfg, ThinkView } from './types';
+import type { BookNode, ClockView, EvalPoint, FsResult, FsSnapshot, FsTally, GameResult, GameView, GgsSnapshot, HintView, LearnEntry, StandbyCfg, ThinkView } from './types';
 
 const core = () => window.__TAURI__?.core;
 
@@ -156,6 +156,8 @@ export const fsApi = {
   /** Reads the site's records of a disconnected bot's games since the last one kept. */
   sync: (id: number) => call('fs_sync', { id }),
   readBots: () => call('fs_read_bots'),
+  /** A bot's wins, losses, draws and rating change over its last 12 rated matches. */
+  tally: (id: number) => call<FsTally>('fs_tally', { id }),
   /** A bot's finished matches, oldest first: all, or only the `last` few. */
   results: (id: number, last?: number) => call<FsResult[]>('fs_results', { id, last: last ?? null }),
 };

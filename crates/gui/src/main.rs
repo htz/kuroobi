@@ -421,9 +421,14 @@ fn ensure_engine_in(
     engine_slot: &Arc<Mutex<Option<Engine>>>,
     stop_slot: &Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
 ) -> Result<(), String> {
+    if engine_slot.lock().unwrap().is_some() {
+        return Ok(());
+    }
+    // Built outside the lock: the weights take seconds to read, and everything that only looks at
+    // the engine (the control socket's status, the screens' queries) would wait for them.
+    let engine = Engine::new(local_engine_cfg()).map_err(setup_error)?;
     let mut guard = engine_slot.lock().unwrap();
     if guard.is_none() {
-        let engine = Engine::new(local_engine_cfg()).map_err(setup_error)?;
         *stop_slot.lock().unwrap() = Some(engine.stop_handle());
         *guard = Some(engine);
     }
@@ -2294,6 +2299,7 @@ fn main() {
             fs::fs_sync,
             fs::fs_read_bots,
             fs::fs_results,
+            fs::fs_tally,
             set_backend_strings,
             clocks,
             set_clock,

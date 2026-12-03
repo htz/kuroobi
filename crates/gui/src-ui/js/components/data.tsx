@@ -779,7 +779,7 @@ export function MoveScrub({ plies, cursor, blunder, onSeek, nav = true }: {
   );
 }
 
-export function EvalTrend({ points, plies, height = 96, title, split, aligned, names }: {
+export function EvalTrend({ points, plies, height = 96, title, split, aligned, opening, names }: {
   points: {
     x: number; mine: number | null; opp: number | null;
     mySecs?: number | null; oppSecs?: number | null;
@@ -792,6 +792,8 @@ export function EvalTrend({ points, plies, height = 96, title, split, aligned, n
   /** While a pair's boards stand at different moves, the slower one's move: past it the sum holds that board's
    * last value, so the graph is faded there. */
   aligned?: number;
+  /** Moves of a random opening the game started from: shaded, as FlipSight's own graph does. */
+  opening?: number;
   /** Player names for the two lines (the graph never says "me": GGS screens name everyone). */
   names: { mine: string; opp: string };
 }) {
@@ -882,6 +884,10 @@ export function EvalTrend({ points, plies, height = 96, title, split, aligned, n
       <svg ref={attach} viewBox={`0 0 ${w} ${height}`}
            style={{ width: '100%', height, display: 'block' }}
            onMouseMove={pickAt} onMouseLeave={() => setAt(null)}>
+        {opening ? (
+          <rect x={xAt(0)} y={pad} width={xAt(opening) - xAt(0)} height={height - padB - pad * 2}
+                fill="var(--sub)" opacity={0.14} />
+        ) : null}
         {ticks.map((tick) => (
           <g key={tick}>
             <line x1={padL} y1={y(tick)} x2={w - padR} y2={y(tick)}

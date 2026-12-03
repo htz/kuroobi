@@ -252,7 +252,23 @@ export function lastEval(pts: TrendPoint[]): number | null {
  * again, and a move is summed only when every board has a value: one board alone would be a swing
  * of the whole eval the match never had (the other starts from the same place, reversed).
  */
+/** The lines start at 0 on the move before anything is reported (the end of a random opening), as
+ * FlipSight's graph does. Only that start is added: a move only one board has played still has no
+ * sum, since the boards' values offset (a lopsided opening is −20 on one board, +20 on the other). */
+function fromStart(pts: TrendPoint[], parts: TrendPoint[][]): TrendPoint[] {
+  const first = Math.min(...parts.flat().filter((q) => q.mine != null || q.opp != null).map((q) => q.x));
+  if (!Number.isFinite(first) || first < 1 || pts.some((q) => q.x === first - 1)) return pts;
+  return [{ x: first - 1, mine: 0, opp: 0, mySecs: null, oppSecs: null }, ...pts];
+}
+
+/** The moves of the opening a summed trend starts after: its first point is the start. */
+export const openingOf = (pts: TrendPoint[]): number | undefined => (pts.length ? pts[0].x : undefined);
+
 export function sumBoards(parts: TrendPoint[][]): TrendPoint[] {
+  return fromStart(summed(parts), parts);
+}
+
+function summed(parts: TrendPoint[][]): TrendPoint[] {
   if (parts.length < 2) return parts[0] ?? [];
   // The boards are matched by move number, not by position in their lists.
   const xs = [...new Set(parts.flatMap((p) => p.map((q) => q.x)))].sort((a, b) => a - b);
