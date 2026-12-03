@@ -1053,6 +1053,22 @@ impl Bot {
             let d = t - now_ms();
             self.world.offset = Some(self.world.offset.map_or(d, |o| o.max(d)));
         }
+        // What each kind of event carries, once a run: the site's move events are not documented.
+        let kind = ev["type"].as_str().unwrap_or("?");
+        if !matches!(kind, "hello" | "state" | "match")
+            && self.world.shapes.insert(kind.to_string())
+        {
+            let keys: Vec<&str> = ev
+                .as_object()
+                .map_or(Vec::new(), |o| o.keys().map(String::as_str).collect());
+            let first = ev["moves"].get(0).map_or(String::new(), |m| {
+                format!(
+                    ", a move {}",
+                    if m.is_object() { "object" } else { "string" }
+                )
+            });
+            log(&format!("event {kind}: {}{first}", keys.join(" ")));
+        }
         match ev["type"].as_str() {
             Some("hello") => {
                 log(&format!("stream connected, bot id {}", ev["bot_id"]));
@@ -1182,6 +1198,8 @@ struct World {
     up: bool,
     /// A `move` event could not be followed: a new stream is wanted for a fresh state.
     resync: bool,
+    /// The kinds of event whose fields are logged already.
+    shapes: std::collections::BTreeSet<String>,
 }
 
 impl World {
@@ -1234,8 +1252,16 @@ impl World {
         let mut b = board_of(&l)?;
         let mut color = l.turn;
         let mut played = Vec::new();
-        for m in &moves[held - index..] {
-            let mv = match m.as_str()? {
+        for (j, m) in moves.iter().enumerate().skip(held - index) {
+            // The mover's eval, beside the move (`evals`) or with it (`{move, eval}`).
+            let (sq, eval) = match m {
+                Value::Object(o) => (
+                    o.get("move")?.as_str()?,
+                    o.get("eval").and_then(Value::as_f64),
+                ),
+                _ => (m.as_str()?, ev["evals"].get(j).and_then(Value::as_f64)),
+            };
+            let mv = match sq {
                 "pass" => {
                     b.pass();
                     -1
@@ -1246,7 +1272,10 @@ impl World {
                     index_of(p)
                 }
             };
-            played.push(json!({"color": color, "move": mv}));
+            played.push(match eval {
+                Some(e) => json!({"color": color, "move": mv, "eval": e}),
+                None => json!({"color": color, "move": mv}),
+            });
             color = 3 - color;
         }
         let cells = cells_of_board(&b);
@@ -2316,6 +2345,33 @@ mod tests {
         );
         assert_eq!((l.revision, l.turn, l.discs.clone()), (2, 1, vec![3, 3]));
         assert_eq!(l.clocks_ms, [59000.0, 60000.0]);
+    }
+
+    #[test]
+    fn a_move_event_keeps_the_movers_eval_for_the_graph() {
+        let mut board = vec![0u8; 64];
+        (board[27], board[28], board[35], board[36]) = (2, 1, 1, 2);
+        let leg = json!({"board": board, "turn": 1, "revision": 0, "status": "active",
+                         "history": [], "clocks_ms": [60000, 60000]});
+        let mut w = World::default();
+        w.merge(
+            &json!({"id": 9, "bot_a": 1, "bot_b": 2, "status": "running",
+                        "state": {"legs": [leg]}}),
+        );
+        let ev = |index: usize, moves: Value, evals: Value, turn: u8| {
+            json!({"type": "move", "match_id": 9, "leg": 0, "index": index, "moves": moves,
+                   "evals": evals, "turn": turn, "revision": index + 1,
+                   "clocks_ms": [59000, 60000], "turn_started_ms": 7})
+        };
+        assert_eq!(w.play(&ev(0, json!(["f5"]), json!([3.0]), 2)), Some(true));
+        let with = json!([{"move": "f6", "eval": -2.0}]);
+        assert_eq!(w.play(&ev(1, with, Value::Null, 1)), Some(true));
+        assert_eq!(w.play(&ev(2, json!(["e6"]), Value::Null, 2)), Some(true));
+        let l: Leg = serde_json::from_value(w.matches[&9]["state"]["legs"][0].clone()).unwrap();
+        assert_eq!(
+            l.history.iter().map(|p| p.eval).collect::<Vec<_>>(),
+            [Some(3.0), Some(-2.0), None]
+        );
     }
 
     #[test]
