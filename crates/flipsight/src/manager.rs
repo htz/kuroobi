@@ -266,11 +266,17 @@ pub fn connects_at_launch() -> bool {
     load_saved().iter().any(|b| b.connect)
 }
 
-/// A bot's finished matches, oldest first.
-pub fn results(id: i64) -> Vec<Value> {
-    std::fs::read_to_string(records_dir(id).join("results.jsonl"))
-        .unwrap_or_default()
+/// A bot's finished matches, oldest first: all of them, or only the `last` few.
+pub fn results(id: i64, last: Option<usize>) -> Vec<Value> {
+    let text = std::fs::read_to_string(records_dir(id).join("results.jsonl")).unwrap_or_default();
+    let mut lines: Vec<&str> = text
         .lines()
+        .rev()
+        .take(last.unwrap_or(usize::MAX))
+        .collect();
+    lines.reverse();
+    lines
+        .into_iter()
         .filter_map(|l| serde_json::from_str(l).ok())
         .map(with_boards)
         .map(crate::settled_by_record)
