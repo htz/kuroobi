@@ -5,6 +5,9 @@ date: 2026-12-02
 tags: [board]
 ---
 
+import { FigBoard } from '../../../components/notes/FigBoard';
+import { FigLanes } from '../../../components/notes/FigLanes';
+
 盤面の持ち方と、そこから合法手と反転する石を求める部分の話です。オセロエンジンの
 探索は、**ノードの大半をここで使います。** 1 命令の削減がそのまま探索の速さに効きます。
 
@@ -48,10 +51,19 @@ pub struct Board {
 左右の鏡像は `swap_bytes()` の 1 命令で済みます。隣のマスへのシフト量は、縦が 1、
 横が 8、斜めが 7 と 9 です。
 
-{/* FIG id="bitboard-layout" kind="E"
-説明: 初期局面の盤 (a〜h × 1〜8) に石を置き、黒 0x0000000810000000・白 0x0000001008000000 の 2 本で持つことを示す。bit = file * 8 + rank、空き = !(black | white)。終盤の浅い側 (空き 12 以下) だけは (手番側, 相手側) の 2 本を渡す。
-元: img/bitboard-layout.svg
-*/}
+<FigBoard
+  caption="初期局面と、各マスのビット番号 (`file * 8 + rank`)"
+  black={['e4', 'd5']}
+  white={['d4', 'e5']}
+  text={[...Array(64).keys()].map((i) => String((i % 8) * 8 + Math.floor(i / 8)))}
+  kv={[
+    ['black', '0x0000000810000000'],
+    ['white', '0x0000001008000000'],
+    ['ビット', 'file * 8 + rank'],
+    ['空き', '!(black | white)'],
+    ['空き 12 以下', '(手番側, 相手側)'],
+  ]}
+/>
 
 ### 終盤の読切だけ表現を変える
 
@@ -192,10 +204,43 @@ fn some_mobility<const DIR: u32>(player: u64, masked_opp: u64) -> u64 {
 }
 ```
 
-{/* FIG id="bitboard-mobility-chain" kind="B"
-説明: 倍化する前は x1〜x6 の 6 段が一列に連なり、前の結果が出るまで次に進めない。倍化した後は x1〜x4 の 4 段で、上下の向きが独立した 2 本の鎖になり、重ねて進められる。
-元: img/mobility-chain.svg
-*/}
+<FigLanes
+  caption="着手生成の依存の鎖。倍化すると、上下が独立した 4 段の 2 本になる"
+  lanes={[
+    {
+      head: '倍化する前',
+      note: '6 段が 1 本に連なる',
+      steps: [
+        { n: '`x1`', sub: '1 マス' },
+        { n: '`x2`', sub: '1 マス' },
+        { n: '`x3`', sub: '1 マス' },
+        { n: '`x4`', sub: '1 マス' },
+        { n: '`x5`', sub: '1 マス' },
+        { n: '`x6`', sub: '1 マス' },
+      ],
+    },
+    {
+      head: '倍化した後 — 上向き',
+      note: '4 段',
+      steps: [
+        { n: '`x1`', sub: '1 マス' },
+        { n: '`x2`', sub: '1 マス' },
+        { n: '`x3`', sub: '2 マス' },
+        { n: '`x4`', sub: '2 マス' },
+      ],
+    },
+    {
+      head: '倍化した後 — 下向き',
+      note: '4 段、上向きと重ねて進む',
+      steps: [
+        { n: '`x1`', sub: '1 マス' },
+        { n: '`x2`', sub: '1 マス' },
+        { n: '`x3`', sub: '2 マス' },
+        { n: '`x4`', sub: '2 マス' },
+      ],
+    },
+  ]}
+/>
 
 FFO 40〜49 が 51.14 秒から 48.54 秒 (−5.1%)、FFO 50 だけで 67.05 秒から 62.22 秒 (−7.2%)
 になりました。ノード数は 540,664,423 で一致しています。

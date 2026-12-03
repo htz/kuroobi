@@ -5,6 +5,8 @@ date: 2026-12-02
 tags: [search]
 ---
 
+import { FigFlow } from '../../../components/notes/FigFlow';
+
 置換表は、同じ局面に別の手順で着いたとき、前の探索結果を使い回すための表です。
 オセロは**同じ石の配置に多くの順序で辿り着く**ので、この表が探索木の大きさを
 そのまま左右します。
@@ -56,21 +58,19 @@ struct TtEntry {
 残したとき、次に下限が要る窓で訪れた探索は何も得られず、もう一度読みます。両端を同じ
 エントリに溜めておけば、表は**呼び手が使えるほうの端**を渡せます。
 
-{/* FIG id="transposition-table-probe" kind="A"
-説明: 窓 [alpha, beta) で局面の値を引く流れ。表に無い・深さと ProbCut の幅が足りないなら探索する。足りるなら lower >= beta で fail-high、upper <= alpha で fail-low として返し、どちらでもなければ窓を狭めて探索する。
-元:
-flowchart TD
-  Q["この局面の値が欲しい<br/>窓 [alpha, beta)"] --> P{"表に載っているか"}
-  P -->|"無い"| S["探索する"]
-  P -->|"有る"| D{"depth と relax が<br/>足りているか"}
-  D -->|"足りない"| S
-  D -->|"足りる"| U{"どちらの端が<br/>使えるか"}
-  U -->|"lower >= beta"| C1["fail-high で返す"]
-  U -->|"upper <= alpha"| C2["fail-low で返す"]
-  U -->|"どちらでもない"| N["窓を狭めて探索"]
-  style C1 fill:#4b782b,color:#fff
-  style C2 fill:#4b782b,color:#fff
-*/}
+<FigFlow
+  caption="置換表を引くとき"
+  steps={[
+    { n: 'この局面の値が欲しい', sub: '窓 `[alpha, beta)`' },
+    { n: '表に載っているか', dec: true, to: { n: '探索する', role: 'main', label: '無い' } },
+    { n: '`depth` と `relax` が足りているか', dec: true, label: '有る', to: { n: '探索する', role: 'main', label: '足りない' } },
+    { n: 'どちらの端が使えるか', dec: true, label: '足りる', to: [
+      { n: 'fail-high で返す', role: 'ok', label: '`lower >= beta`' },
+      { n: 'fail-low で返す', role: 'ok', label: '`upper <= alpha`' },
+    ] },
+    { n: '窓を狭めて探索', role: 'main', label: 'どちらでもない' },
+  ]}
+/>
 
 **上下限の組だから、「どちらの端が使えるか」を選べます。** タグ付きの値 1 つでは、
 この分岐の半分で答えられません。
@@ -289,16 +289,15 @@ let white = b.load() ^ d.rotate_left(32);
 2 つの書き込みが混ざると、`d` と XOR の相手が食い違います。復元した盤面がどの局面とも
 合わないので、**混ざったエントリはミスとして読まれます。**
 
-{/* FIG id="transposition-table-torn-entry" kind="A"
-説明: 書き手 A と B が同じエントリに同時に書き、A の「盤面 ^ d_A」と B の d_B が混ざる。読み手が復元すると「盤面_A ^ d_A ^ d_B」となり、どの局面とも合わないのでミスになる。
-元:
-flowchart TD
-  W1["書き手 A<br/>black_A ^ d_A, d_A"] --> E["エントリ<br/>black_A ^ d_A, d_B"]
-  W2["書き手 B<br/>black_B ^ d_B, d_B"] --> E
-  E --> R["読み手<br/>black_A ^ d_A ^ d_B"]
-  R --> M["局面が合わないのでミス"]
-  style M fill:#4b782b,color:#fff
-*/}
+<FigFlow
+  caption="2 つの書き込みが混ざったエントリは、ミスとして読まれる"
+  steps={[
+    { n: '書き手 A', sub: '`black_A ^ d_A`、`d_A`' },
+    { n: 'エントリ', sub: '`black_A ^ d_A`、`d_B`', role: 'bad', from: { n: '書き手 B', sub: '`black_B ^ d_B`、`d_B`' } },
+    { n: '読み手', sub: '`black_A ^ d_A ^ d_B`' },
+    { n: '局面が合わないのでミス', role: 'ok' },
+  ]}
+/>
 
 KUROOBI の共有する表は、どれもこの形です。
 

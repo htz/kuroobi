@@ -1,0 +1,537 @@
+---
+title: Parallel search
+summary: How to share an alpha-beta search across threads. For the endgame exact solve and for the two midgame searches, this covers when to use YBWC, which shares out siblings, and Lazy SMP, which runs copies of the search, where to split, how to pass aborts down, and how to check correctness, following KUROOBI's implementation and measurements.
+date: 2026-12-02
+tags: [search]
+---
+
+import { FigFlow } from '../../../components/notes/FigFlow';
+
+Alpha-beta search is **sequentially dependent**. The result of the left branch
+narrows the window, and the window decides how much work the right branch takes.
+Parallelizing it means keeping the cores busy without breaking that dependency.
+
+**And the conditions differ between the midgame and the endgame.** If you put both
+under the one word "parallelization", what is right for one is wrong for the other.
+KUROOBI has three searches. In all of them YBWC, which shares out siblings, does the
+main work, and only one adds Lazy SMP.
+
+| | Endgame (exact solve) | Game search (with a clock) | Fixed-depth and analysis search |
+| --- | --- | --- | --- |
+| Method | **YBWC** | **YBWC** | **YBWC + Lazy SMP in shallow iterations only** |
+| Nodes that split | 16+ empties (13+ when a thread is free) | 8+ remaining depth | 5+ remaining depth (6+ with 2 threads) |
+| Everyone reading the same tree | **Rejected** (idle time turns into duplicate work) | **Rejected** (more nodes) | **Used up to depth 10 only** (no work to split) |
+| Result (1 → 8 threads) | FFO 40–59: 182.3 → 25.9 s | — | **5.0–5.2×** at depth 30 |
+| Matches the sequential search | Value **does** (an exact solve has to) | **Not necessarily** | **Not necessarily** |
+| How correctness is checked | Against the sequential exact value | Against the exact value, with a network that does no pruning | By self-consistency |
+
+The "5.0–5.2× at depth 30" in this table was measured on KUROOBI before its midgame
+move ordering and next-depth lookahead were changed to their current form.
+
+**What decides it is whether the tree has enough work to split.** It is not that one
+method is better than the other.
+
+The first half of this note covers the endgame YBWC (where to split, the limit, passing
+aborts down). The second half covers the two midgame searches. The end covers **a
+correctness trap common to both**.
+
+## Measurement conditions
+
+All measurements are on an Apple M1 Max Mac (8 performance cores, 2 efficiency cores).
+Only the table in [Where it stands](#where-it-stands) uses a PGO build; everything else
+is a plain release build. The problem sets are the FFO endgame problems (ranges given by
+number) and sets of positions with a fixed number of empties. Small differences are shown
+as the range over several alternating runs.
+
+## Endgame YBWC
+
+### YBWC (Young Brothers Wait Concept)
+
+**Search the eldest child sequentially to settle the window first**, then share out the
+remaining siblings.
+
+<FigFlow
+  caption="YBWC settles the window with the eldest child, then hands out the remaining siblings"
+  steps={[
+    { n: 'Enter the node' },
+    { n: 'Search the eldest child sequentially', sub: 'settles the window', role: 'main' },
+    { n: 'Did it cut?', dec: true, to: { n: 'Done', sub: 'no need to split', role: 'ok', label: 'yes' } },
+    { n: 'Hand the remaining siblings to idle workers', label: 'no' },
+    { n: 'Wait for them to join' },
+  ]}
+/>
+
+Splitting before the window is settled **parallelizes work that a cutoff would have made
+unnecessary**. That is why the search waits for the first child.
+
+The only search result that is shared is **the transposition table**. Node counts, the
+shallow-search tables and the best move are kept per thread.
+
+The transposition table **takes no locks**. The two words of the board are written XORed
+with the data word, so an entry mixed from two writes matches no board and simply counts
+as "not found". Compared with guarding it with 4096 spinlocks, FFO 40–59 at 8 threads went
+from 475.9 → 486.1 Mnps (+2.2%). Locks remain only for sleeping and waking, and for
+gathering the children's results at each node that split.
+
+### Splitting at the root is not enough
+
+If only the root splits, **cores sit idle in positions with few root siblings, or where one
+subtree dominates**.
+
+KUROOBI splits at the root after the first move, and below it from the move loop, **at any
+node with 16 or more empties**. **When a worker is asleep, it lowers this to 13 empties below
+the root.** A small solve of around 20 empties has a small tree, and stopping at 16 leaves
+threads over. In a large solve a sleeping worker is rare, so the split there hardly changes.
+
+The threads are all created at the start and put to sleep. A node that splits publishes its
+"remaining siblings" in a shared slot. A worker that wakes takes siblings one at a time from
+**the published node closest to the root**. The parent takes from the same list, so there is
+no hand-off to wait for.
+
+There is one place that does not wait for the first child. **A null-window node where every
+child is expected to fail low (24 empties or fewer)** publishes all its siblings at once.
+Conversely, when the first move misses at a node expected to cut, both the preliminary search
+and the exact solve **read the second move alone before** publishing the rest, because the
+second move often cuts. But **when three or more workers are asleep, it publishes without
+waiting**. Work that may be wasted costs nothing when it goes to cores nobody is using.
+
+Together, the lower limit of 13, this exception, and shrinking the first single-thread estimate
+from a 6-ply search to a 2-ply search took FFO 20–39 at 8 threads from 0.397 → 0.335 s, and
+FFO 40–59 from 25.9 → 26.0 s. Only small solves got faster; large solves did not change.
+
+### Decide the split by measuring
+
+For how many threads may join one node, having no limit was fastest
+(best of 3, 10 threads, FFO 40–49).
+
+| Limit per node | Time |
+| ---: | ---: |
+| 1 | 11.85 s |
+| 2 | 8.44 s |
+| 3 | 6.85 s |
+| 5 | 6.71 s |
+| **No limit** | **4.89 s** |
+
+This table was measured on KUROOBI before the solve's move ordering and the details of the
+split were changed to their current form.
+
+Other ways of splitting were also measured on top of the same search (30 positions with 26–29
+empties, 8 threads; KUROOBI's form as the control took 70.2 s).
+
+| Split | Time |
+| --- | ---: |
+| Hand siblings only to threads idle at that moment | 78.4 s |
+| The above, plus: a thread stays at the node it was given, at most 3 per node, a waiting parent helps its descendants | 75.6 s |
+| **KUROOBI's form (published siblings taken from the node closest to the root) + only the part where a waiting parent helps its descendants** | **66.4 s** |
+
+This table was measured on KUROOBI before the solve's move ordering and pruning were changed
+to their current form.
+
+Replacing the whole scheme did not make it faster. Only one part helped, and the next section
+is about it.
+
+### A waiting parent helps under itself
+
+A parent that has handed out its siblings cannot return a result until every helper is back.
+If it sleeps here, **one thread stops while the subtree it is waiting for still has work
+left**.
+
+<FigFlow
+  caption="A parent that has handed out its siblings helps only under itself until every helper is back"
+  steps={[
+    { n: 'Parent: siblings handed out' },
+    { id: 'help', n: 'Take a sibling from a published node under itself and read it', sub: 'until no published node is left', role: 'main' },
+    { n: 'Sleep briefly', label: 'none left' },
+    { n: 'Are all helpers back?', dec: true, back: { to: 'help', label: 'not yet' } },
+    { n: 'Gather the results and return', label: 'back', role: 'ok' },
+  ]}
+/>
+
+The key is to **help only under itself**. If it helps an unrelated node, it cannot return until
+that work is done, even after its own results are all in. Measured, helping anywhere took
+68.7 s and helping only under itself 66.4 s.
+
+On the 30 positions with 26–29 empties, 1 thread takes 419.0 s.
+
+| Threads | Before | After |
+| ---: | ---: | ---: |
+| 2 | 235.0 s (1.78×) | 220.8 s (1.90×) |
+| 4 | 124.4 s (3.37×) | 116.5 s (3.60×) |
+| 8 | 70.5–70.9 s (5.9×) | 66.3–66.4 s (6.3×) |
+
+At 8 threads, the cores in use went from 7.4 → 7.9 in the exact-solve stage and 6.1 → 7.2 in
+the preliminary stage. The node count did not change.
+
+**There are two cases where it does not help.** At 10 threads (on a machine with 8
+performance cores), 41.6–42.1 s → 41.8–42.1 s shows no difference, and the deeper FFO 60–79
+varies between 1583 and 1655 s in total from run to run, hiding any difference.
+
+The numbers in this section were measured on KUROOBI before the solve's move ordering and
+pruning were changed to their current form.
+
+### Stop once a cutoff is settled
+
+If the cutoff is checked only "before taking the next sibling", **threads already inside a
+subtree run to the end even after their result has become meaningless**. Since the search
+splits from large subtrees, one subtree can last several seconds.
+
+**Pass the abort down to the descendants** so they can exit early at many points. 8 threads
+went from **3.69× → 4.25×** the speed of 1 thread (FFO 40–49). This number was measured on
+KUROOBI before the solve's move ordering and split were changed to their current form.
+
+<FigFlow
+  caption="An abort from a cutoff reaches the siblings being searched and their descendants"
+  steps={[
+    { n: 'Sibling A proves a cutoff', role: 'ok' },
+    { n: 'Abort signal', role: 'bad', to: [
+      { n: 'Sibling B (searching)', sub: 'passed to B’s descendants' },
+      { n: 'Sibling C (searching)', sub: 'passed to C’s descendants' },
+    ] },
+  ]}
+/>
+
+Because splits are nested, **an outer cutoff must also stop inner searches by following the
+parent links**. **The child the parent is reading itself, at a node it split**, also stops
+when a helper thread produces a cutoff. If the parent watched only the outer abort, it would
+read a subtree that has already been cut to the end.
+
+### Where it stands
+
+Time to solve the FFO problems, run one at a time on the same machine. KUROOBI is a PGO build
+with a transposition table of 2^25 entries, cleared outside the timing for each problem.
+
+| Problems | Threads | KUROOBI | Edax 4.7 | Egaroucid 7.8.4 |
+| --- | ---: | ---: | ---: | ---: |
+| FFO 20–39 (6–26 empties) | 1 | 1.27 s | 2.07 s | 2.18 s |
+| FFO 20–39 (6–26 empties) | 8 | 0.329 s | 0.639 s | 0.659 s |
+| FFO 40–59 (20–34 empties) | 1 | 182.3 s | 471.6 s | 401.1 s |
+| FFO 40–59 (20–34 empties) | 8 | 25.9 s | 69.5 s | 63.2 s |
+
+KUROOBI's node counts go from 12.30 billion → 13.08 billion on FFO 40–59 and from 0.087
+billion → 0.104 billion on FFO 20–39 (1 → 8 threads). **The smaller the tree, the larger the
+share of nodes that splitting adds.**
+
+### Lazy SMP is slower in the endgame
+
+This method runs copies of the search on idle workers. **Measured in the endgame, it was
+slower.**
+
+| Copies | Time |
+| ---: | ---: |
+| 0 (YBWC only) | **4.90 s** |
+| 1 | 5.25 s |
+| 2 | 5.43 s |
+| 3 | 5.53 s |
+| 5 | 5.69 s |
+
+This table was measured on KUROOBI before the solve's move ordering and split were changed to
+their current form.
+
+Nodes went from 597M → 726M and nodes per second from 122M → 138M. **The idle time only
+turned into "duplicate work" instead of "useful work".** The preliminary stage itself also got
+slower, 1.43 s → 1.73 s.
+
+**Lazy SMP helps in searches so shallow that there are no split points at all.** The endgame's
+preliminary search is a selective search that reads positions with 18 or more empties to the
+end, and YBWC can split it. **The copies only competed with YBWC.**
+
+**For the same reason, it is used in the shallow iterations of the fixed-depth search**
+([below](#shallow-iterations-lazy-smp)). Iterations whose tree is small and short of split
+points are exactly where Lazy SMP helps. It is one example of **the tree's shape, not the
+method's merit, deciding the answer**.
+
+### What remains: the preliminary search
+
+What scales poorly is **the preliminary search (the ladder of selective searches)**. Each stage's
+tree is smaller than the exact solve's, and **how often a cutoff hits** differs too. Counting,
+at 1 thread, how often the first move cuts at nodes expected to cut (16+ empties) gave the
+following (30 positions with 26–29 empties; pruning by a shallow search of the main network,
+stages 0.6, 1.1, 1.8).
+
+| Stage | Share cut by the first move |
+| --- | ---: |
+| Preliminary stage 1 | 60% |
+| Preliminary stage 2 | 74% |
+| Preliminary stage 3 | 85% |
+| Exact solve | **99.6%** |
+
+This table was measured on KUROOBI before the preliminary pruning was changed to its current
+form (cut with a 2-ply search of the endgame network, stages 1.2, 2.4, 3.6).
+
+The misses are at nodes the previous stage did not read because it pruned them. Sharing out
+siblings there wastes the siblings after the move that cut. Holding back from sharing leaves
+threads idle instead.
+
+**Which is better depends on the shape of the pruning.** With the form above, reading the
+second move alone in the preliminary search made it slower, 7.6 → 8.1 s. With cutting by a
+2-ply search of the endgame network it is the other way round: splitting nodes expected to cut
+in the preliminary search right away, on FFO 53, throws away 0.081 billion of the 0.207
+billion nodes the helper threads read in those splits. Reading the second move alone reduced
+the total for FFO 53–58 from 11.50 billion and 11.31 billion → 11.22 billion and 11.19 billion
+nodes (8 threads, 2 runs each). These numbers were measured before the details of the
+preliminary pruning were changed to their current form. **When the pruning changes, measure
+the split again.**
+
+## Midgame YBWC: keep siblings open
+
+The midgame search is **a selective search**, so its tree is orders of magnitude smaller. Many
+siblings have only 100–1,000 nodes, and "wait for the first child, then hand out" alone leaves
+threads over. What helped was changing the split from **handing to whoever is idle at that
+moment** to **keeping siblings open and waiting**.
+
+### Keep the siblings open
+
+When siblings are handed to threads idle at the moment the node is reached, a sibling that is
+turned down is read by the parent and never handed out again. At 8 threads, 4.5 cores were
+running; 46% of thread time was idle, and for 20% of the elapsed time only one thread was
+working.
+
+So the siblings not yet read are left **open** at the node. A thread that becomes free takes
+from **the open node closest to the root**. The parent takes from the same list. A node where
+every child is expected to fail low opens without waiting for the first child.
+
+Time for the fixed-depth search to read 48 positions with 36–48 empties to depth 26:
+
+| Threads | Hand out at the moment | Keep open |
+| ---: | ---: | ---: |
+| 1 | 156.0 s | 156.0 s |
+| 2 | 92.2 s (1.69×) | 84.2 s (1.85×) |
+| 4 | 65.8 s (2.37×) | 53.7 s (2.91×) |
+| 8 | 50.7 s (3.08×) | 38.8 s (4.02×) |
+
+This table was measured on KUROOBI before the midgame move ordering and the eval computation
+were changed to their current form.
+
+The node count rose from 0.470 billion → 0.526 billion, so the gain is not a smaller tree but
+**more cores running, 4.5 → 6.2**. Opening every null-window node first made the nodes 2.2× and
+slowed it from 56 → 83 s.
+
+A waiting parent **helps only under itself**, as in the endgame; compared with helping anywhere
+it went from 37.8 → 35.3 s (8 threads, depth 26).
+
+**What remains is "idle time", not "per-core efficiency".** Three measures to reduce sharing
+costs (cache-line alignment, spinning before sleeping, tuning the condition variable) were all
+within noise. **Before choosing a parallelization measure, break down the useful CPU time and
+see whether idle time or efficiency dominates.** Once idle time drops, the sharing cost becomes
+visible instead. At 8 threads about 14% of samples were waiting on a mutex, so the list of open
+nodes was made a read-write lock (`RwLock`), and threads that only look no longer wait for each
+other (73.0 → 68.4 ns/node).
+
+The numbers in this section were measured on KUROOBI before the midgame move ordering, the eval
+computation and the way nodes are counted were changed to their current form.
+
+### The parent takes over a preempted helper's work
+
+When other apps are running, the OS can take a helper thread off a core midway through a
+sibling. If the parent waits for that one thread, adding threads near the core count stops
+making it faster.
+
+So when there is no helping work left under it, the parent **also reads the unfinished sibling
+itself with the same window**. It takes the value of whichever finishes first and stops the
+other. The parent does not wait for helpers to **leave**; it returns as soon as the values of
+all the siblings it started are **in**.
+
+8 threads at depth 21 went from 1.842 → 1.747 s; 4 and 6 threads did not change. This number
+was measured on KUROOBI before the way nodes are counted and the transposition table reads and
+writes were changed to their current form.
+
+Taking siblings, settling values, taking over work, the list, and the parent's wait are in one
+place, shared by the next two searches. They differ only in how a child is read (floating point
+or integer) and how threads are woken.
+
+### The game search
+
+In timed games, this search plays the midgame. Its method is YBWC only. At nodes with **8 or
+more remaining depth**, it reads the first move alone and then opens the remaining siblings (at
+null-window nodes where every child is expected to fail low, all of them from the start).
+Siblings are read with a null window, and at a PV node the parent re-reads the siblings that
+exceeded the window with a wide window once they are all in. A helper starts from a copy of the
+parent's history heuristic.
+
+| Lower limit for splitting (8 threads, depth 24) | Time |
+| ---: | ---: |
+| 7 | 2.03 s |
+| **8** | **1.87 s** |
+| 10 | 1.89 s |
+
+**The form where everyone reads the same tree and defers moves another thread is searching was
+rejected.** At every node all 8 threads enter the first move together, so at depth 24 the nodes
+are 2.2× those of 1 thread and the speed-up stops at 3.3×. Switching to splitting siblings cut
+nodes by 30% at 8 threads, 2.071 → 1.968 s, and 3.055 → 2.834 s on another position set.
+4 threads did not change, and **2 threads lose, 3.567 → 4.046 s**, because the only helper is
+idle while the first move is read.
+
+**It does not split inside ProbCut's shallow searches.** At depth 19 and above every node comes
+with a shallow search of depth 8–10, and splitting there opens a flood of small splits. In the
+stages that read to the end, 8 threads read 5–10× the nodes of 1 thread.
+
+| 20 positions with 36–38 empties, to the end (8 threads) | Time |
+| --- | ---: |
+| Everyone reads the same tree | 130 / 133 s |
+| YBWC, splitting inside shallow searches too | 135–191 s |
+| **YBWC, shallow searches on 1 thread** | **67 / 65 s** |
+
+Two runs each, four for the second row only. At fixed depths up to 24 there was no difference
+either way; the loss **only showed when the stages that read to the end were measured**.
+
+The numbers in this section were measured on KUROOBI before the game search's move ordering was
+changed to its current form.
+
+### The fixed-depth and analysis search
+
+Fixed levels, analysis and book building are handled by another search. **Up to depth 10 it uses
+Lazy SMP, from 11 YBWC.** The lower limit for splitting is 5 remaining depth, and 6 only with 2
+threads (with 3 or more threads, going one lower fills the idle time; with 2 threads it only adds
+nodes).
+
+#### Shallow iterations: Lazy SMP
+
+Shallow iterations have no work in the tree to split, so **idle workers run copies of the
+search**. The method that was slower in the endgame helps here.
+
+The main thread owns iterative deepening, and **helpers are woken and folded each iteration**
+(not once for the whole search). Their job is "fill the table for the iteration the main thread
+is about to run", so **a helper still running an old iteration is wasted**.
+
+Helpers are spread along two axes.
+
+- **Depth** `main depth + 2 × ctz(index+1)` — helper 0 matches the main thread, 1 is 2 deeper,
+  2 matches again, 3 is 4 deeper… It **concentrates effort near the current iteration while
+  sending a few ahead to scout**. Spreading 0–2 evenly biases the work toward depths the main
+  thread does not reach in that iteration
+- **Selectivity** `ProbCut margin × 1.18^min(index / 2, 2)` (index / 2 rounded down) — helpers
+  with higher indexes widen the margin. Two helpers at the same depth and selectivity only
+  rebuild the same entries
+
+#### Deep iterations: YBWC, and getting ahead on the next depth
+
+From depth 11 all threads split siblings, but at the end of one iteration the work to split runs
+out. Filling that with siblings read ahead means reading behind a move that cut (40% of all
+nodes). **The work that is certainly needed is the next depth**, so with 3 or more threads one
+thread starts reading one ply deeper from the root and opens those nodes too. It stops when the
+current depth finishes.
+
+| Depth 26 (48 positions) | Before | After |
+| --- | ---: | ---: |
+| 3 threads | 45.4–47.8 s | 38.2–42.1 s |
+| 4 threads | 36.8–38.0 s | 34.1–35.6 s |
+| 8 threads | 29.4–32.2 s | 23.9–26.4 s |
+
+At 8 threads the cores running went from 6.2 → 7.0, with the same node count. With 2 threads the
+only worker is taken up by this, and it loses, 62.7 → 64.6 s, so it is not used.
+
+This table was measured on KUROOBI before the midgame move ordering and the eval computation
+were changed to their current form.
+
+### Parallelize even with a deadline
+
+Do not make the deadline a condition for parallelizing. If you do, **the more a game is on the
+clock, the more it runs on 1 thread**. Iterative deepening keeps the deadline and an iteration cut
+off midway is thrown away, so there is no reason the two cannot go together. In the game search, a
+thread that finds the deadline passed sets one flag that everyone watches, and the other threads
+see it and return.
+
+## Common to both: the value is right but the move is wrong
+
+This is **the hardest defect to find** in parallel search. It slips past every check that looks
+at values, both exact-value tests and FFO.
+
+When searching siblings in parallel and taking the best, **do not track the value and the move in
+the same variable**.
+
+```rust
+max = i32::MIN;  best = None;
+for child in siblings {
+    val = -search(child);
+    if val > max { max = val; best = Some(child); }   // ← wrong
+}
+```
+
+A child that falls below the window `(α, β)` returns as a fail-low. Under fail-soft that value is
+**an upper bound for that move**, so it is correct as the node's value. But **it is no evidence
+that the move is best**. When no move exceeds the window, whichever fail-low move happened to be
+largest comes back as the "best move". Keeping it only as a move-ordering hint in the
+transposition table does no harm, so KUROOBI's game search keeps the move at nodes too, and
+avoids the same mistake by **not playing the move of an iteration that failed low at the root**.
+
+```rust
+if val > max { max = val; }                        // node value
+if val > cur && val > best_val { best_val = val; best = Some(child); }  // move to play
+```
+
+**The value is correct, so every test that looks at values passes.** It happens even when every
+value on the FFO problems matches. It breaks only "when the returned move is actually played".
+
+Aborts have the same property. The value of a child aborted by a cutoff is **not even an upper
+bound**, so it must not decide the node. When an abort happens without a cutoff (a deadline, say),
+return the whole node with the interrupted value and leave the decision to the level above. For
+the interrupt sentinel pick a value that **survives negation**, such as `i32::MIN + 1`. Many paths
+pass it on negated, and `-(i32::MIN)` overflows.
+
+### How to check: play the returned move
+
+Comparing values does not find it, so you need a tool that **plays the move and compares the
+result**.
+
+| What | How |
+| --- | --- |
+| Endgame parallel search | Play the returned move and check the disc difference matches the sequential exact value |
+| Game search | With a network whose weights are all 0 (ProbCut does nothing), continue a search stopped midway at 1 and 4 threads and check the value read to the end matches the exact value |
+| Fixed-depth parallel search | Check **self-consistency** (below) |
+| The path real games take | Check the same on the layer games go through (with a deadline) |
+| Deadline | Check a fallback move is returned when aborted |
+
+**In the midgame, parallel and sequential need not agree.** How ProbCut cuts depends on the
+table's contents and the reading order, and Lazy SMP helpers read different depths and put them
+in the shared table. The main search using them is by design. A checker written to expect
+agreement reports normal nondeterminism as a defect.
+
+Reproducing it needs **a way to break things on purpose**. In real play an abort happens only
+once in thousands of moves, so KUROOBI has a test build that can force the endgame search's
+aborts at a set frequency. The wrong form disagrees on 4–5% of 320 positions; the right form on 0.
+
+## Guidelines
+
+**First, see whether the tree has work to split.** If it does, YBWC; if it is so shallow that it
+does not, Lazy SMP. Even within one engine the answer flips from stage to stage.
+
+Filling by splitting (YBWC):
+
+- **Do not split before the window is settled.** It parallelizes work a cutoff would erase
+- **The root alone does not fill the cores.** Subtree sizes are uneven, so splits are needed at
+  every depth
+- **A per-node limit becomes the ceiling.** With nested splits, no limit is needed
+- **Pass cutoffs down to descendants.** Splits are nested, so an outer cutoff must be able to stop
+  inner searches
+- **Keep siblings open and wait.** Handing only to whoever is idle at the moment leaves threads
+  over when the tree is small
+- **Split conservatively only when no thread is asleep.** Look at the number of sleeping workers to
+  switch the lower limit and whether to wait for the second move
+- **Do not split inside shallow searches (ProbCut).** Small splits multiply the nodes
+- **A waiting parent helps only under itself, and takes over a preempted helper's work**
+
+Filling with copies (Lazy SMP in shallow iterations):
+
+- **Wake and fold helpers each iteration.** A copy still running an old iteration is wasted
+- **Spread depth and selectivity.** Two copies at the same depth and selectivity only rebuild the
+  same entries
+
+For both:
+
+- **Matching values do not prove correctness.** A fail-low value is right as the node's value and
+  wrong as the move to play. Check by **actually playing the returned move**
+- **Break down what remains before choosing a measure.** "Idle time" and "per-core efficiency" are
+  different things, and confusing them lines up measures that do not help
+- **Parallelize even with a deadline.** Iterative deepening keeps the deadline, so there is no
+  reason the two cannot go together
+- **Parallelizing a selective search is harder than an exact one.** Measure not only fixed depths
+  but also **the stages that read to the end**
+
+## Related
+
+- [Exact endgame solving](/en/notes/endgame-solve/) — the preliminary stages and ordering
+- [Transposition table](/en/notes/transposition-table/) — the table shared across threads
+- [ProbCut](/en/notes/probcut/) — pruning by a shallow search
+- [Midgame search](/en/notes/midgame-search/) — iterative deepening and ordering
+- [Spending the clock](/en/notes/time-control/) — how the deadline is set
+- [Running in the browser (wasm)](/en/notes/wasm/) — the same parallel search on browser threads

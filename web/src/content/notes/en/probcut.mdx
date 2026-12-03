@@ -1,0 +1,330 @@
+---
+title: Selective search (ProbCut, MPC)
+summary: A method that estimates a deep search's result from a shallow search and prunes branches expected to fall outside the window. How to measure and use σ (the spread of the estimate), which decides whether it works, the multi-level form, and its use in the endgame solve, following KUROOBI's implementation.
+date: 2026-12-02
+tags: [search]
+---
+
+import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigLines } from '../../../components/notes/FigAxis';
+
+A method that estimates a deep search's result from a shallow search and **prunes branches
+expected to fall outside the window**. It is not exact, so **it can be wrong**. In exchange it
+reads deeper.
+
+This note covers **how to measure σ (the spread of the estimate) and how to use it**. Whether the
+method works is decided almost entirely by how σ is handled.
+
+## What it does
+
+Before the main search at a node, it runs **a search at reduced depth (the probe)**. If that value
+is at least `t × σ` away from the window, it cuts without the main search. PV nodes are not pruned.
+
+<FigFlow
+  caption="If the probe's value is far enough from the window, the node is cut without the main search"
+  steps={[
+    { n: 'Enter the node' },
+    { n: 'Is the static eval far from the window?', dec: true, to: { n: 'Main search', label: 'near', role: 'main' } },
+    { n: 'Probe at reduced depth', label: 'far' },
+    { n: 'Is the value `t × σ` or more from the window?', dec: true, to: { n: 'Main search', label: 'no', role: 'main' } },
+    { n: 'Cut without the main search', sub: 'can be wrong', label: 'yes', role: 'approx' },
+  ]}
+/>
+
+- `t` is the risk accepted. Larger is more cautious, smaller prunes more
+- **`σ` is the standard deviation of "the gap between the shallow and deep values"**
+
+Get `σ` wrong and it either prunes too much and gets weaker, or prunes too little and stays slow.
+
+KUROOBI uses the same idea in three searches, each in its own form.
+
+| Search | Nodes pruned | Probe depth | Margin |
+| --- | --- | --- | --- |
+| Timed games | Depth 2–34 | A table by depth (0–10) | 1.5, 2, 2.5, 3, 4 σ by stage |
+| Fixed depth (levels and analysis) | Depth 4 and above | `2 × (d / 4) + (d mod 2)` | 1.1 σ, times line and position factors |
+| Endgame solve | 13+ empties | 2 plies (preliminary), 2, 3, 6 plies (solve whose value is the answer) | Basically `t` times the endgame σ |
+
+The static-eval gate in the figure is in the fixed-depth search and the endgame solve. The timed
+game search has no gate; it runs one probe with the window widened up and down by the margin. When
+the value lands inside the widened window, the probe's best move is used for ordering.
+
+## How to measure an inexact pruning
+
+Unlike the transposition table or move ordering, **matching node counts cannot be used**, because
+values change.
+
+| What | How |
+| --- | --- |
+| **Strength** | Head-to-head play. Win rate and confidence interval under the same clock and conditions |
+| **Speed** | Nodes and time at the same depth |
+| **Quality** | **Sum of absolute errors** against the exact solve (endgame selective search) |
+
+**"Fewer nodes" is not a result.** Pruning too much always reduces them. You have to show that
+either strength or quality has not dropped.
+
+## Measure σ
+
+### Midgame
+
+σ is a function of the empties, the depth and the probe depth. It is kept as a quadratic in `s`, a
+linear combination of the three.
+
+```text
+s = a × empties + b × depth + c × probe depth
+σ = max(1, qa × s² + qb × s + qc)
+```
+
+The coefficients for KUROOBI's current eval:
+
+| a | b | c | qa | qb | qc |
+| --- | --- | --- | --- | --- | --- |
+| 1 | −2.5403 | 4.8500 | 0.00038942 | −0.070394 | 3.9457 |
+
+To remove the scale ambiguity, the fit fixes `a` at 1.
+
+**σ is a property of the eval, so it goes in the weights file.** A different eval misses in
+different ways. With weights that carry no σ, KUROOBI does not borrow another weights file's values;
+it turns ProbCut off.
+
+How it is measured:
+
+- Search the validation positions independently, **clearing the transposition table for each
+  position and each depth**
+- The search itself is 1 thread with no ProbCut. Only positions run in parallel
+- For each pair of depths, take the root mean square of the value differences and fit the formula
+  above
+- Drop rows that include end-of-game values (beyond ±64). Even one row left in makes that pair's σ
+  orders of magnitude larger
+
+The table is cleared so that **a warm table does not return "a deep value for a shallow search"**.
+Skip it and σ comes out smaller than it really is, giving a setting that prunes too much.
+
+### The midgame σ does not carry over to the endgame
+
+The midgame σ cannot be used as is for the endgame selective search. The midgame model compared
+**grows without limit, at about 0.24 discs per ply of depth**, and was fitted to the fixed-depth
+search.
+
+In the endgame **the depth is the number of empties itself**, so extrapolating misses in both
+directions.
+
+<FigLines
+  caption="σ at a 10-ply probe. The midgame model grows with the empties while the endgame measurement stays nearly flat, so it misses in both directions"
+  series={[
+    { name: 'Endgame, measured', points: [[14, 3.18], [30, 2.51]] },
+    { name: 'Midgame model', points: [[14, 2.24], [30, 5.29]] },
+  ]}
+  xTicks={[12, 16, 20, 24, 28, 32]}
+  ticks={[0, 2, 4, 6]}
+  xLabel="Depth (empties)"
+  yLabel="σ (discs)"
+  digits={2}
+/>
+
+| Position | Measured σ | Midgame model |
+| --- | ---: | ---: |
+| 30 empties, 4-ply probe | 4.24 | 8.41 |
+| 30 empties, 10-ply probe | 2.51 | 5.29 |
+| 14 empties, 10-ply probe | 3.18 | 2.24 |
+
+In the endgame solve the answer is the true final disc difference, so what decides the gap is the
+eval more than the search depth. That is why the measured σ is nearly flat across empties.
+
+Switching to a model measured against exact solves of 1,550 positions (14–30 empties × 2–10-ply
+probes) made the selective search **2.15×** faster. At 30 empties the margin went from 15.2 discs
+to 4.5 discs, and halving the margin did not add wrong cuts (bad moves 1 → 0 on 100 positions with
+26 empties).
+
+The numbers in this paragraph were measured on KUROOBI before the probe's eval was changed to the
+current NNUE.
+
+The solve whose value is the answer uses the following formula built from this measurement. It is
+not extended outside the fitted range; it stops at the edges.
+
+```text
+e = clamp(empties, 14, 30)
+p = clamp(probe depth, 2, 10)
+σ = max(1, 7.246577 + 0.020516 e − 0.438464 p
+           − 0.004024 e² + 0.000167 p² + 0.009864 e p)
+```
+
+**A model cannot be used outside the range it was fitted on.** The same "error in predicting the
+disc difference" is a different thing in the midgame and the endgame.
+
+### Match the search you calibrate with the search you use
+
+Even with the right σ formula, **if the probe differs from the one used in calibration, the cuts
+miss.** When pruning works poorly, check these two before touching σ's multiplier.
+
+1. **Does the probe prune inside?** σ is calibrated with a search without pruning. If the probe
+   prunes inside too, make up for it separately
+2. **Is there a second check by the static eval?** At nodes that have not come within 4 discs of the
+   margin, the probe is not run
+
+Making the probe prune-free is safe, but throws away most of ProbCut's savings. KUROOBI's fixed-depth
+search makes **only probes likely to reach the end prune-free** (when the empties are fewer than
+"depth + 6"), and prunes inside the probe otherwise. Pruning inside a probe that reaches the end
+missed the exact solve by 6.4 discs at 30 empties.
+
+The strength of pruning is also varied per position with a factor α. Each side's mobility is split
+into 4 levels, and α is measured with the pruned search for each depth and number of empties. α goes
+in the weights file next to σ. Details are in [Making the midgame search stronger](/en/notes/midgame-search/).
+
+## Multiple levels
+
+**A single level with a fixed margin (4 discs)** prunes almost nothing in a deep tree. Going from
+level 11 to 15 multiplied the nodes by 15.6. Three points decide the form.
+
+1. **Make the margin `t × σ(empties, depth, probe depth)`.** A fixed value gets relatively looser the
+   deeper it goes, and **cannot prune where the tree is largest**
+2. Make the recursion multi-level (prune inside the probe too)
+3. Reduce depth while keeping the side to move's parity
+
+With 1 and 2, **level 15's time went from 4.13× to 0.74× that of an opponent under the same
+conditions**.
+
+The numbers in this paragraph were measured on KUROOBI before the eval and the search were changed
+to their current form.
+
+The fixed-depth search limits the recursion to 3 levels. The timed game search has no limit on
+levels, but probe depth tops out at 10, so the nesting runs out quickly.
+
+**Pruned results are not written to the transposition table.** A bound that has not been proved
+should not look proved. Only the entries the probe itself wrote at its own depth remain.
+
+Above a pruned node, values that include pruning go into the table. So **each entry also records the
+margin it was searched with**. The timed game search uses an entry's bounds only if it was searched
+with the same or a wider margin than the current stage.
+
+### Do not split probes in parallel
+
+The timed game search **does not split probes in parallel**. At depths 20–34 every node runs a probe
+of depth 8–10. Splitting each of them made 8 threads read 5–10× the nodes of 1 thread in the
+full-depth stages.
+
+Time to read 20 positions with 36–38 empties to full depth (8 threads):
+
+| | Time |
+| --- | ---: |
+| Split probes too | 135–191 s |
+| **Do not split probes** | **65–67 s** |
+
+This table was measured on KUROOBI before the eval and the transposition table were changed to their
+current form.
+
+## Results
+
+The values when each was added. Apart from the endgame σ, they were measured in the NNUE midgame
+search.
+
+| Step | Effect |
+| --- | --- |
+| Add it to the NNUE search | 57,695 → 24,610 nodes/move at depth 8 (−57%), time ratio 1.68× → 0.56× |
+| Make it multi-level | 4.13× → 0.74× at level 15 |
+| Prune inside the probe + widths per line and position | Depth reached in 10 s 25.3 → 32.8, +1.64 discs/game in games (400 games) |
+| Measure the endgame σ | Selective search **2.15×** faster |
+
+This table was measured on KUROOBI as it was when each was added; the eval and the search differ
+from their current form.
+
+## Widening the margin into the exact solve
+
+In timed games, the search does not switch by the number of empties. Once iterative deepening
+reaches full depth, **it repeats the same full-depth search with a widening margin**. After the last
+stage comes the exact solve ([Spending the clock](/en/notes/time-control/)).
+
+<FigFlow
+  caption="Once at full depth, the same search repeats with a widening margin, leading into the exact solve"
+  steps={[
+    { n: 'Iterative deepening', sub: '2 plies at a time, margin 1.5 σ' },
+    { n: 'Full-depth search', sub: 'margin 1.5 σ', role: 'main' },
+    { n: 'Full-depth search', sub: 'margin 2 → 2.5 → 3 → 4 σ', role: 'main' },
+    { n: 'Exact solve', role: 'ok' },
+  ]}
+/>
+
+The margin is kept as an integer in half-σ units, `3 → 4 → 5 → 6 → 8`. How far it gets is decided by
+the clock alone.
+
+## Reading selectively just before a level's exact solve
+
+At levels of depth 14 and above, 1–4 empties before the point where the exact solve starts are read
+with a selective search to the end instead of the midgame search. The more empties, the smaller `t`.
+
+| Empties (exact solve from 20) | t | Mean gap from the exact solve (midgame search → selective search) | Time per position |
+| --- | --- | --- | --- |
+| 21 | 1.1 | 1.17 → **0.17** discs | 71 → 67 ms |
+| 22 | 0.8 | 1.39 → **0.85** discs | 64 → 62 ms |
+| 23 | 0.6 | 1.21 → **0.68** discs | 69 → 64 ms |
+| 24 | 0.4 | 1.48 → **1.07** discs | 55 → 45 ms |
+
+Compared against a depth-16 midgame search, on 40 self-play positions per number of empties. `t` is
+chosen as **the most accurate one that is not slower than the midgame search**. At 25 empties the gap
+for a `t` that is not slower was 1.40 discs, about the same as the midgame search's 1.45 discs. At 26
+empties every `t` is slower, so from there it is the midgame search.
+
+This table was measured on KUROOBI before the endgame ordering and the eval used for pruning were
+changed to their current form.
+
+The value of this solve is the answer itself, so **it prunes on both sides** (next section). The probe
+is a shallow NNUE search: with 25 or more empties at the root, 6 plies at nodes with 20 or more empties
+and 2 plies below that; with 24 or fewer empties at the root, 3 plies. The first window is ±6 around
+the value estimated by a 2-ply search.
+
+## Use in the exact solve's preliminary search
+
+An exact solve with 18 or more empties first runs 3 stages of selective search at `t = 1.2 → 2.4 →
+3.6`. The aim is less to warm the table than to get **the value the exact solve's window centres on**.
+At each stage the table values for 13+ empties are thrown away and only the best moves are passed to
+the next stage. Trusting a rough stage's values just makes the next stage re-check a wrong value
+([Exact endgame solving](/en/notes/endgame-solve/#the-selective-solve-passes)).
+
+The preliminary search cuts on the fail-high side only. If the 2-ply value `v` satisfies the
+following, the node is taken to exceed the window.
+
+```text
+v ≥ window low + max(0, t × empties / 16 × σ − μ)
+
+μ    = m0 + m1 × empties + m2 × (1 if empties odd) + m3 × (1 if a node expected to cut)
+ln σ = k0 + k1 × empties + k2 × (1 if empties odd) + k3 × (1 if a node expected to cut)
+```
+
+| Eval for the 2-ply search | μ coefficients m0–m3 | ln σ coefficients k0–k3 |
+| --- | --- | --- |
+| Endgame network (20 empties or fewer) | −1.1595, −0.0639, 1.3926, 2.6463 | 2.1572, −0.0308, 0.0516, −0.0634 |
+| NNUE (21 empties or more) | −0.2628, −0.0272, −0.0022, 3.0642 | 1.3766, −0.0135, 0.1673, 0.2679 |
+
+The coefficients are fitted from the 2-ply values at the nodes the preliminary stages actually visit
+and the exact values there. The margin is multiplied by `empties / 16` because a mistake with more
+empties is more likely to reach the root. At nodes where the static eval falls far short of the
+target, the 2-ply search is skipped too.
+
+**A selective search whose value is the answer prunes on both sides.** At the same node count,
+one-sided cuts miss the exact solve by 10–20% more. The preliminary search ends with the exact solve
+checking the value, so it can favour speed.
+
+The browser version has a different eval, so its preliminary search also prunes on both sides, with
+`t` at 0.6 → 1.1 → 1.8.
+
+## Guidelines
+
+- **Calibrate σ for each domain it is used in.** Depth means different things in the midgame and the
+  endgame, so extrapolating one model misses in both directions
+- **Match the search you calibrate with the search you use.** If the probe prunes inside, make up for
+  it with coefficients measured with that pruning. Do not prune inside probes that reach the end
+- **Keep σ with the eval.** Measure it again when the weights change
+- **Derive the margin from the empties, depth and probe depth.** A fixed value cannot prune where the
+  tree is largest
+- **Do not write unproved bounds to the transposition table.** Attach the margin used to values that
+  include pruning
+- **Clear the transposition table per position when calibrating.** A warm table makes σ come out
+  smaller than it is
+- **Do not accept a change for "fewer nodes".** Check strength, or the gap from the exact solve
+
+## Related
+
+- [Exact endgame solving](/en/notes/endgame-solve/) — joining the preliminary stages and the exact stage
+- [Making the midgame search stronger](/en/notes/midgame-search/) — per-line and per-position factors, pruning inside the probe
+- [Spending the clock](/en/notes/time-control/) — the margin-widening stages and time
+- [Transposition table](/en/notes/transposition-table/) — entries that carry the margin
+- [Parallel search](/en/notes/parallel-search/) — where to split and where not to

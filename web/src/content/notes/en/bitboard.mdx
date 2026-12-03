@@ -1,0 +1,376 @@
+---
+title: Bitboards and move generation
+summary: How to hold the board in two 64-bit integers and find the legal moves and the flipped discs with bit operations alone. Following KUROOBI's implementation, this note covers the board representation, how to write flipping and move generation (table look-ups, shorter dependency chains, SIMD), and the checks that keep rewrites for speed from changing behaviour.
+date: 2026-12-02
+tags: [board]
+---
+
+import { FigBoard } from '../../../components/notes/FigBoard';
+import { FigLanes } from '../../../components/notes/FigLanes';
+
+This note is about how the board is held, and the part that finds the legal moves and the
+flipped discs from it. An Othello engine's search **spends most of its nodes here.** Every
+instruction saved shows up directly in search speed.
+
+This note covers **the techniques needed to build the same thing**. Numbers are added as a
+guide to the effect.
+
+## Measurement conditions
+
+Unless stated otherwise, comparisons use the time to finish the FFO problem set (the
+standard problem set for exact endgame solving). The machine is an Apple Silicon Mac
+(8 performance cores, 2 efficiency cores).
+
+- **Check every time that the node count matches exactly.** If it does not, the search
+  changed and comparing times means nothing
+- Take the minimum of runs alternating before and after the change. Measure on the same
+  machine with other load stopped
+- Every % given is **a change in time**; the node count did not change
+
+Using the node count as a control is the strength of this part. **A change for speed does
+not change behaviour**, and that premise can be checked with numbers every time.
+
+## Board representation
+
+The board is held in two 64-bit integers: the set of black discs and the set of white discs.
+An empty square is one that is in neither. Compared with an array of 2 bits per square or an
+8×8 byte array, **move generation and flipping can be written with bit operations alone.**
+
+```rust
+#[derive(Clone, Copy)]
+pub struct Board {
+    pub black: u64,
+    pub white: u64,
+    pub player: Color,
+    pub empty_count: u8,
+}
+```
+
+`empty_count` is the number of empty squares, decreased by 1 with each move. The whole type
+is a copyable 24 bytes, so the search does not undo moves. **A child position is made by
+playing the move on a copy of the parent.**
+
+The bit order is `bit = file * 8 + rank`. One byte is one file, so a left-right mirror is a
+single instruction, `swap_bytes()`. The shift to a neighbouring square is 1 vertically, 8
+horizontally, and 7 and 9 diagonally.
+
+<FigBoard
+  caption="The starting position, and each square's bit number (`file * 8 + rank`)"
+  black={['e4', 'd5']}
+  white={['d4', 'e5']}
+  text={[...Array(64).keys()].map((i) => String((i % 8) * 8 + Math.floor(i / 8)))}
+  kv={[
+    ['black', '0x0000000810000000'],
+    ['white', '0x0000001008000000'],
+    ['bit', 'file * 8 + rank'],
+    ['empty', '!(black | white)'],
+    ['≤ 12 empties', '(mover, opponent)'],
+  ]}
+/>
+
+### Changing the representation for the endgame solve only
+
+Besides the two boards, `Board` holds "whose turn it is". Each time the side to move's board
+is needed it is picked by the turn, and applying the flips branches on the turn too.
+
+In the exact solve, positions with 12 empties or fewer **take most of the nodes.** There
+alone, KUROOBI switches to **two boards: (side to move, opponent)**. The order of the
+arguments says whose turn it is, so the selection by turn disappears. Colour is needed only
+to match against the shared transposition table and for the ordering eval, so it is passed
+there as a value.
+
+```
+player'   = opponent ^ flips
+opponent' = player | flips | pos
+```
+
+A child position takes 3 operations. A pass just swaps the arguments, and no copy of the
+board is needed.
+
+Switching 1–4 empties alone took FFO 40–44 from 3.582 s to 3.521 s (−1.7%). The node count
+matches at 88,032,314. Extending it to 5–11 empties made FFO 40–49 (1 thread) a further
+2.64% faster (same tree).
+
+The numbers in this paragraph were measured on KUROOBI before the solve's move ordering,
+transposition table and parallelism took their current form.
+
+## Computing the flips
+
+This finds the opponent's discs enclosed by the placed disc. For each of the 8 directions,
+it finds: "if the first square on that line (ray) that is not an opponent's disc holds your
+own disc, return everything before it".
+
+### A table of rays per square
+
+For each square, two sets of 4 rays are held in a table. The first set is the 4 rays along
+which the bit number increases. The second holds the other 4 rays, arranged so that they
+**increase on the bit-reversed board**. The decreasing directions go through the same code as
+the increasing ones on the bit-reversed board (`reverse_bits`, the single instruction `rbit`
+on aarch64). There is no need to write two kinds of code per direction.
+
+```rust
+fn ray_run(player: u64, opp: u64, ray: u64) -> u64 {
+    let gap = ray & !opp;                  // squares on the ray that are not the opponent's
+    let stop = gap.isolate_lowest_one();   // the first of them
+    let anchored = 0u64.wrapping_sub(((stop & player) != 0) as u64);
+    ray & stop.wrapping_sub(1) & anchored  // up to it, if it is our own disc
+}
+```
+
+There is no branch, and no loop over the length of the run.
+
+### Compared with a function per square
+
+Instead of looking up the rays in a table, you can make **64 functions specialised per
+square** with const generics and put them in a table of function pointers. The square is a
+constant, so the ray masks fold into immediates, and code for directions that do not exist
+from that square is never there. Compared with one function shared by all squares that always
+checks 8 directions, FFO 40–49 went from 53.16 s to 51.06 s (−3.8%), and FFO 50 alone from
+68.58 s to 66.93 s (−2.4%) (node count matching at 540,664,423).
+
+But the square changes with every call, so **the indirect branch is almost unpredictable.**
+The cost of one call was:
+
+| Form | Time per call |
+| --- | ---: |
+| Call one of 64 per-square functions from a table of function pointers | 14.3 ns |
+| The same computation inlined for a fixed square (D4) | 3.1 ns |
+| **Look up the rays in a table and inline** | **4.2 ns** |
+
+Looking up the ray masks in a table adds 8 loads from the L1 cache, but losing the call
+altogether is worth more. Together with a change that removed bounds checks on
+transposition-table look-ups, FFO 40–59 went from 600.4 s to 581.2 s (−3.2%). The node count
+matches at 14,876,284,684.
+
+The numbers in this section were measured on KUROOBI before flipping was written in SIMD.
+
+### Writing it in SIMD (NEON, AVX2)
+
+The 8 rays are independent of each other, so SIMD computes them together. The first square
+on a ray that is not the opponent's can be **isolated as a single bit with a carry.**
+
+```
+with the ray r as is:         w = saturating_sub( -(r & !opp)       & r & player, 1 )
+with the inverted ray !r:     w = saturating_sub( ((opp | !r) + 1) & r & player, 1 )
+flipped discs = w & r
+```
+
+Whether by negation or by +1, what is left after the AND with `r & player` is only the
+position of the first square that is not the opponent's. If that square is not our own disc
+the result is 0, and saturating subtraction leaves it at 0. The check that `anchored` makes
+above is not needed.
+
+- **NEON**: put 2 rays in one register and compute the 8 rays in four 128-bit registers.
+  Storing one of the two ray sets inverted in the table makes combining the two sets at the
+  end a single instruction (BCAX with the `sha3` extension, BSL without it)
+- **AVX2**: put the board and the bit-reversed board in 4 lanes and compute with two 256-bit
+  registers. There is no 64-bit saturating subtraction, so a compare with 0 stands in for it
+- Everything else (wasm included) uses the scalar version
+
+Laying the board out in registers is the same whatever the square. KUROOBI builds it **only
+once per node** and computes the flips for every legal move from it. The dedicated searches
+at 2–4 empties use the same. Compared with rebuilding it every few squares, FFO 40–59
+(1 thread) went from 300.2 s to 298.1 s (−0.7%). The node count matches at 9,644,595,991.
+
+The numbers in this paragraph were measured on KUROOBI before the solve's move ordering,
+transposition table and parallelism took their current form.
+
+On the last empty square, the positions of the flipped discs are not needed; **the count
+alone** decides the score. KUROOBI looks up tables per line through that square and gets
+**the counts for both you and the opponent playing there at once**.
+
+## Move generation
+
+This finds the set of legal moves. In the form "follow a run of opponent's discs from your
+own disc; if the square after it is empty, the move is legal", it repeats shifts for each
+direction.
+
+### Shortening the dependency chain
+
+Spreading one square at a time (smear) 6 times makes **a chain of 6 dependent shifts.** Using
+pairs of adjacent opponent's discs to advance 2 squares at once keeps it to 4 steps.
+
+- Compute the adjacent pairs (`opp & (opp << d)`) first, and advance 2 squares at once
+  (6 steps → 4)
+- Compute the up and down directions separately. **There are more operations, but the chains
+  become independent**, so the CPU's out-of-order execution can overlap them
+- Make the direction a const generic so the shift amounts fold into immediates
+
+```rust
+fn some_mobility<const DIR: u32>(player: u64, masked_opp: u64) -> u64 {
+    let up2 = masked_opp & (masked_opp << DIR);
+    let dn2 = masked_opp & (masked_opp >> DIR);
+
+    let mut u = (player << DIR) & masked_opp;
+    u |= (u << DIR) & masked_opp;
+    u |= (u << (2 * DIR)) & up2;
+    u |= (u << (2 * DIR)) & up2;
+
+    let mut d = (player >> DIR) & masked_opp;
+    d |= (d >> DIR) & masked_opp;
+    d |= (d >> (2 * DIR)) & dn2;
+    d |= (d >> (2 * DIR)) & dn2;
+
+    (u << DIR) | (d >> DIR)
+}
+```
+
+<FigLanes
+  caption="The dependency chain in move generation: doubling turns it into two independent chains of 4 steps"
+  lanes={[
+    {
+      head: 'Before doubling',
+      note: '6 steps in one chain',
+      steps: [
+        { n: '`x1`', sub: '1 square' },
+        { n: '`x2`', sub: '1 square' },
+        { n: '`x3`', sub: '1 square' },
+        { n: '`x4`', sub: '1 square' },
+        { n: '`x5`', sub: '1 square' },
+        { n: '`x6`', sub: '1 square' },
+      ],
+    },
+    {
+      head: 'After doubling — up',
+      note: '4 steps',
+      steps: [
+        { n: '`x1`', sub: '1 square' },
+        { n: '`x2`', sub: '1 square' },
+        { n: '`x3`', sub: '2 squares' },
+        { n: '`x4`', sub: '2 squares' },
+      ],
+    },
+    {
+      head: 'After doubling — down',
+      note: '4 steps, overlapped with up',
+      steps: [
+        { n: '`x1`', sub: '1 square' },
+        { n: '`x2`', sub: '1 square' },
+        { n: '`x3`', sub: '2 squares' },
+        { n: '`x4`', sub: '2 squares' },
+      ],
+    },
+  ]}
+/>
+
+FFO 40–49 went from 51.14 s to 48.54 s (−5.1%), and FFO 50 alone from 67.05 s to 62.22 s
+(−7.2%). The node count matches at 540,664,423.
+
+The numbers in this paragraph were measured on KUROOBI before move generation was written in
+SIMD.
+
+It is an example of a case where **breaking the dependency chain helps more than cutting the
+number of operations**. Counting instructions alone leads to the wrong call.
+
+### Writing it in SIMD (NEON, AVX2)
+
+Comparing the cost of move ordering with Edax, **scoring one move took 22.5 ns in KUROOBI and
+7.5 ns in Edax, a factor of 3** (KUROOBI 6.0 s for 267.3M nodes, Edax 1.35 s for 180.4M
+nodes). Both compute the full mobility for every move, so move generation itself is written
+in NEON.
+
+This comparison was measured on KUROOBI before move generation was written in SIMD.
+
+NEON's `vshlq_u64` takes **a separate shift amount per lane**, and a negative amount shifts
+right. In a form that puts one axis in one register and advances both directions at once with
+`(dir, -dir)`, about 20 instructions per axis became about 6, and FFO 40–49 went from
+26.817 s to 26.363 s (−1.7%, node count unchanged).
+
+That form, though, has to move the 8 lanes of the 4 axes back into general registers at the
+end. So KUROOBI picks the means per axis and cuts the extraction down to 2 lanes.
+
+| Axis | Means (NEON version) |
+| --- | --- |
+| Diagonals (7 and 9) | Put the two diagonals in 2 lanes of one register and advance 2 squares at a time per direction |
+| Vertical (1) | Cross a run of opponent's discs in one go with the carry of an addition. The other direction uses `reverse_bits` |
+| Horizontal (8) | Advance 2 squares at a time in scalar code. Bits that overflow just leave the word, so no edge mask is needed either |
+
+The vertical axis is `m + (m & (player << 1))` (`m` is the opponent's discs masked to exclude
+both ends of each file). Adding 1 to a run that starts next to your own disc makes the carry
+land on the square just past the run. The extra bits left along the way sit on opponent's
+discs, so a final AND with the empty squares clears them.
+
+This move generation, SIMD flipping and the table look-up for the last square's count
+together took the 22-empties problem set from 6.81 s to 6.06 s (same tree).
+
+The numbers in this paragraph were measured on KUROOBI before the solve's move ordering,
+transposition table and parallelism took their current form.
+
+The AVX2 version has 4 lanes, so it puts **the 4 directions 1, 8, 7 and 9 in one register**
+and advances 2 squares at a time separately for the increasing and decreasing directions.
+`_mm256_sllv_epi64` and `_mm256_srlv_epi64` take a different shift amount per lane.
+
+wasm uses the scalar version. Which version is used is decided at compile time, so on x86_64
+build with AVX2 enabled, as with `-C target-cpu=x86-64-v3`.
+
+## How it is checked
+
+This part is **rewritten for speed only**, so it has to be shown that behaviour has not
+changed.
+
+| Change | Check |
+| --- | --- |
+| Flipping | On all 64 squares of 20,000 positions, a naive implementation that walks one square at a time, the scalar version and the SIMD version agree |
+| Flipping on several squares | Agrees with flipping one square at a time on 200,000 positions |
+| Count on the last square | Agrees with the number of flipped discs on all 64 squares of 20,000 positions (for both sides) |
+| Move generation | Agrees with the scalar version on 300,000 positions, and with whether there are flips on every empty square |
+| AVX2 version | Reading 3 midgame positions to depth 14 gives the same node count (347,700) as the aarch64 version |
+| Switching the board representation | FFO node counts match |
+
+The node count in the AVX2 row was counted on KUROOBI before the search took its current
+form.
+
+**Keeping the scalar version instead of deleting it** is the key. Without something to check
+the SIMD version against, later changes can break it unnoticed. The comparison runs in tests,
+not at start-up. Which SIMD version is used is decided at compile time, so **the comparison
+has to run for each build target.**
+
+## What helped most
+
+| Change | Effect |
+| --- | --- |
+| Shorten the dependency chain in move generation | **−5.1% / −7.2%** (FFO 40–49 / FFO 50) |
+| Specialise flipping per square (from a common function over 8 directions) | **−3.8% / −2.4%** (FFO 40–49 / FFO 50) |
+| Flip by table look-up, inlined (from 64 functions) | −3.2% (FFO 40–59, including the change that removed transposition-table bounds checks) |
+| Hold 5–11 empties as two boards (side to move, opponent) | 2.64% faster (FFO 40–49) |
+| Write move generation in NEON (one axis per register) | −1.7% (FFO 40–49) |
+| Hold 1–4 empties as two boards (side to move, opponent) | −1.7% (FFO 40–44) |
+| Lay out the flipping input once per node | −0.7% (FFO 40–59) |
+
+Each was measured on its own, at a point where the rest of the search differed, so they
+cannot be added up. The first two, measured one after the other, stack up like this:
+
+| Point | FFO 40–49 time |
+| --- | ---: |
+| Flipping with a common function over 8 directions | 53.16 s |
+| Flipping specialised per square | 51.06 s |
+| Shorter dependency chain in move generation | 48.54 s |
+
+These two tables were measured on KUROOBI before the solve's move ordering, transposition
+table and parallelism took their current form.
+
+**Each is only a few % on its own**, but this is where most nodes pass, so they add up.
+
+## Guidelines for building one
+
+- **Hold the board in two 64-bit integers.** Make a child by playing on a copy, and do not
+  undo moves
+- **In the shallow solve, which takes most nodes, hold two boards (side to move,
+  opponent).** The branch on the turn disappears
+- **Run the decreasing directions through the same code as the increasing ones, on the
+  bit-reversed board**
+- **Avoid indirect branches.** Look up rays in a table and inline, rather than calling
+  per-square functions from a table
+- **Look at the dependency chain, not the instruction count.** More operations can be
+  faster if the chains become independent
+- **For a change made for speed, compare only time, using matching node counts as the
+  control**
+- **Keep the scalar version and check the SIMD version against it in tests.** Run them for
+  each build target
+
+## Related
+
+- [Using properties of reversi](/en/notes/reversi-properties/) — stable discs, parity, exact endgame values
+- [Exact endgame solving](/en/notes/endgame-solve/) — paths per number of empties, and ordering
+- [Move ordering](/en/notes/move-ordering/) — where counting mobility per move is used
+- [Running in the browser (wasm)](/en/notes/wasm/) — the build target that runs the scalar version
