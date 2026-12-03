@@ -107,6 +107,13 @@ change to what a page shows goes canvas first, then the design system if
 the canvas needs something new, then the code; the canvas draws with the
 design system's built components (`window.KuroobiWeb`).
 
+**The notes (`web/src/content/notes/`) carry only what a reader building
+an engine can use.** No internal working notes: how published values are
+measured, which build (PGO or not) a number came from, CI, when a change
+is kept or reverted, or reminders to the writer. Keep the prose short:
+whatever compares goes in a table, whatever has steps, structure or numbers
+goes in a figure (the `Fig*` components), and the text only joins them.
+
 ## Measure before deciding
 
 1. **No measured improvement, no merge.** Discard the implementation.
@@ -158,12 +165,12 @@ file dialogs, both rendered from Rust. Rust commands never return a
 message; they return an `err.*` key (with `|name=value` for
 interpolation) that the frontend translates via `tErr()`.
 
-Japanese terms, used consistently in `ja.yaml`:
+Japanese terms, used consistently in `ja.yaml`, the site and every Japanese document:
 
 | Use | Not |
 |---|---|
 | 定石 | 定石 book, book |
-| 読切 | 完全読み (on screen) |
+| 読切 | 完全読み |
 | 分析 (running evals over a record) | 採点, グラフ計算 |
 | KUROOBI (our engine) | エンジン |
 

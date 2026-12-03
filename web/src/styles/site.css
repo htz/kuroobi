@@ -366,7 +366,7 @@ a.hd-icon { color: var(--sub); }
 .fg-loop-top { top: calc(50% - .75px); bottom: -1.5px; border-top-width: 1.5px; border-top-right-radius: 8px; }
 .fg-loop-top::after { content: ''; position: absolute; left: 0; top: -5.75px; border: 5px solid transparent; border-right: 6px solid var(--sub); border-left: 0; }
 .fg-loop-bot { top: -1.5px; height: calc(50% + 2.25px); border-bottom-width: 1.5px; border-bottom-right-radius: 8px; }
-.fg-step > .fg-loop-label { position: absolute; grid-area: auto; left: calc((100% - var(--c2)) / 2); width: calc(var(--c2) * .75); bottom: calc(50% + 4px); font-size: var(--t-meta); line-height: 1.3; color: var(--sub); text-align: center; white-space: nowrap; }
+.fg-step > .fg-loop-label { position: absolute; grid-area: auto; left: calc((100% - var(--c2)) / 2); width: calc(var(--c2) * .75); bottom: calc(50% + 4px); font-size: var(--t-meta); line-height: 1.3; color: var(--sub); text-align: center; text-wrap: balance; }
 
 @media (max-width: 560px) {
   .fg-flow { --sp: 27px; }
@@ -479,7 +479,7 @@ a.hd-icon { color: var(--sub); }
 .fg-cols b { display: block; width: 100%; max-width: 48px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .fg-cols em { position: absolute; font-style: normal; font-family: var(--ff-code); font-size: var(--t-meta); color: var(--text); padding-bottom: 4px; white-space: nowrap; }
 .fg-x { grid-column: 2; display: flex; gap: var(--gap, 6px); padding: 6px 4px 0; font-family: var(--ff-code); font-size: var(--t-meta); color: var(--sub); }
-.fg-x span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; }
+.fg-x span { flex: 1 1 0; min-width: 0; text-align: center; text-wrap: balance; }
 .fg-x-abs { position: relative; height: 18px; padding: 0; margin-top: 6px; }
 .fg-x-title { grid-column: 2; padding-top: 4px; font-size: var(--t-meta); color: var(--sub); text-align: center; }
 .fg-y-title { grid-column: 1 / -1; margin-bottom: 10px; font-size: var(--t-meta); color: var(--sub); }

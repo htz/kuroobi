@@ -1,58 +1,39 @@
 ---
 title: Opening book
-summary: A book holds the best move for each position, studied deeply beforehand, and is looked up during a game to play at once. Following KUROOBI's implementation, this note covers how the book is built, when a move can be called "best", and the learning that writes the results of finished games back into the book to grow it.
+summary: The best move for each position, studied deeply beforehand and looked up during a game. Following KUROOBI's implementation, this note covers how the book is built, when a move can be called "best", and the learning that writes finished games back into the book to grow it.
 date: 2026-12-02
 tags: [book]
 ---
 
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
+import { FigLines } from '../../../components/notes/FigAxis';
 
-The book is split into two layers.
+The book has two layers.
 
 1. **The book itself** — holds the best moves for positions studied beforehand
-2. **Book learning** — writes the results of finished games back into the book and grows it
-
-1 is the base, and 2 sits on top of it. They are covered in that order.
+2. **Book learning** — writes the results of finished games back and grows it
 
 ## What a book is
 
-### Human openings
+Human openings ("Tiger", "Rabbit", "Cow", "Rose" and so on) and an engine's book share the
+idea that **in the opening, using a conclusion reached beforehand is faster and more accurate
+than thinking on the spot.** What they hold differs.
 
-Othello's opening has named sequences. You may have heard names like "Tiger", "Rabbit",
-"Buffalo" and "Rose".
-
-The openings in human books are learned together with **assessments such as "this sequence is
-even" or "this line is slightly better for Black"**. The choices in the opening are limited, and
-a single wrong move carries all the way to the endgame, so the idea is that **remembering the
-conclusions of those who came before is faster and more accurate than thinking on the spot**.
-
-### An engine's book
-
-An engine's book has the same motive, but what is inside is quite different.
-
-| | Human openings | Engine's book |
+| | Human openings | An engine's book |
 | --- | --- | --- |
-| Unit | A named **sequence** | A **position** (the same whatever order it was reached in) |
-| Assessment | "Even", "slightly better for Black" | **A disc difference as a number** (e.g. +1.4) |
+| Unit | A named **sequence** | A **position** (the same whatever the order of arrival; no names) |
+| Evaluation | "Even", "Black slightly better" | **A disc difference as a number** (e.g. +1.4) |
 | Basis | Accumulated experience and study | The result of **a search deeper than in games** |
-| Size | As much as one can remember | Tens of thousands to hundreds of thousands of positions |
-| Use | Recall it and play | Look it up with the position as the key, and play at once |
+| Size | What can be memorized | Tens to hundreds of thousands of positions |
+| Use | Recall and play | Look up by position and play at once |
 
-To an engine it is worth two things.
-
-- **Bringing in depth** — time is limited during a game. Even at the top of KUROOBI's strength
-  levels, it is depth 24 / solve 26. The book is built beforehand, so it can take as much time
-  as it likes, at depth 26 or 30. **It brings answers more accurate than a game can reach into
-  the opening**
-- **Saving time** — not having to think hard in the opening leaves more time for the middle and
-  the end
-
-Where human openings are memorized sequences, an engine's book is looked up by **position**.
-Reach the same position by a different sequence and you get the same answer. On the other hand,
-it does not know "the names of famous openings". KUROOBI turns a position into the smallest of
-its 8 symmetric forms to use as the key, so rotated or reflected positions look up the same
-entry.
+- **Bringing depth in.** KUROOBI's strongest level is depth 24 / solve 26. The book is built
+  beforehand, so it can go as deep as you like and **brings accuracy no game reaches into the
+  opening**
+- **Saving time.** No long thinking in the opening leaves time for the middle and endgame
+- The key is the smallest of the 8 symmetric forms, so rotated or flipped positions look up the
+  same entry
 
 ## How the book is built
 
@@ -62,212 +43,168 @@ entry.
     {
       head: 'Beforehand, in bulk',
       steps: [
-        { n: '① Scan the official game records', sub: 'frequent positions up to move 24 become candidates, with no eval' },
-        { n: '② Solve again, deeper than in games', sub: 'depth 26 / solve 30; can stop and resume', role: 'main' },
+        { n: '① Scan official records', sub: 'frequent positions, first 24 moves' },
+        { n: '② Solve deeper than games', sub: 'depth 26 / solve 30', role: 'main' },
       ],
     },
     {
-      head: 'Between games, one search at a time',
-      note: 'automatic after every game',
+      head: 'One search at a time between games',
+      note: 'automatic after each game',
       steps: [
-        { n: '③ Take in finished games', sub: 'eval the move played and the alternative' },
-        { n: 'Back the final disc difference up to the root', sub: 'negamax' },
-        { n: 'Learned part in a separate file', role: 'main' },
+        { n: '③ Take in a game', sub: 'eval moves and alternatives, write back to the root' },
+        { n: 'Keep in a separate file', sub: 'the learned part', role: 'main' },
       ],
     },
   ]}
 />
 
-**① Scanning the official game records** — count the positions up to move 24 in the collection
-of official tournament records (WTHOR), and pile up the frequent ones as candidates. At this
-point there is only the count, with no eval. Targeting **positions people have actually
-played** avoids the waste of studying positions that never come up.
-
-**② Solving again, deeper than in games** — eval the piled-up candidates at a depth that games
-do not reach. KUROOBI's default is depth 26 / solve 30. Unless it reads deeper than in games
-(at most depth 24 / solve 26 among the strength levels), there is no point in looking up the
-book. It solves the most frequent positions first, and saves at the end of each run. Run it in
-chunks of positions, and even if it is stopped midway the finished runs are kept, so it can be
-resumed any number of times.
-
-That is the "best move known beforehand".
+- **① Scanning official records** — frequent positions in the first 24 moves of the official
+  tournament records (WTHOR) become candidates (counts only, no evals). Limiting to **positions
+  people actually played** skips positions that never come up
+- **② Re-solving deeply** — depth 26 / solve 30 by default. Unless it goes deeper than games
+  (at most depth 24 / solve 26), looking it up is pointless. It solves the most frequent
+  positions first and saves at the end of each run, so runs limited by position count can be
+  stopped and resumed any number of times
 
 ### A move can be called "best" only when every legal move was checked
 
-In ②, it is tempting to eval only **the moves that appeared in the records** and the moves the
-engine itself suggests. Checking every legal move takes 3 times as long.
+Checking every legal move takes 3 times as long, so it is tempting to limit ② to **the moves in
+the records and the moves the engine suggests.** Then the first move is **not the position's
+best move but the best in the sample.**
 
-But play the first of those as "the book's best move" and **it is not the position's best move
-but the best move in the sample**. Counting 30 midgame positions gave this:
+| 30 midgame positions | Value |
+| --- | --- |
+| Legal moves | 4–13 |
+| Evaluated candidates | 1–4 |
+| Positions where a deep search's move was better | **5 / 30** (by 1.17 discs on average) |
 
-- **4–13** legal moves
-- Of those, **1–4** candidates had been evaluated (moves that appeared in the records, and the
-  move the engine suggests)
-- Applying a deep search, **on 5 of the 30 positions the search's move was better, by 1.17 discs
-  on average**
+Measured before the eval and search took their current form. The fix is to **give each entry a
+mark saying "every legal move was checked"**.
 
-These numbers were measured on KUROOBI before the eval and search took their current form.
+| Mark | Treatment |
+| --- | --- |
+| **Marked** | May claim to be the best move. At 29 empties or more, played without searching |
+| **Unmarked** | **A hint**. The search runs, with that move first in the ordering |
 
-The fix is to **give each entry a mark saying "every legal move was checked"**.
+- Entries made from finished games are marked from the start (the write-back evals every legal
+  move). Entries carried over from the main book keep its mark
+- The offline build's "eval every legal move" option applies **only to the opening side.**
+  **Entries at 48 empties or fewer are four fifths of the file but 4% of lookups**; the deeper
+  ones are material for ordering (measured before the book file was grown by learning)
+- **The file format carries a version, and older versions are refused unread.** A file without
+  the mark read as all "checked" (play the sample's first move) or all "unchecked" (the book
+  silently stops working) **is a lie either way**
 
-- **Marked** — it may claim to be the best move. At 29 empties or more, it is played without
-  searching
-- **Unmarked** — treated as **a hint**. The search runs, with that move placed first in the
-  ordering
-
-Entries newly made from finished games are marked from the start (the write-back evals every
-legal move and keeps the move played and the best alternative). Entries carried over from the
-main book keep the main book's mark as it is.
-
-The offline build adds an "eval every legal move" option, applied **only to the opening side**.
-**Entries at 48 empties or fewer make up four fifths of the file, but only 4% of actual
-lookups.** Entries deeper than that are not moves to play but material for the search's
-ordering.
-
-This share was measured before the book file was grown to its current contents by learning.
-
-**The file format carries a version, and files of older versions are refused unread.** Reading a
-file without the mark leaves only two choices: treat all of it as "checked" (play the sample's
-first move as the best move), or treat all of it as "unchecked" (the book silently stops
-working). **Both are lies.**
-
-In the check after refilling 742 entries at 54 empties or more, **24 of 25 positions matched the
-move of a 30-second, depth-32 search**, and the one mismatch was a difference of 0.06 discs.
-
-This check was done on KUROOBI before the eval and search took their current form.
+After refilling 742 entries at 54 empties or more, **24 of 25 positions matched a 30-second,
+depth-32 search**, and the one miss was 0.06 discs (before the eval and search took their
+current form).
 
 ### No lookups in the endgame it can solve
 
-**At 28 empties or fewer the book is not looked up; the search takes over.** Entries grown from
-finished games go up to the game's last move, and looking them up as they are means that in a
-game following a known sequence, it plays by the book's value without solving the endgame. That
-value is the final disc difference and a depth-18 eval of the alternative moves, not a solved
-value.
+**At 28 empties or fewer the book is not looked up; the search takes over.** Learned entries go
+up to a game's last move, and their values are the final disc difference and a depth-18 eval of
+the alternatives, not solved values.
 
-Solving 1844 learned entries at 20 empties or fewer and comparing showed that **in 103 of them
-the book's best move lost discs, 854 discs in all**. The 28-empties boundary is a depth already
-solved even in games with 3 minutes on the clock.
+| Learned entries at 20 empties or fewer | Solved |
+| --- | --- |
+| 1844 | **The book's best move lost discs in 103, 854 discs in all** |
 
-This boundary was checked on KUROOBI before the solve's ordering took its current form.
+28 empties is already solved even in games with 3 minutes on the clock (checked before the
+solve's ordering took its current form).
 
 ## Book learning
 
-With the base in place, the next problem appears.
-
 **An engine that chooses fixed moves, once it loses, loses again every time the opponent repeats
-the same sequence.** Scattering with randomness is one way, but it only hides the weakness; it
-does not mean the engine has learned that the bad move is bad.
-
-There is a classic solution to this problem, and KUROOBI follows it.
+the same sequence.** Scattering with randomness only hides the weakness. KUROOBI follows the
+classic answer.
 
 > M. Buro, *Toward Opening Book Learning*, ICCA Journal Vol. 22 No. 2, pp. 98–102 (1999)
 
 ### The idea
 
-The paper's claim is simple.
+**Hold the book as a tree with evals, and write game results back into it by negamax.**
 
-**Keep the book not as "a list of sequences" but as "a tree with evals", and back the results of
-games up that tree with negamax.**
+- Put how the game ended at a leaf as its value, and pass it up to the root, flipping the sign
+  at each turn
+- In a game, choose the move whose tree value is best
+- At each inner position, eval **the best deviation** (the best move not played) deeply and add
+  it to the tree. Without it, there is no telling whether avoiding the lost move leads anywhere good
 
-- Put how the game ended as the value at the book's leaf
-- Pass the value up to the root, flipping the sign at each turn
-- During a game, choose the move whose value in that tree is best
-
-In this form, **"do not repeat the same loss" comes out with no special mechanism.** The value at
-the leaf of the losing line gets worse, as it propagates that move is no longer best, and the
-move that was second best rises naturally. **No list of banned moves and no threshold are
-needed.**
-
-The paper further proposes evaluating, at each internal position, "the best deviation (the best
-of the moves not played)" with a deep search and adding it to the tree. Without it, there is no
-way to tell whether avoiding the losing move leads somewhere good or bad.
+The lost line's value drops and the next-best move rises, so **not repeating the same loss comes
+out with no list of banned moves and no threshold.**
 
 ### Write-back
 
 <FigFlow
-  caption="Backing the final disc difference up to the root. Solid lines are moves played, dashed lines the alternative at that position; the spread stops at the losing move, where a good alternative remains"
-  legend={[['Alternative (best move not played)', 'ok'], ['Losing value', 'bad']]}
+  caption="The final disc difference is written back to the root. Solid lines are moves played, dashed ones each position's alternative; it stops at the losing move, where a good alternative remains"
+  legend={[['Alternative (best move not played)', 'ok'], ['Value of the loss', 'bad']]}
   steps={[
     { n: 'Starting position', val: '−1.4' },
     { n: '`f5 d6 c3`', val: '−1.4', to: { n: 'Alternative', val: '+0.6', role: 'ok', dashed: true } },
     { n: 'Losing move (move 28)', val: '−4.0', label: '…', role: 'bad', to: { n: 'Alternative', val: '+2.0', role: 'ok', dashed: true } },
-    { n: 'Game end', val: '−4', role: 'bad' },
+    { n: 'End of game', val: '−4', role: 'bad' },
   ]}
 />
 
-It runs automatically each time a game ends.
+It runs automatically after every game. Each position passed gets evals for **the move played**
+and **the alternative** (the best of the other legal moves, at depth 18), and the final disc
+difference (or the last position's search value if the game did not finish) is written back to
+the root by negamax.
 
-Each position the game passed through gets an eval of **the move played** and of **the best of
-the other legal moves (the "alternative" below)**. This corresponds to the paper's "best
-deviation". Then the final disc difference is backed up to the root with negamax (for a record
-that did not reach the end, the search value of its last position is used). KUROOBI evals the
-alternative at depth 18.
+- **Each position's value is "the best of its candidates"**, so the loss rises only through the
+  stretch where the alternative was still bad. It stops at the **losing move**, where a good
+  alternative remains, and sound opening moves never get the loss
+- The write-back has no special handling to avoid losses. Making the values count in play is
+  done by [Do not replay demoted moves](#do-not-replay-demoted-moves)
+- **Won games are taken in too** (so a line won only through the opponent's mistake is not
+  chased as good). Every game it played is taken in; games only watched or loaded are not
 
-What makes this work is the property that **each position's value is "the best of its
-candidates"**.
+### Do not keep games waiting; keep what is learned in a separate file
 
-When a lost game is written back, **the losing value travels up only through the stretch where
-"the alternative was still bad"**. On reaching a point where a good alternative remains, that is
-**the losing move**, the worsening stops there. Normal moves in the opening never get a losing
-value.
+<FigFlow
+  caption="One learner per process. Finished games one at a time, written back one search at a time between games and searches"
+  legend={[['One writer', 'main']]}
+  steps={[
+    { n: 'Finished game', sub: 'from many routes' },
+    { n: 'Queue', sub: 'one game at a time' },
+    { n: 'Is a game or a search running?', dec: true, to: { n: 'Wait', sub: 'resume 1.5 s after it ends', label: 'yes', dashed: true } },
+    { n: 'Write back one search', sub: 'back to the check after each search', label: 'no' },
+    { n: 'Save to the learning file', sub: 'separate from the main book', role: 'main' },
+    { n: 'Engines reload', sub: 'notice by generation number, before the next lookup' },
+  ]}
+/>
 
-**The write-back has no special handling to avoid losses.** That a lost move's value drops is a
-property of negamax, not a mechanism that bans moves. Making that value count in the moves
-actually played is covered in [Do not replay demoted moves](#do-not-replay-demoted-moves).
-
-### Take in won games too
-
-It takes in every game it played itself, whether won or lost. Games it only watched, and records
-it only loaded, are left out.
-
-The reason to take in losses and draws is obvious, but **won games are taken in too.** As the
-paper says, this keeps it from chasing, still convinced it is good, "a line that looked good at
-the point of deviation but in fact only won through the opponent's mistake".
-
-### Do not keep games waiting
-
-The write-back needs a search per position, and one game takes tens of seconds. So it is built
-to **advance one search at a time**, so that thinking and replies to the opponent never stall
-for minutes.
-
-Games come in through many routes, but **only one learner runs per process**. Finished games
-queue up and are processed one at a time. **While a game is in progress anywhere, or a search is
-running, it waits**, and resumes 1.5 s after that ends.
-
-### Keep what is learned in a separate file
-
-What learning rewrites is saved in **a separate file** from the main book, and laid over the main
-book when choosing moves.
-
-The deep re-solve in ② runs for hours or days, and if game learning wrote to the same file in the
-meantime, it would break. Kept apart, they do not collide.
-
-If there are several learners and each writes the whole file with its own contents, they erase
-each other's positions. That is why **there is only one writer**. Engines that read it notice,
-by a generation number, each time the file is rewritten in the same process, and reload it
-before the next book lookup. Even an engine left running gets the learned moves as they are.
+- **Advance one search at a time.** One game takes tens of seconds, so thinking and replies to
+  opponents are not held up for minutes
+- **The learned part lives in a separate file** laid over the main book. Writing to the same file
+  as ②, which runs for hours or days, would break it
+- **Only one writer.** Each writing the whole file with its own contents would erase the other's
+  positions. Even a running engine gets the learned moves
 
 ### Do not repeat the same game record
 
-When choosing a move from the book in a game, it **picks at random among candidates within a set
-margin of the best**. Choosing only the best would replay the same game record against the same
-opponent again and again. Candidates are picked with weights proportional to their count (+1).
+Choosing only the best replays the same record against the same opponent, so it **picks among
+candidates within a tolerance of the best**, weighted by count (+1).
 
-KUROOBI's default tolerance is 1 disc. **The tolerance narrows linearly with the move number and
-reaches 0 at move 30 (30 empties).** Only in the opening, where a 1-disc difference matters
-least, is it fine to scatter.
+<FigLines
+  caption="Tolerance of the book's random pick (default 1 disc). It narrows in a straight line to 0 at move 30 (30 empties)"
+  series={[{ name: 'Tolerance', points: [[0, 1], [15, 0.5], [30, 0], [60, 0]] }]}
+  xTicks={[0, 15, 30, 45, 60]}
+  ticks={[0, 0.5, 1]}
+  xLabel="Move"
+  yLabel="Discs"
+  digits={1}
+/>
 
-The paper proposes a more elaborate method (fix a window from the root's eval and pick at random
-so each path is equally likely), but KUROOBI keeps the simple form of a tolerance and count
-weights only.
+Scattering belongs only in the opening, where a 1-disc difference matters least. It is simpler
+than the paper's method (fix a window from the root's eval and pick so each path is equally likely).
 
 ### Do not replay demoted moves
 
-Lowering a move's value in the write-back does not by itself guarantee the move stops being
-played.
+Lowering a move's value does not by itself stop it being played.
 
-- The book is looked up only at 29 empties or more, and only in positions marked as having every
-  legal move checked. Everywhere else **the search chooses, and may choose the lost move again**
+- The book is looked up only at 29 empties or more in marked positions. Elsewhere **the search
+  may choose the lost move again**
 - The random pick within the tolerance may **pick a demoted move again**
 
 So whether the book or the search chose the move, it is checked against the learned values right
@@ -285,75 +222,52 @@ before it is played.
   ]}
 />
 
-The number of empties does not matter (when the book is turned off, nothing is replaced either).
-**Solved moves are not replaced** because learning's values are final disc differences, not
-solved values. Moves raised by learning, and moves still at the main book's value, stay among the
-random candidates even when they are not best.
+- Empties do not matter. With the book turned off, nothing is replaced
+- **Solved moves are not replaced** (learning's values are final disc differences, not solved values)
+- Moves raised by learning, or still at the main book's value, stay among the random candidates
+  even when not best
 
-To check it, prepare an opponent that always repeats the sequence that beat it (in any of the 8
-symmetric orientations), and play 20 games, learning after every game.
+Against an opponent that always repeats the sequence that beat it (in any of the 8 symmetric
+orientations), 20 games, learning after every game (measured before the solve's ordering, and
+the selective search before the solve in the strength levels, took their current form):
 
 | | Games lost to the same sequence |
 | --- | ---: |
 | Without replacement | 10 / 20 |
 | **With replacement** | **0 / 20** |
 
-This table was measured on KUROOBI before the solve's ordering, and the selective search before
-the solve in the strength levels, took their current form.
-
 ## What was not taken from the paper
 
-**Leaf labels** — the paper sorts leaves into "win / draw / loss / unknown" and propagates a win
-as +∞ and a loss as −∞. KUROOBI uses **the final disc difference as it is**. In Othello the disc
-difference itself means something as a continuous quantity, and it does not want to flatten how
-big a win is.
-
-**Special handling of draws** — the paper points out that leaving draws at 0 makes both sides
-content with that line so the main line stops moving, and lists ways to count a draw alternately
-as a win for one side and a loss for the other, and to tell draws seen in public games apart from
-draws known only from one's own analysis. KUROOBI has none of this.
-
-**Modeling the opponent's book** — negamax implicitly assumes the opponent has the same
-information. So if the book is grown to the limit, in a theoretically lost position it merely
-picks "the few moves left unexplored", and **there is no guarantee that a large book always beats
-a small one.** The paper also leaves this as future work.
+| Paper | KUROOBI | Why |
+| --- | --- | --- |
+| Leaves labeled win (+∞) / draw / loss (−∞) / unknown | **The final disc difference as it is** | In Reversi the disc difference means something as a continuous quantity; how big a win is should not be flattened |
+| Count draws alternately as a win for one side and a loss for the other; tell draws in public games from draws known only by one's own analysis (left at 0, both sides are content and the main line stops moving) | Not included | — |
+| Modeling the opponent's book (future work) | None | Negamax assumes the opponent has the same information. Grown to the limit, a lost position merely picks the few unexplored moves left, and **a large book is not guaranteed to beat a small one** |
 
 ## Make what changed traceable
 
-The write-back overwrites values. **A single odd game mixed in changes the moves from then on.**
-Without a record of what changed and how, it can be neither found nor undone.
+The write-back overwrites values, so **a single odd game mixed in changes the moves from then on.**
 
-So for each game it takes in, KUROOBI logs the moves it rewrote with their **old → new** values
-(moves not in the book are "new"). Undo works per game: it walks the log in reverse to restore
-the old values, and deletes the entries that game created.
+- For each game taken in, log the rewritten moves as **old → new** (moves not in the book: "new")
+- Undo works per game: walk the log in reverse to restore the values, and delete the entries
+  that game created
+- **No undo for a single move.** Write-backs are chained, and the values up to the root would
+  stay built on the move undone
 
-**There is no operation to undo a single move.** Write-backs are chained, so undoing one move
-would leave the values from that position up to the root still assuming the undone move.
+## Guidelines for building one
 
-## Guidelines
-
-- **Look the book up by position.** Use the symmetric forms together as the key, and keep values
-  as disc differences. Its worth is bringing answers at depths a game cannot reach into the
-  opening
-- **A move can claim to be "best" only when every legal move was checked.** Keep what was checked
-  as a mark, and send unchecked entries to the ordering as hints instead of playing them
-- **Version the format and refuse old versions.** A file without the mark is a lie whichever way
-  it is read
-- **Do not look up the book in the endgame it can solve.** Learned values are not solved values
-- **Keep the book as a tree with evals, and back game results up it with negamax.** That a lost
-  move's value drops is a property of that structure, and no avoidance mechanism is needed
-- **But replace moves demoted by learning right before playing them.** There are positions where
-  the book is not looked up, and there is the random pick
-- **Take in won games too.** Do not keep chasing lines that only won through the opponent's
-  mistake
-- **Cut the write-back into single searches, and do not keep games waiting**
-- **Keep what is learned in a separate file, with only one writer.** It then collides neither
-  with the offline build nor with other learning
-- **Make what was rewritten, and how, traceable and undoable per game.** Since it overwrites,
-  without this an accident goes unnoticed
+- **Look the book up by position.** Key on the symmetric forms together, hold values as disc differences
+- **A move can claim "best" only when every legal move was checked.** Keep a mark; send unchecked entries to ordering as hints
+- **Version the format and refuse older versions**
+- **Do not look up the book in the endgame it can solve**
+- **Hold the book as a tree with evals and write game results back by negamax.** No avoidance mechanism is needed
+- **But replace moves demoted by learning right before playing them**
+- **Take in won games too**
+- **Write back one search at a time, keep the learned part in a separate file, with one writer**
+- **Make rewrites traceable and undoable per game**
 
 ## Related
 
-- [Move ordering](/en/notes/move-ordering/) — ordering that puts the book's hint first
+- [Search and move ordering](/en/notes/move-ordering/) — ordering that puts the book's hint first
 - [Exact endgame solving](/en/notes/endgame-solve/) — solving the endgame where the book is not
   looked up

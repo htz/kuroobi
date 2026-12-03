@@ -1,42 +1,31 @@
 ---
 title: Search and move ordering
-summary: How moves are ordered in alpha-beta search so that good moves are read first. Following KUROOBI's implementation, this note covers what each of the two midgame searches and the exact endgame solve keys on, and what was measured to reach the current form.
+summary: Ordering moves in alpha-beta search so that good moves are read first. Following KUROOBI's implementation, this note covers what the two midgame searches and the exact endgame solve key on, and what was measured to reach the current form.
 date: 2026-12-02
 tags: [search]
 ---
 
 import { FigBars } from '../../../components/notes/FigBars';
+import { FigLines } from '../../../components/notes/FigAxis';
 import { FigFlow } from '../../../components/notes/FigFlow';
 
-In alpha-beta search, **the earlier good moves are read, the smaller the tree.** With an
-ideal order, the number of nodes read drops to the square root of full width. Search speed is
-decided almost entirely by **the quality of move ordering**.
-
-This note covers how KUROOBI builds its move ordering, and what it measured to reach the
-current form.
-
-## Measurement conditions
-
-All measurements are taken on an Apple Silicon Mac (M1 Max, 8 performance cores, 2
-efficiency cores). Unless stated otherwise, on 1 thread.
-
-- **Midgame** — Compare the time and node count to read a fixed set of positions to a fixed
-  depth
-- **Endgame** — Compare the time and node count to finish the FFO problem set (shown by
-  number range, such as FFO40-45, FFO40-49, FFO40-59)
+**Alpha-beta search gets a smaller tree the earlier it reads good moves.** With ideal ordering,
+the nodes read drop to the square root of full width. Measurements are on 1 thread of an M1 Max:
+time and nodes to a fixed depth in the midgame, and to solve the FFO problem sets (FFO40-49 and
+so on) in the endgame.
 
 ## Two separate metrics
 
 | Metric | What changed |
 | --- | --- |
-| **Node count** | The search tree itself changed (ordering quality) |
-| **Time (same node count)** | The same tree is walked faster (ordering cost) |
+| **Node count** | The search tree itself (quality of ordering) |
+| **Time (same node count)** | The speed of walking the same tree (cost of ordering) |
 
 <FigFlow
-  caption="Smarter ordering cuts nodes, and makes scoring a move heavier"
-  legend={[['Faster', 'ok'], ['Slower', 'bad']]}
+  caption="Smarter ordering means fewer nodes, and heavier scoring per move"
+  legend={[['faster', 'ok'], ['slower', 'bad']]}
   steps={[
-    { n: 'Make ordering smarter' },
+    { n: 'Order more smartly' },
     { par: [
       [{ n: 'The tree gets smaller', sub: 'fewer nodes' }],
       [{ n: 'Scoring a move costs more', sub: 'more time' }],
@@ -48,75 +37,57 @@ efficiency cores). Unless stated otherwise, on 1 thread.
   ]}
 />
 
-**Do not mix the two.** Smarter ordering makes the tree smaller, but scoring each move costs
-more. **If scoring is too heavy, the search gets slower even though the tree gets smaller.**
-This boundary comes up again and again in the sections below.
+**The point is not to mix the two.** This boundary comes up again and again below.
 
 ## Keeping it correct
 
-Move ordering **must not change the root value.** It only changes the order, so the value
-alpha-beta returns should be the same.
+**Ordering must not change the root value.**
 
-For the exact endgame solve, KUROOBI has a test that **the root value matches a plain negamax
-exactly**. It is a machine check that ordering does not change the root value.
-
-**In a search with ProbCut, this property does not hold.** Whether a shallow read prunes
-depends on the order of reading, so the value depends on the path. When the ordering of the
-game search changed, the value moved by 1 disc in 2 of 24 positions. There, KUROOBI compares
-time and node count at a fixed depth, and also checks that the value moves only a little.
+| Search | How it is guarded |
+| --- | --- |
+| Exact endgame solve | A test that the root value matches a plain negamax exactly |
+| Search with ProbCut | Whether to prune depends on the order, so the value depends on the path (1 disc moved in 2 of 24 positions). Checked by time and nodes at a fixed depth, and by how little the value moves |
 
 ## Midgame ordering
 
-KUROOBI has two midgame searches, and their ordering differs.
-
 | Search | Used for | Ordering key |
 | --- | --- | --- |
-| Game search | Games with main time | Mainly the opponent's mobility. Child evals added only at deep nodes |
+| Game search | Games with a clock | Mainly the opponent's mobility. Child evals only at deep nodes |
 | Fixed-depth search | Fixed-depth levels, analysis, book building, the shallow reads of the selective solve | Mainly the eval. Mobility added |
 
-Both try **the transposition-table move** first. At nodes where that move alone cuts, the
-remaining moves are not scored. The exception is a node that first hands sibling moves to
-other threads.
+**Both start with the transposition-table move.** If it cuts, the rest are not scored (except
+at nodes that first hand siblings to other threads).
 
 ### Game search — the opponent's mobility first
 
-The key changes with the remaining depth (moves with smaller keys are read first).
+Moves with smaller keys are read first.
 
 | Remaining depth | Key |
 | --- | --- |
 | 1–2 | History, and a static score for corners and squares next to them |
-| 3 or more | The opponent's mobility. Replies to corners count double, and history only breaks ties |
+| 3 or more | The opponent's mobility (replies to corners count double). History only breaks ties |
 | 10 or more | On top of that, the child's eval, at 3 moves of mobility per disc |
 
-- **The static score for corners** is a bonus worth 1 move of mobility; squares next to
-  corners (C and X) take a penalty of a tenth of that
-- **History** is a table per side to move and per square. The move that produced the cut
-  gets the remaining depth added; the moves tried before it get it subtracted. Every move
-  played divides the whole table by 8
-- When there is no transposition-table move, or its entry is shallow, the best move from
-  ProbCut's shallow read that failed to prune goes first
+- **Corners** get a bonus worth 1 move of mobility; C and X squares a penalty of a tenth of that
+- **History** is a table per side to move and square. The cutting move gets the remaining depth added, the moves tried before it get it subtracted. Every move played divides the table by 8
+- With no transposition-table move or a shallow one, the best move of ProbCut's shallow read that failed to prune goes first
 
-Time to read 24 positions at 22 and 29 empties to depth 24, against ordering by history and
-corners alone:
+<FigBars
+  caption="Time to read 24 positions at 22 and 29 empties to depth 24"
+  unit=" s"
+  digits={1}
+  rows={[
+    ['History + corners', 6.1],
+    ['+ opponent mobility from depth 3', 5.3],
+    ['+ child evals from depth 10', 5.0],
+  ]}
+/>
 
-| Ordering | Time |
-| --- | --- |
-| History + corners | 6.1 s |
-| + opponent's mobility from depth 3 | 5.3 s |
-| + child evals from depth 10 | **5.0 s** |
+**The heavier the scoring, the deeper the nodes it is kept to.** Mobility, a mere count, from
+depth 3; NNUE from depth 10. Some changes helped with moves and values unchanged.
 
-**The heavier the scoring, the deeper the nodes it is kept to.** Mobility is just a count, so
-it is paid from depth 3; the NNUE eval is paid only from depth 10, where the tree below is
-large.
-
-At null-window nodes of depth 6 or more, **every child's transposition-table entry is looked
-up** before any move is read (ETC). If one child's entry alone shows the node beats beta, it
-can return without reading a single move. On the same positions the time is -2.0%, with moves
-and values unchanged.
-
-At nodes with 1 remaining depth, the children are leaves, so they are evaluated directly
-without calling the search function. A leaf's value does not depend on the window, so moves,
-values and node counts stay the same, and the time is -2.5% (fixed depth up to 20).
+- **ETC** — At null-window nodes of depth 6 or more, every child's transposition-table entry is looked up before reading. Time -2.0%
+- **1 remaining depth** — The children are leaves, so they are evaluated directly without calling the search function. Time -2.5%
 
 ### Fixed-depth search — the eval first
 
@@ -125,281 +96,257 @@ values and node counts stay the same, and the time is -2.5% (fixed depth up to 2
 | Null window | 0.25 × mobility term − child eval |
 | Full window (PV) | (35 × mobility term + 17 × potential mobility term) / 269 − child eval |
 
-The mobility term is `38 − (2 × opponent's replies + opponent's corner replies)`, and the
-potential mobility term is `38 − (empty squares next to the opponent's discs)`. The child
-eval is added from depth 3. Besides the best move, the transposition table keeps one previous
-best move, which is read second.
+- The mobility term is `38 − (2 × opponent's replies + opponent's corner replies)`; the potential mobility term is `38 − (empty squares next to the mover's discs)`
+- The child eval is added from depth 3. The previous best move kept in the transposition table is read second
+- Null-window nodes with 1 remaining depth build no keys: they scan by square type (corners first, X and C last) and return once alpha is beaten
 
-At null-window nodes with 1 remaining depth, no key is built: moves are walked in order of
-square type (corners first, X and C last), returning as soon as one beats alpha.
+**Remeasure the mobility weight for the evaluation function.** The 17 : 7 that suited an eval
+returning integer disc differences lets mobility overpower the eval under NNUE.
 
-**The mobility weight is measured again for each evaluation function.** Using on NNUE the
-17 : 7 ratio that suited an evaluation function returning integer disc differences lets
-mobility override the eval.
+<FigBars
+  caption="Null-window mobility weight (48 positions at 36–48 empties, depth 26)"
+  unit=" s"
+  digits={1}
+  rows={[
+    { label: '17 / 7', values: 161.3, text: '161.3 s, 379M nodes' },
+    { label: '0.25', values: 104.2, text: '104.2 s, 248M nodes' },
+  ]}
+/>
 
-| Mobility weight (null window) | Time | Nodes |
-| --- | --- | --- |
-| 17 / 7 | 161.3 s | 379M |
-| **0.25** | **104.2 s** | **248M** |
-
-Results for reading 48 positions at 36–48 empties to depth 26. Weights between 0.12 and 0.6
-make almost no difference.
+Between 0.12 and 0.6 there is hardly any difference.
 
 ### Making a node cheaper without changing the tree
 
-Smarter ordering makes the tree smaller but scoring each move heavier. Separately, there is
-room to **make a node cheaper without changing the tree or the answer**. Measured on the
-fixed-depth search, the following two together raised nodes per second by +27% (40
-positions, depth 14; moves all matched at depths 10/12/14/16).
+In the fixed-depth search the two together gave +27% nodes per second (40 positions, depth 14;
+the moves agree at depths 10/12/14/16).
 
-**Copy pattern indices instead of undoing them (+19%).** When undoing a move, recomputing the
-indices for each flipped disc means around 40 updates, each waiting on the previous result,
-so they cannot run in parallel. **For a fixed-length array, copying the whole thing is
-faster**; KUROOBI's index array is 160 bytes. The game search and the exact endgame solve use
-the same form.
+<FigBars
+  caption="Gain in nodes per second (fixed-depth search)"
+  unit="%"
+  digits={1}
+  rows={[
+    ['Copy indices, no undo', 19],
+    ["Parent pulls in child's TT line", 6.9],
+  ]}
+/>
 
-**The parent prefetches the child's transposition-table row (+8.5%).** Looking up a table of
-hundreds of MB almost always goes to main memory. The search function's entry is "compute
-the hash and look it up right away", leaving no gap to prefetch in. So **the parent, while
-ordering, issues the prefetch.** The child board is already built, so if it computes the hash
-there and only issues the prefetch, the round trip finishes while the remaining moves are
-being ordered. Prefetching into **L2 was faster** than into L1 (the guess is that in L1 the
-line gets pushed out by other data before it is used).
+- **Copy the pattern indices instead of undoing.** Undoing per disc makes about 40 updates in a dependency chain. At 160 bytes, copying the whole array is faster; the solve does the same
+- **The parent pulls in the child's line.** A table of hundreds of MB almost always goes to main memory, and the child's entry leaves no room for a prefetch
 
-The game search does not prefetch every child's row at once. While one move is being read, it
-prefetches **only the next move's row** into L2. The tree is unchanged, and the time is -2.1%
-(depth 20).
+<FigFlow
+  caption="Pulling in the child's table line while ordering"
+  legend={[['round trip to memory', 'approx'], ['hit', 'ok']]}
+  steps={[
+    { n: 'Parent makes the child board', sub: 'for ordering' },
+    { n: 'Make the hash', to: { n: 'Prefetch', sub: 'L2 beats L1', role: 'approx' } },
+    { n: 'Order the remaining moves', sub: 'the round trip ends meanwhile' },
+    { n: 'Child looks up the table', role: 'ok' },
+  ]}
+/>
+
+The game search pulls **only the next move's line** into L2 while reading a move (time -2.1% at depth 20).
 
 ## Endgame ordering
 
-KUROOBI's exact solve **uses an evaluation function for ordering.** It only decides the
-order, so the result of the exact search does not change. At 30 empties and below, the
-endgame network evaluates; with more empties, NNUE does.
+**The solve orders with an evaluation function** (the endgame network at 30 empties and below,
+NNUE above). The transposition-table move is read on its own first.
 
 | Empties | Ordering |
 | --- | --- |
 | 29 or more | Eval + 2-ply lookahead |
 | 20–28 | Eval + 1-ply lookahead |
 | 16–19 | Eval (no lookahead) |
-| 14–15 | Evaluate only the top 3 moves by mobility; the rest in mobility order |
-| 13 or fewer | Static ordering |
+| 14–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest in that order |
+| 13 or fewer | [Static ordering](#static-ordering-counts-one-side-only) |
 
-The transposition-table move is read on its own before this. In the bands that use the eval,
-the key has this form (smaller first):
+The key in the bands that use the eval (smaller first):
 
 ```
 eval × 8
 + opponent's replies × (24 / 16 / 15 with 0 / 1 / 2 plies of lookahead)
 + potential mobility × 8
-− stable discs joined to corners × 8
+− own corners and own discs edge-adjacent to them × 8
 ```
 
-Replies to corners are counted twice. Potential mobility is the number of empty squares next
-to your own discs: places the opponent may play later. **The mobility weight is smaller the
-deeper the lookahead.** A value read deeper already contains the information the reply count
-carries.
+- Replies to corners count twice. Potential mobility is the empty squares next to your own discs
+- **The deeper the lookahead, the smaller the mobility weight.** A deeper value already holds what the reply count tells
 
-Ordering by eval and lookahead, compared with ordering without an evaluation function, gave
-**1.963G → 1.470G nodes (-25%) on FFO40-45** (eval from 16 empties, 1-ply lookahead from 18).
-Adding potential mobility and varying the mobility weight with lookahead depth gave a further
-**9595M → 9029M nodes (-5.9%) on FFO40-59**.
+**Nodes that read every child do not pay for the eval.** A null-window node uses static ordering
+when either holds:
 
-These two were measured on KUROOBI when it used a linear evaluation function for ordering.
-
-### No eval at nodes that read every move
-
-Ordering helps only at nodes that can cut partway. When a null-window node meets either of
-the following, it is expected to read every child, so it uses
-[static ordering](#static-ordering-counts-one-side-only) without the eval.
-
-- There was a transposition-table move, and it did not cut
-- The node's eval is 10 or more discs below the window
+- It had a transposition-table move, and that move did not cut
+- Its eval is 10 or more discs below the window
 
 ### Raising the lookahead depth one ply at a time
 
-Profiling deep positions shows a different picture. On FFO56 (29 empties), **the ordering
-machinery took 43.8%** of the total. That is double the 21% on the shallower FFO43.
+**In deep positions, the ordering machinery takes a large share of the time.**
 
-Two ways of raising the lookahead depth are compared. A pruned search grows several times
-with each extra ply, so doubling the depth each time overpays.
+<FigBars
+  caption="Share of total time spent on ordering"
+  unit="%"
+  digits={1}
+  rows={[
+    ['FFO43 (shallow)', 21],
+    ['FFO56 (29 empties)', 43.8],
+  ]}
+/>
 
-| Empties | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Doubling | 0 plies | 0 plies | 0 plies | 2 plies | 2 plies | 2 plies | 4 plies | 4 plies |
-| **One ply at a time** | **1 ply** | **1 ply** | **1 ply** | **2 plies** | **2 plies** | **2 plies** | **3 plies** | **3 plies** |
+A pruned search grows several times with every extra ply, so doubling the depth overpays.
 
-One ply at a time raises FFO56's nodes from 503M to 622M, and cuts the time from **46.6 to
-34.8 s (-25%)**. On FFO40-49 the two are even.
+<FigLines
+  caption="How the lookahead depth is raised"
+  x={[18, 19, 20, 21, 22, 23, 24, 25]}
+  series={[
+    { name: 'One ply at a time', values: [1, 1, 1, 2, 2, 2, 3, 3] },
+    { name: 'Doubling', values: [2, 2, 2, 4, 4, 4, 4, 4] },
+  ]}
+  ticks={[0, 1, 2, 3, 4]}
+  xLabel="Empties"
+  yLabel="Lookahead (plies)"
+/>
 
-This comparison and the profile above were measured on KUROOBI when it used a linear
-evaluation function for ordering.
+<FigBars
+  caption="Time to solve FFO56"
+  rows={[
+    { label: 'Doubling', values: 46.6, text: '46.6 s, 503M nodes' },
+    { label: 'One ply at a time', values: 34.8, text: '34.8 s, 622M nodes' },
+  ]}
+/>
 
-**The empties at which the lookahead steps up depend on the eval used for ordering.** The
-current values are:
+**More nodes, yet 25% less time.** On FFO40-49 the two are even (this section was measured when
+ordering used a linear eval).
+
+**Where each lookahead depth starts depends on the eval used for ordering.**
 
 | Eval used for ordering | 1 ply | 2 plies | 3 plies |
 | --- | --- | --- | --- |
 | Endgame network (native) | from 20 empties | from 29 empties | not used |
-| NNUE and the small ordering NNUE (browser build) | from 17 empties | from 20 empties | from 29 empties |
+| NNUE and the small ordering NNUE (browser) | from 17 empties | from 20 empties | from 29 empties |
 
-The 14 empties at which the eval itself starts being used is also a measured boundary.
-Starting at 13 empties cut nodes, but the time was +0.1% on FFO33-51 and +5.2% on FFO40-59.
-This comparison, too, was made when a linear evaluation function was used for ordering.
+The 14 empties where the eval starts is a measured boundary too. Starting at 13 cut nodes but
+cost time: +0.1% on FFO33-51, +5.2% on FFO40-59.
 
 ### Making the lookahead itself faster
 
-The shallow search for ordering is a search too, so the same techniques work.
+**The shallow search for ordering is a search too, so the same tricks work.**
 
 | Change | Effect |
 | --- | --- |
-| **Try moves in a corner-first order** (alpha-beta does not work in bit order) | Time **-9–11%** |
-| Prune at the node's alpha | Time -3–4% |
-| Add the side to move's mobility at leaves | Nodes -1.8%, time -1.4% |
-| Update pattern indices incrementally | Time -25% |
-| Do not pay for lookahead at nodes the transposition-table move cuts (defer it) | — |
+| **Try moves in a corner-first order** (in bit order almost nothing cuts) | Time **-9 to -11%** |
+| Prune with the node's alpha | Time -3 to -4% |
+| Add the mover's mobility at the leaves | Nodes -1.8%, time -1.4% |
+| Update the pattern indices incrementally | Time -25% |
+| Postpone the lookahead at nodes the table move cuts | — |
 
-This table was measured on KUROOBI when it used a linear evaluation function for ordering.
-
-Trying moves in bit order (a1, a2, …) produces almost no cuts. Just switching to a static
-order that tries corners first adds many cuts. **The lookahead's return value basically does
-not change**, so the main search's ordering quality is kept, and only the cost drops.
-
-When pruning at the node's alpha, the lookahead sees things from the child's side, so **the
-sign is flipped to make it an upper bound**. At the exact value the order becomes harder to
-tell apart, so a margin of 12 discs is kept.
-
-The weight of leaf mobility also changes with the eval: 0.3 discs per move with the endgame
-network, 1 disc with the browser build's NNUE.
+- The lookahead's return values barely change, so only the cost drops
+- Pruning with alpha **negates it into an upper bound** with a 12-disc margin (an exact bound tells moves apart less well)
+- The leaf mobility weight is 0.3 discs per move with the endgame network, 1 disc with the browser NNUE
 
 ### Static ordering counts one side only
 
-Below 14 empties, the eval is not used; moves are ordered by counting on the board alone.
-
-A per-layer profile showed **the 7–11 empties band at 273–483 ns per node, taking 39% of the
-total time** (9% of the nodes). The biggest part was scoring: for each move it computed both
-sides' mobility (2 scans), the spread of empty squares next to discs, and both sides' disc
-counts. Counting **one side only** gave **time -7.9% and nodes -6% too, on FFO40-49**.
-
-Nodes dropped even though work was cut, because **the one-sided score was the better
-ordering**.
-
-The key is not a sum but **close to lexicographic, with separate digits**. Mobility dominates;
-the rest mostly breaks ties.
-
-| Item | Weight |
-| --- | --- |
-| Opponent's mobility (replies to corners count double) | 2^15 |
-| Own stable discs joined to corners | 2^11 |
-| Move into a quadrant with an odd number of empties | 2^8 |
-| Square value (corner 18 to X 2) | 1 |
-
-With a sum, the difference in corner stable discs can outweigh a difference of one reply.
-The odd-quadrant term, together with a revision of the lookahead's leaf weight, gave nodes
--3.8% on FFO33-51 and -1.2% on FFO40-59.
-
-The numbers in this section were measured on KUROOBI when it used a linear evaluation function
-for ordering.
-
-Null windows at 6–12 empties are read by a dedicated function using the same key. **A move
-that leaves the opponent one reply or fewer is read on the spot, before the rest are scored.**
-
-## Warming the table with selective reading
-
-Before a deep exact solve, **the same full-depth endgame search is run with confidence-based
-pruning**. It runs 3 passes, coarsest first (confidence `t = 1.2 / 2.4 / 3.6`), and each pass
-leaves two things behind:
-
-- **Score** — the centre of the window for the next pass and for the exact search
-- **Best move** — collected in the transposition table, and put first in the next pass's
-  ordering
-
-After each pass, table entries are downgraded to **trust only the best move**. Passes are
-told apart by generation number, and **the exact search never uses the previous
-generation's bounds, only its best moves.** The mechanism itself keeps estimated values from
-mixing into exact ones. A new entry for the same position overwrites the old one. At 12
-empties and below no pass prunes, so those entries stay exact.
-
-| Approach | FFO59 (34 empties, +64) |
-| --- | --- |
-| Repeat eval-only alpha-beta at depths 4, 6, … to collect best moves in the table, then start the selective search | 19.29M nodes, 8.0 s |
-| **The selective full-depth search alone** | **11.78M nodes, 1.9 s** |
-
-This table was measured on KUROOBI when it used a linear evaluation function for ordering.
-
-In the first approach, about 250 of the 19.29M nodes were the main search; all the rest were
-eval-only search. **When preparing the ordering costs more than the main search**, a good
-table still loses.
-
-It kicks in at 18 empties and up. Below that, the exact search is cheap enough that running
-the passes does not pay back their time.
-
-## What helped most
-
-Changes that cut the node count of the same endgame search:
-
-| Change | Nodes | Condition |
-| --- | --- | --- |
-| Order by eval + lookahead | **-25%** | FFO40-45 |
-| One-sided static ordering | -6% (time -7.9%) | FFO40-49 |
-| Potential mobility + per-lookahead weights | -5.9% | FFO40-59 |
-| Lookahead leaf mobility | -1.8% (time -1.4%) | FFO40-49 |
-| Odd quadrants + revised leaf weight | -1.2% | FFO40-59 |
+At 13 empties and below, moves are ordered by counting the board, without the eval.
 
 <FigBars
-  caption="Node reduction per endgame ordering change"
+  caption="Share taken by the band at 7–11 empties"
   unit="%"
   rows={[
-    ['Order by eval + lookahead', 25],
-    ['One-sided static ordering', 6],
-    ['Potential mobility + per-lookahead weights', 5.9],
-    ['Lookahead leaf mobility', 1.8],
-    ['Odd quadrants + revised leaf weight', 1.2],
+    ['Node count', 9],
+    ['Time', 39],
   ]}
 />
 
-This table and the figure were measured on KUROOBI when it used a linear evaluation function
-for ordering.
+Most of the 273–483 ns per node was scoring: both sides' mobility, empties next to discs, and
+disc counts. **Counting one side only gave time -7.9% and nodes -6% on FFO40-49.** It was the
+better ordering too.
 
-Changes that helped on time rather than nodes:
+**The key is not a sum but close to lexicographic, with separate digits.** In a sum, a
+difference in the corner term can outweigh one reply.
 
-| Change | Effect |
+| Term | Weight |
 | --- | --- |
-| Lookahead one ply at a time (FFO56) | **Time -25%** (nodes go up) |
-| Lookahead in corner-first order | **Time -9–11%** |
+| The opponent's mobility (replies to corners double) | 2^15 |
+| Own corners and own discs edge-adjacent to them | 2^11 |
+| Moves into a quadrant with an odd number of empties | 2^8 |
+| Square value (corner 18 to X 2) | 1 |
+
+- The odd-quadrant term, with the leaf weights revised, gave nodes -3.8% on FFO33-51 and -1.2% on FFO40-59
+- Null windows at 6–12 empties are read by a dedicated function with the same key. **A move that leaves the opponent 1 reply or fewer is read on the spot, before scoring the rest**
+
+## Warming the table with selective reading
+
+**Before a deep exact solve, the same full-depth search runs in 3 passes with confidence-based
+pruning.** It kicks in at 18 empties and up (below that the exact search is cheap enough).
+
+<FigFlow
+  caption="Each pass hands its score and best moves to the next"
+  legend={[['estimate', 'approx'], ['exact', 'ok']]}
+  steps={[
+    { n: 'Pass 1', sub: '`t = 1.2`', role: 'approx' },
+    { n: 'Pass 2', sub: '`t = 2.4`', role: 'approx', label: 'score, best moves' },
+    { n: 'Pass 3', sub: '`t = 3.6`', role: 'approx', label: 'score, best moves' },
+    { n: 'Exact search', sub: 'uses only best moves from earlier generations', role: 'ok', label: 'score, best moves' },
+  ]}
+/>
+
+- The **score** centers the next pass's window; the **best moves** collect in the transposition table and go first in the next pass's ordering
+- After each pass, entries are downgraded to **trust only the best move** (told apart by generation number). Estimated values never mix into exact ones
+- At 12 empties and below no pass prunes, so those entries stay exact
+
+<FigBars
+  caption="Time to solve FFO59 (34 empties, +64)"
+  unit=" s"
+  digits={1}
+  rows={[
+    { label: 'Eval-only deepening, then selective', values: 8.0, text: '8.0 s, 19.29M nodes' },
+    { label: 'Selective full-depth search alone', values: 1.9, text: '1.9 s, 11.78M nodes' },
+  ]}
+/>
+
+In the first, only about 250 of the 19.29M nodes were the main search. **When preparing costs
+more than the main search, a good table still loses.**
+
+## What helped, in order
+
+<FigBars
+  caption="Node reduction from each endgame ordering change"
+  unit="%"
+  rows={[
+    { label: 'Eval ordering + lookahead', values: 25, text: '25% (FFO40-45)' },
+    { label: 'One-sided static ordering', values: 6, text: '6% (FFO40-49)' },
+    { label: 'Potential mobility + per-depth weights', values: 5.9, text: '5.9% (FFO40-59)' },
+    { label: 'Lookahead leaf mobility', values: 1.8, text: '1.8% (FFO40-49)' },
+    { label: 'Odd quadrants + leaf weights', values: 1.2, text: '1.2% (FFO40-59)' },
+  ]}
+/>
+
+Eval ordering went from 1.963G to 1.470G nodes (eval from 16 empties, 1-ply lookahead from 18);
+potential mobility from 9595M to 9029M nodes.
+
+| What helped in time | Effect |
+| --- | --- |
+| Lookahead one ply at a time (FFO56) | **Time -25%** (more nodes) |
+| Corner-first order in the lookahead | **Time -9 to -11%** |
 | Opponent's mobility and eval as keys in the game search | **6.1 → 5.0 s** |
+| Copy pattern indices instead of undoing | **Nodes per second +19%** |
+| Parent pulls in the child's table line | **Nodes per second +6.9%** |
 | ETC in the game search | Time -2.0% |
 
-Of these, the two endgame ones were measured on KUROOBI when it used a linear evaluation
-function for ordering.
-
-Changes that made a node cheaper without changing the tree (nodes per second of the
-fixed-depth search):
-
-| Change | Effect |
-| --- | --- |
-| Copy pattern indices instead of undoing them | **+19%** |
-| The parent prefetches the child's transposition-table row | **+8.5%** |
+The endgame numbers were measured when ordering used a linear eval.
 
 ## Guidelines for building one
 
-- **Look at nodes and time separately.** Smarter ordering shrinks the tree but makes scoring
-  each move heavier. Mix them and you shrink the tree and get slower
-- **The heavier the scoring, the deeper the nodes it is kept to.** Mobility from shallow
-  depths; the evaluation function only at nodes with a large tree below
-- **Give the shallow search for ordering its own order and pruning.** It is a search too, so
-  what works for the main search works there
-- **Measure both deep and shallow positions.** The share taken by the ordering machinery
-  differs by a factor of two, 21% versus 43.8%
-- **Measure to set boundaries.** Using the eval at more empties can cut nodes and still lose
-  on time. When the evaluation function changes, measure the weights and boundaries again
-- **In exact search, test that the root value does not change.** Agreement with a plain
-  negamax guards it. It cannot be used for a search with ProbCut
+- **Look at nodes and time separately**
+- **The heavier the scoring, the deeper the nodes it is kept to**
+- **Give the shallow search for ordering its own ordering and pruning**
+- **Measure both deep and shallow positions.** The share of ordering is 21% and 43.8%, twice apart
+- **Set boundaries by measurement.** When the evaluation function changes, remeasure the weights and boundaries
+- **In an exact search, test that the root value matches a plain negamax.** It does not work for searches with ProbCut
 
 ## Related
 
 - [Transposition table](/en/notes/transposition-table/) — the table move, ETC, prefetching
-- [Selective search (ProbCut)](/en/notes/probcut/) — ordering and path-dependent values
+- [Selective search (ProbCut, MPC)](/en/notes/probcut/) — ordering and path-dependent values
 - [Exact endgame solving](/en/notes/endgame-solve/) — paths per number of empties
-- [Midgame search](/en/notes/midgame-search/) — the two midgame searches
+- [Making the midgame search stronger](/en/notes/midgame-search/) — the two midgame searches
 - [NNUE](/en/notes/nnue/) — the evaluation function used for ordering
 - [Running in the browser (wasm)](/en/notes/wasm/) — the browser build's ordering network

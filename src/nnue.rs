@@ -22,7 +22,7 @@ pub fn stage(board: &Board) -> usize {
 
 #[cfg(not(feature = "nnue-web"))]
 pub const H: usize = 128;
-/// Kuroobi for web's network: 26.9 MB brotli as i8 tables, inside the 30 MB a page should fetch.
+/// Kuroobi for web's network: 25.1 MB brotli as i8 tables, inside the 30 MB a page should fetch.
 #[cfg(feature = "nnue-web")]
 pub const H: usize = 64;
 

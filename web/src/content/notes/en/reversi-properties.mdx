@@ -1,85 +1,65 @@
 ---
 title: Using properties unique to Reversi
-summary: How to use properties that only Reversi's rules have in search and evaluation, such as the board's symmetries, how the game end is counted, discs that can never flip, mobility, the parity of empties, and exact values in the endgame. This note covers where and how KUROOBI uses each property, and how much it helped.
+summary: How to use properties only Reversi has in search and evaluation, such as the board's symmetries, how the game end is counted, stable discs, mobility, the parity of empties and exact endgame values, and how much each helped in KUROOBI.
 date: 2026-12-02
 tags: [board]
 ---
 
 import { FigBoard } from '../../../components/notes/FigBoard';
-import { FigRange } from '../../../components/notes/FigBars';
+import { FigBars, FigRange } from '../../../components/notes/FigBars';
+import { FigFlow } from '../../../components/notes/FigFlow';
 
-Bringing over search techniques from chess or shogi as they are does not get you all the way.
-This note collects ideas that use **properties found only in Reversi's board and rules**.
+Techniques from chess and shogi alone do not get everything. This note collects ways to use **properties
+only Reversi's board and rules have**.
 
 ## Measurement conditions
 
-The machine is an Apple Silicon Mac (8 performance cores, 2 efficiency cores). The endgame
-is compared by solving the FFO problem set (the standard problem set for exact endgame
-solving) and looking at **node counts** or the time to finish. The node count is the number
-of positions visited to solve the same problems to the same values. Measurements on 1 thread
-say so.
+Apple Silicon (8 performance cores, 2 efficiency cores). Compared by **node count** or time to solve the
+FFO problems. Most numbers come from KUROOBI before the solve's ordering, transposition table and
+parallelization took their current form.
 
 ## The 8 symmetries
 
-The board has **8 symmetries**: 4 rotations × 2 reflections. The same shape appears in
-other orientations, so using them makes the training data 8 times larger.
+The board has **8 symmetries**: 4 rotations × 2 reflections. Using them gives 8× the training data.
 
 ### NNUE uses the 8 orientations as training data
 
-KUROOBI's NNUE and its endgame network keep **a separate table for each orientation** of a
-pattern (32 patterns, one orientation each). In this form the 8 orientations read different
-rows, so the eval does not agree between symmetric boards. In the NNUE, the values of the 8
-orientations differ by **0.5–2.5 discs**.
+KUROOBI's NNUE and endgame network keep **a separate table per orientation** of each pattern (32 patterns).
+Evals of symmetric boards differ by **0.5–2.5 discs** in the NNUE, but not sharing is more accurate.
 
-The tables are still not shared, for accuracy. The validation MSE at epoch 16 was **18.44
-with sharing and 16.52 without**.
+<FigBars
+  caption="Sharing tables across orientations or not, and validation MSE (epoch 16, lower is better)"
+  rows={[
+    ['Shared', 18.44],
+    ['Not shared', 16.52],
+  ]}
+  digits={2}
+/>
 
-The numbers in these two paragraphs were measured on KUROOBI before the NNUE was retrained
-to its current weights.
-
-So the symmetry is used on the training data side. KUROOBI's training can either train each
-position in all 8 orientations, or pick one orientation per epoch.
+The symmetry is used on the training-data side (all 8 orientations, or one orientation per epoch).
 
 ## Counting the game end
 
-A Reversi game is decided by **the disc difference, with a draw in between**. A game can also
-end with empty squares left (when neither side can move).
-
-KUROOBI settles on **"empty squares go to the winner"**. The FFO problem set counts the same
-way, so with this in place external problem sets can be used as they are.
-
-The key is **to use the same count for games that end with empties left**. Use the raw disc
-difference only there, and the midgame search and the endgame solve disagree on values.
+KUROOBI uses **"empty squares go to the winner"** (as the FFO problems do). **Use the same count for game
+ends that leave empties.** A raw disc difference there alone makes the midgame search and the exact solve disagree.
 
 ### Treat a wipeout as a special case
 
-When the opponent has no discs left (a wipeout), the position ends there.
-
-- **Treat it as terminal right at the node's entry** (±64)
+- **End the node at its entry right away** (±64)
 - **Put moves that wipe out the opponent first in the ordering**
+- On the null-window path for 6–12 empties, if the discs a move flips are all the opponent's discs when
+  the move is generated, return 64 without searching
 
-On the null-window-only path for 6–12 empties, instead of checking at the entry, it returns
-64 without searching when, at move generation, the discs flipped equal all of the opponent's
-discs.
-
-The node count for FFO 1–19 became 2.32M (2.44M before). The answers to every problem stayed
-the same. The effect on deep problems like FFO 59 is small; **it helps only on shallow
-problems.**
-
-The numbers in this paragraph were measured on KUROOBI before the solve's ordering,
-transposition table and parallelization took their current form.
+FFO 1–19 went from 2.44M → 2.32M nodes. **It helps only on shallow problems.**
 
 ## Stable discs — counting discs that never flip
 
-Once you know which **discs can never flip again however play goes on**, the range of
-reachable disc differences is fixed. If that range is outside the window, the node can be cut
-without searching.
+**Discs that can never flip** bound the reachable disc difference, and when that is outside the window
+the node is cut without searching.
 
 ### An edge becomes a one-dimensional game
 
-**Discs on an edge only flip along the edge.** The 8 squares of an edge form a closed
-one-dimensional game on their own. So for every arrangement of those 8 squares, the discs
-that "do not flip in whatever order the edge fills" are computed beforehand.
+**Discs on an edge only flip along the edge.** The 8 squares of an edge are a closed one-dimensional game.
 
 <FigBoard
   caption="The 8 squares of an edge are closed on their own, so the discs that never flip in whatever order they fill can be computed beforehand"
@@ -92,98 +72,75 @@ that "do not flip in whatever order the edge fills" are computed beforehand.
   ]}
 />
 
-The computation goes like this.
+<FigFlow
+  caption="Stable edge discs: keep removing discs until none can be removed (the greatest fixed point)"
+  steps={[
+    { n: 'Assume every own disc in each arrangement “never flips”' },
+    { id: 'drop', n: 'Remove', sub: 'discs not “never flips” after either side plays, and discs the opponent flips', role: 'main' },
+    { n: 'Was anything removed?', dec: true, back: { to: 'drop', label: 'yes' } },
+    { n: 'Write the table', sub: 'indexed by 8 bits each for own and opponent', label: 'no', role: 'ok' },
+  ]}
+/>
 
-1. First, assume every own disc in each arrangement "does not flip"
-2. Remove discs that are not marked "does not flip" in the arrangement after either side
-   plays one of the empty squares, and discs flipped when the opponent plays
-3. Repeat 2 until nothing more is removed (the greatest fixed point)
-
-The table is indexed by 8 bits each for own and opponent discs, so it is 64 KiB.
-
-Discs off the edges are approximated conservatively. A disc whose 4 lines (vertical,
-horizontal and both diagonals) are all full is stable first; then discs where, in each of the
-4 directions, the line is full or a neighbour is stable are added to the stable set.
-**With only the edges exact, cuts come up often enough.**
-
-KUROOBI uses this test only on the lower side of the window (whether its own upper bound
-falls to α or below). Adding the same on the upper side cost more in testing than it saved.
+- Off the edges, approximate conservatively. A disc whose 4 lines (vertical, horizontal, both diagonals)
+  are all full is stable; then add discs where, in each of the 4 directions, the line is full or a neighbor
+  is stable. **With only the edges exact, cuts come up often enough**
+- Used only on the lower side of the window (whether its own upper bound is α or below). On the upper side
+  too, the check costs more than it saves
 
 ## Mobility
 
-In Reversi, **the number of moves you can play is strength itself**. The basic policy is to
-cut the opponent's moves and keep your own.
+**The number of moves you can play is itself strength.**
 
 ### Order without an eval lexicographically
 
-At 13 empties or fewer, KUROOBI orders moves without the eval. It builds a lexicographic order
-in which **the opponent's mobility nearly decides, and corner stability, the parity of
-empties and square value only break ties**.
+At 13 empties or fewer, moves are ordered without the eval. **The opponent's mobility nearly decides; the
+rest only breaks ties.**
 
 | Item | Weight |
 | --- | ---: |
 | Opponent's mobility (a reply in a corner counts twice) | 2¹⁵ |
-| Stable discs in and next to the corners | 2¹¹ |
+| Own corners and own discs edge-adjacent to them | 2¹¹ |
 | A move into a quadrant left with an odd number of empties | 2⁸ |
 | Square value | 0–18 |
 
-Mix all the items as they are, and **a difference in corner stability can outweigh one
-reply**. Brought to the same scale, the weights when they were mixed were as follows.
+Mix all the items as they are, and **a difference in corner stability outweighs one reply.**
 
-| Item | Actual weight when mixed |
-| --- | ---: |
-| Opponent's mobility | 1 (baseline) |
-| Corner stability | **10 times** |
-| Potential mobility | **170 times** |
+<FigBars
+  caption="Actual weight of each item when they were mixed (opponent's mobility as 1)"
+  rows={[
+    ['Opponent’s mobility', 1],
+    ['Corner stability', 10],
+    ['Potential mobility', 170],
+  ]}
+  unit="×"
+/>
 
-**Searching the weights one item at a time will never reach this order.** The **order of
-magnitude between items** cannot be seen from a one-dimensional search. Build it
-lexicographic from the start.
-
-Time dropped by 2–3% on both FFO 40–49 and FFO 56.
-
-The numbers in this paragraph were measured on KUROOBI before the solve's ordering,
-transposition table and parallelization took their current form.
+**Moving one weight at a time never shows this relation of magnitudes.** Made lexicographic, time fell 2–3% on FFO 40–49 and 56.
 
 ### Add with weights where an eval is available
 
-At 14 empties or more, it is added to the same ordering key as the eval (at 14–15 empties the
-eval is computed only for the top 3 moves ordered by mobility). The key, sorted in ascending
-order, looks like this.
+At 14 empties or more, it is added to the same key as the eval (ascending). At 14–15 empties the eval is computed only for the top 3 moves chosen by the non-eval terms.
 
 ```text
 eval × 8
 + opponent's mobility × (24, 16, 15)   … when the eval looks ahead 0, 1, 2 plies
 + potential mobility × 8
-− stable discs in and next to the corners × 8
+− own corners and own discs edge-adjacent to them × 8
 ```
 
-**The deeper the eval looks ahead, the lighter mobility weighs.** A value read deeper already
-includes the effect of the opponent's move count. At the lookahead's leaves too, each move
-the side to move has adds 0.3 discs to the eval.
+- **The deeper the lookahead, the lighter mobility weighs.** A deep value already includes the opponent's move count
+- At the lookahead's leaves too, each move the side to move has is added to the eval as 0.3 discs
 
 ### Potential mobility
 
-The number of **empty squares touching your own discs**. These are places the opponent may
-be able to play later, so fewer is better. Count **the empty squares**, not the discs they
-touch.
-
-It is used only at 14 empties or more, where an eval is available. Adding it to the
-eval-free ordering at 13 empties or fewer, or at the lookahead's leaves, does not pay.
-
-Together with the per-lookahead weights, node counts dropped 9.0% on FFO 33–51 and 5.9% on
-FFO 40–59 (1 thread).
-
-The numbers in this paragraph were measured on KUROOBI before the ordering eval was switched
-to the current NNUE, with the potential mobility weight at 7.
+The number of **empty squares touching your own discs**; fewer is better (**count the empty squares**, not
+the discs). Used only at 14 empties or more; adding it at 13 or fewer or at the leaves does not pay. With the
+per-lookahead weights, node counts fell 9.0% on FFO 33–51 and 5.9% on 40–59 (1 thread, measured with weight 7).
 
 ## The parity of empties
 
-Split the empty squares into 4 quadrants and **search moves in quadrants left with an odd
-number of empties first**. Whether you get to play the last move affects the disc
-difference.
-
-How it is used depends on the number of empties.
+Split the empties into 4 quadrants and **search moves in quadrants left with an odd number of empties first** (to play the last move).
 
 | Empties | How parity is used |
 | --- | --- |
@@ -192,17 +149,7 @@ How it is used depends on the number of empties.
 | 5 (6 too when the window is wide) | Move order in plain alpha-beta |
 | 3–4 | Move order on the dedicated path |
 
-Added to the key with the eval at 14 empties or more, node counts changed by −0.6% to +2.0%,
-which does not pay. The item at 6–13 increases node counts once its weight is 2¹⁴ or more. The
-item in the eval-free ordering, together with raising the weight of mobility at the
-lookahead's leaves from 0.5 to 1.0, cut node counts by 3.8% on FFO 33–51 and 1.2% on FFO 40–59
-(1 thread).
-
-Of the numbers in this paragraph, all but 2¹⁴ were measured on KUROOBI before the ordering
-eval was switched to the current NNUE.
-
-Plain alpha-beta at 5–6 empties needs no ordering: it splits the moves into 5 groups with
-the quadrant masks and tries them in turn.
+At 5–6 empties there is no ordering: the quadrant masks split the moves into 5 groups, tried in turn.
 
 1. An empty square that is the only one left in its quadrant
 2. Corners of odd quadrants
@@ -210,19 +157,17 @@ the quadrant masks and tries them in turn.
 4. The rest of the odd quadrants
 5. The rest of the even quadrants
 
-Just splitting into odd and even took the node count for FFO 40–45 from 773M to 717M. The
-current order, which puts corners ahead of parity and plays a quadrant's last square first,
-cut node counts by 6.4% and time by 3.0% on FFO 40–49 compared with an order split only by
-quadrant parity and corners (1 thread, including the same rule at 4 empties).
-
-The numbers in this paragraph were measured on KUROOBI before the solve's ordering,
-transposition table and parallelization took their current form.
+| Tried | Result |
+| --- | --- |
+| Adding it to the eval key at 14 empties or more | Nodes −0.6% to +2.0% (does not pay) |
+| Weight of the 6–13 item at 2¹⁴ or more | More nodes |
+| The 6–13 item + leaf mobility weight 0.5 → 1.0 | Nodes −3.8% on FFO 33–51, −1.2% on FFO 40–59 (1 thread) |
+| Just splitting 5–6 empties into odd and even | FFO 40–45: 773M → 717M nodes |
+| The 5-group order above (against splitting only by quadrant parity and corners) | FFO 40–49: nodes −6.4%, time −3.0% (1 thread, including the same rule at 4 empties) |
 
 ## The move number is the stage
 
-In Reversi **each move adds one disc**, so the number of discs on the board is itself the
-game's progress. This property is what lets the eval keep its weights split by stage (the
-number of moves played).
+**Each move adds one disc**, so the eval's weights can be split by stage (moves played).
 
 | Eval | How it is split |
 | --- | --- |
@@ -231,19 +176,17 @@ number of moves played).
 
 ## The endgame gives exact values
 
-This is where it differs most from chess and shogi. Once the empty squares run out **the
-answer is always settled**, so
+Once the empties run out **the answer is always settled**, so
 
-- **Node counts can serve as a control** — implementation improvements and search
-  improvements can be told apart every time
+- **Node counts can serve as a control** — implementation and search improvements can be told apart every time
 - **The quality of selective search can be measured as "error vs. exact solve"**
-- **An estimate can be used as the center of the exact search's window**
+- **An estimate can center the exact search's window**
 
-The last one helps most. Before solving exactly, KUROOBI **runs a search of the same full
-depth with confidence-based pruning, and centers the window on its value.** The first window
-is narrow, and only the side that missed is widened, doubling each time. At 18 empties or
-more, the ordering eval's 2-ply read is the first estimate, and it reads with a ±2 window
-while raising the confidence in 3 steps. The final exact search starts from a **±1 window**.
+The last helps most. Before solving exactly, **read the same depth with confidence-based pruning and center
+the window on its value.** Only the side that missed is widened, doubling each time.
+
+- At 18 empties or more, the ordering eval's 2-ply read is the first estimate, read with a ±2 window while raising the confidence over 3 passes
+- The final exact search starts from a **±1 window**
 
 <FigRange
   caption="A fixed band falls to the full width when the true value (ring) is outside it. Centered on the estimate e, only the side that missed is doubled"
@@ -255,39 +198,26 @@ while raising the confidence in 3 steps. The final exact search starts from a **
     { label: 'Fixed: win or loss', from: -2, to: 2, quiet: true, text: '±2' },
     { label: 'Fixed: ±8 band', from: -8, to: 8, quiet: true, text: '±8' },
     { label: 'Fixed: full width on a miss', from: -32, to: 32, at: 14, quiet: true, text: 'Full' },
-    { label: 'Estimate: selective steps', from: 12, to: 16, at: 14, text: '[e−2, e+2]' },
+    { label: 'Estimate: selective passes', from: 12, to: 16, at: 14, text: '[e−2, e+2]' },
     { label: 'Estimate: final exact search', from: 13, to: 15, at: 14, text: '[e−1, e+1]' },
   ]}
 />
 
-Reading with a fixed band, **positions whose true value lies outside the band fall to the full
-width** and cost a lot.
+Against a fixed band (±2 for win or loss → ±8 → full width on a miss), node counts on the 3 deep problems (FFO 53, 54, 57) fell 38–62%.
 
-Compared with a control that decides win or loss with a ±2 window, then a ±8 band, then the
-full width on a miss, node counts for 3 deep problems (FFO 53, 54, 57) dropped by 38–62%.
+## Guidelines for building one
 
-The numbers in this paragraph were measured on KUROOBI before the solve's ordering,
-transposition table and parallelization took their current form.
-
-## Guidelines
-
-- **If tables are split by orientation, use the 8 orientations as training data.** Split
-  tables are more accurate, and the symmetry can be used on the data side
-- **Use the count that gives empties to the winner for games that end with empties left too**
-- **Return terminals the rules decide right away.** A wipeout is worth a special case (it
-  helps on shallow problems)
-- **Look for parts that reduce to one dimension.** An edge is a closed game of 8 squares, so
-  every arrangement can be computed beforehand
-- **Think about item weights in orders of magnitude.** Moving one item at a time will not
-  reveal a mistake of 170 times
-- **Where exact values are available, center the window on an estimate.** Widen only on a
-  miss, and positions that fall to the full width go away
+- **If tables are split by orientation, use the 8 orientations as training data**
+- **Count empties for the winner at game ends that leave empties too**
+- **Return terminals the rules decide (wipeouts) at once**
+- **Precompute every arrangement of the parts that reduce to one dimension (edges)**
+- **Think of item weights in orders of magnitude.** Moving one at a time never catches a 170× mistake
+- **Where exact values exist, center the window on an estimate**
 
 ## Related
 
 - [Bitboards and move generation](/en/notes/bitboard/) — computing mobility and flips
-- [Move ordering](/en/notes/move-ordering/) — ordering by the eval and the lookahead depth
-- [Exact endgame solving](/en/notes/endgame-solve/) — the paths per empties and how the
-  window is set
+- [Search and move ordering](/en/notes/move-ordering/) — ordering by the eval and how far it looks ahead
+- [Exact endgame solving](/en/notes/endgame-solve/) — the path per number of empties and how the window is set
 - [Selective search (ProbCut, MPC)](/en/notes/probcut/) — confidence-based pruning
 - [NNUE](/en/notes/nnue/) — patterns and per-stage weights

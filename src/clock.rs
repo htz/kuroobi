@@ -76,7 +76,7 @@ const MIN_BUDGET_SECS: f64 = 0.02;
 /// The first move searched in a game has an empty table and gets this much more.
 const FIRST_MOVE_EXTRA: f64 = 1.2;
 const FIRST_MOVE_EXTRA_DISCS: i32 = 40;
-/// Past this share of the budget no new pass starts unless the best move just changed or failed low.
+/// Past this share of the budget no new pass starts unless the best move just changed.
 const SETTLED_SHARE: f64 = 0.5;
 /// A move is played at once when every other move fails low at its score minus this many discs.
 const SEP_THRESHOLD: i32 = 5;

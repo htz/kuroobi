@@ -153,7 +153,7 @@ in `web/src/components/notes/`, never as pictures or hand-written SVG. Every kin
 On a phone (560px and under) each kind re-flows, never shrinks: a flow becomes one column with
 the main line 27px from the left and each branch on its own row under its box; lanes of more
 than three steps turn to run down side by side; bars put the label over the bar; columns past
-10 keep every other x label and only the highest value; a sequence's columns narrow and its
+7 keep only the highest value and past 10 every other x label; a sequence's columns narrow and its
 labels wrap; masks go three across; the board shrinks with its text at 13px and its facts go
 under it.
 

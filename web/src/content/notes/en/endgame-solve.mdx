@@ -6,44 +6,36 @@ tags: [search]
 ---
 
 import { FigBars } from '../../../components/notes/FigBars';
+import { FigLines } from '../../../components/notes/FigAxis';
 import { FigFlow } from '../../../components/notes/FigFlow';
 
-This is the search that reads out every remaining empty square and **fixes the final disc
-difference exactly**. The value is exact, so once the game reaches this point the result
-cannot change.
-
-This note covers **what KUROOBI added, and how it measured it**, to cut the time it takes
-to finish the endgame problem sets.
+The search that reads every remaining empty square and **fixes the final disc difference
+exactly**. This note covers what KUROOBI added to solve endgame problem sets faster, and what each change bought.
 
 ## Measurement conditions
 
-The yardstick is the time and node count to finish the **FFO problem set** (the standard
-problem set for exact endgame solving). Measurements are taken on an Apple M1 Max Mac
-(8 performance cores, 2 efficiency cores, 64 GB of memory).
+| | Condition |
+| --- | --- |
+| Yardstick | Time and node count to finish the FFO problem set (the standard set for exact endgame solving) |
+| Machine | Apple M1 Max (8 performance cores, 2 efficiency cores, 64 GB of memory) |
+| Transposition table | The shared table holds 2^25 entries (1.07 GB), cleared for each problem (clearing time not measured) |
+| Nodes | Every position the search touches (children scored for ordering, lookahead, children peeked at by ETC, shallow searches for pruning) |
 
-- Each problem is solved independently, and the transposition table is cleared for each
-  problem (the clearing time is not measured)
-- The shared transposition table holds 2^25 entries (1.07 GB)
-- Published values are measured with a PGO release build
+Each change's effect is **the value on KUROOBI at the time it went in**; move ordering and the
+transposition table differ from today's (today's values are in the table under
+[A network for the endgame only](#a-network-for-the-endgame-only)).
 
-**A node is every position the search touches.** That includes children scored for move
-ordering, lookahead, children peeked at by ETC, and the shallow searches used for pruning.
+**The values are exact, so the node count tells changes apart.**
 
-Because the values are exact, **matching node counts can be used as a control**. That is
-the strength of this area.
-
-| Node count after a change | Meaning | Action |
-| --- | --- | --- |
-| Unchanged | The same tree was walked faster (an implementation improvement) | Keep if the time drops |
-| Lower | The tree got smaller (an ordering or cut improvement) | Keep if the time drops |
-| Higher | The tree got larger | Revert unless the time drops |
-
-Time makes the final call.
+| Node count after a change | Meaning |
+| --- | --- |
+| Unchanged | The same tree was walked faster (an implementation improvement) |
+| Lower | The tree got smaller (an ordering or cut improvement) |
+| Higher | The tree got larger |
 
 ## Splitting paths by the number of empties
 
-The fewer empties are left, the more **specialised the path**. Most nodes sit near the
-leaves, so making the shallow side lighter pays off.
+**Most nodes sit near the leaves, so the fewer empties are left, the lighter and more specialized the path.**
 
 | Empties | Window | Path | Transposition table |
 | --- | --- | --- | --- |
@@ -52,118 +44,99 @@ leaves, so making the shallow side lighter pays off.
 | 11–12 | Wider | Alpha-beta with move ordering | The shared table |
 | 7–10 | Wider | Alpha-beta with move ordering | A small per-thread table |
 | 5 (6 too when the window is wide) | Any | Plain alpha-beta | A small per-thread table |
-| 1–4 | Any | A dedicated function per number of empties | A small per-thread table just before 4 empties |
+| 1–4 | Any | A dedicated function per number of empties (no recursion) | A small per-thread table just before 4 empties |
 
-- **1–4 empties** — There is a function per number of empties that computes the result
-  directly, without recursion. At 4 and 3 empties it plays in the order of quadrant parity
-  ([parity](#parity))
-- **13 or more empties** — From 14 empties, ordering by eval and ETC through the shared
-  table (looking up child positions in the table to see whether the node can be cut without
-  searching) are added. At 13 empties, ETC runs only in a null window, and checks the
-  per-thread table
-
-At 12 empties and below, the board is passed as just two 64-bit integers (the side to
-move's discs, the opponent's discs).
-
-**Splitting the shallow tables per thread** trades hit rate for latency. Positions in this
-band transpose a lot, but in the shared table, which keeps entries with more empties, the
-shallow positions always lose the fight for slots. A small table fits in the L1 and L2
-caches.
+- **14 or more empties** — ordering by eval, and ETC through the shared table (looking children up in the table to see whether the node can be cut without searching).
+  At 13 empties, ETC runs only in a null window, against the per-thread table
+- **12 empties and below** — the board is passed as just two 64-bit integers (the side to move's discs, the opponent's discs)
+- **Splitting the shallow tables per thread** — trades hit rate for latency. In the shared table
+  shallow positions always lose the fight for slots; a small table fits in the L1 and L2 caches
 
 ### The null-window function
 
-Null windows at 6–12 empties are read by a dedicated function, which only looks up the small
-per-thread table. At 12 empties, **only results that took 256 nodes or more to read** also
-go into the shared table.
-
-This function goes down to 6 empties. Starting it at 7 or 8 makes FFO 53–58 1.8% slower.
-
-**When it finds a move that leaves the opponent one reply or fewer, it searches that move on
-the spot** (a reply to a corner counts as two). The node can then be cut before the
-remaining moves are scored.
+- At 12 empties, **only results that took 256 or more nodes** also go into the shared table
+- The floor is 6 empties. Starting at 7 or 8 makes FFO 53–58 1.8% slower
+- **A move that leaves the opponent at most one reply is searched on the spot** (a reply to a corner counts as two). It can cut before the rest are scored
 
 ## The stable-disc cut
 
-Counting the **discs that no continuation can flip** fixes the range of disc differences
-still reachable. If that range lies outside the window, the node can be cut without
-searching.
+**The number of discs that can never flip fixes the range of reachable disc differences; if that range is outside the window, the node is cut**
+([Using properties unique to Reversi](/en/notes/reversi-properties/#stable-discs--counting-discs-that-never-flip)).
 
-Stable discs are found in two stages ([bitboards](/en/notes/bitboard/)).
+- **Edges** — a one-dimensional game of 8 squares; the fixed point is precomputed for all 3^8 configurations (64 KiB, exact)
+- **Interior** — a conservative approximation spreading from discs whose four lines are full and from discs guarded by stable discs
 
-- **Edges** — An edge disc can only be flipped along the edge, so an edge is a
-  one-dimensional game of 8 squares. Its fixed point when every square is filled can be
-  **precomputed for all 3^8 configurations** (64 KiB). The result is exact
-- **Interior** — A conservative approximation that spreads from discs whose four lines are
-  full and from discs guarded by stable discs
+**Whether it pays is decided by the trigger.** Null windows stick close to the root value, so a fixed
+condition such as `α ≥ 12` hardly ever fires at shallow nodes.
 
-**The trigger condition is what matters.** With a fixed condition such as `α ≥ 12` at any
-number of empties, **PVS null windows stick close to the root value**, so the cut hardly
-ever fires at shallow nodes. If the condition is too loose, counting the stable discs costs
-more than it saves. KUROOBI counts only when both of the following hold.
+<FigFlow
+  caption="Stable discs are counted only at nodes that pass two cheap checks"
+  legend={[['Cheap check', 'approx'], ['Cut', 'ok']]}
+  steps={[
+    { n: 'Node at 4 or more empties' },
+    { n: '`α` ≥ threshold for its empties?', dec: true, role: 'approx', to: { n: 'Do not count', label: 'no' } },
+    { n: 'Opponent discs ≥ (64 − α) / 2 + 8?', sub: 'one popcount', dec: true, role: 'approx', label: 'yes', to: { n: 'Do not count', label: 'no' } },
+    { n: 'Count stable discs', label: 'yes' },
+    { n: 'Cut if the range is outside the window', role: 'ok' },
+  ]}
+/>
 
-- **Window** — `α` is at least a threshold per number of empties: 6 at 4 empties, 8 at 5,
-  14 at 8, 24 at 12, and 32 at 16, rising with the number of empties
-- **Disc count** — The necessary condition "opponent's total discs ≥ (64 − α) / 2", plus a
-  margin of 8 discs. One popcount decides it
+<FigLines
+  caption="The `α` threshold by number of empties"
+  series={[{ name: 'Threshold', points: [[4, 6], [5, 8], [8, 14], [12, 24], [16, 32]] }]}
+  xTicks={[4, 8, 12, 16]}
+  ticks={[0, 8, 16, 24, 32]}
+  xLabel="Empties"
+  yLabel="α (discs)"
+/>
 
-It is used on every path from 4 empties up. Without the threshold table, on FFO 40–44, 15.36
-million of 23.11 million calls went on to the actual computation, and 1.83 million cut.
-With the table, nodes rise by 3.5–4.0%, but the time drops from 5.48 to 5.36 seconds on
-FFO 40–44 and from 44.1 to 43.7 seconds on FFO 40–49.
+| Threshold table | Result |
+| --- | --- |
+| None | On FFO 40–44, 15.36 million of 23.11 million calls went on to count, and 1.83 million cut |
+| Used | Nodes +3.5–4.0%; time 5.48 → 5.36 s on FFO 40–44, 44.1 → 43.7 s on 40–49 |
 
-The numbers in this paragraph were measured on KUROOBI before move ordering and the
-transposition table took their current form.
-
-Correctness is guarded by a test that plays positions out and checks that "a disc marked
-stable is never flipped in any continuation". **The symmetric cut on the β side did not pay
-for itself.**
+Correctness is guarded by a test that plays on and checks that no stable disc flips. **The symmetric cut on
+the β side did not pay for itself.**
 
 ## Parity
 
-The board is split into four quadrants, and **moves in quadrants with an odd number of
-empties are searched first**. Whether you get to play the last move affects the disc
-difference.
+**Moves in quadrants with an odd number of empties are searched first.** Whether you get the last move affects the disc difference.
 
-The dedicated functions for 4 and 3 empties choose their order by quadrant parity. The plain
-alpha-beta at 5–6 empties uses quadrant masks to split the legal moves into five groups and
-walks them in group order (no sorting needed).
+| Empties | How parity is used |
+| --- | --- |
+| 3–4 | The dedicated functions play in quadrant-parity order |
+| 5–6 (plain alpha-beta) | Quadrant masks split the legal moves into five groups, walked in the order below (no sorting) |
+| Null window at 6–12, ordering at 7–13 | One of the terms of [static ordering](#static-ordering) |
 
-1. An empty square that is alone in its quadrant
-2. Corners in odd quadrants
-3. Corners in even quadrants
-4. The rest of the odd quadrants
-5. The rest of the even quadrants
+<FigFlow
+  caption="The order moves are walked at 5–6 empties"
+  steps={[
+    { n: 'An empty alone in its quadrant' },
+    { n: 'Corners in odd quadrants' },
+    { n: 'Corners in even quadrants' },
+    { n: 'The rest of odd quadrants' },
+    { n: 'The rest of even quadrants' },
+  ]}
+/>
 
 | Order | Effect |
 | --- | --- |
 | Odd quadrants first | 773M → 717M nodes, 51.3 → 50.5 s on FFO 40–45 |
 | Then lone empties first, and corners above parity | Nodes −6.4%, time −3.0% on FFO 40–49 (1 thread) |
 
-Each row was measured on KUROOBI at the time that order went in; move ordering and the
-transposition table differ from their current form.
-
-In the null window at 6–12 empties and in the ordering at 7–13 empties, parity is one of
-the terms of [static ordering](#static-ordering).
-
 ## Move ordering
 
-How deep the ordering looks also depends on the number of empties. The values below are for
-the native build. The [browser build](/en/notes/wasm/), with a different evaluation, uses
-other values.
+How heavy the ordering is also depends on the number of empties (native values; [Running in the browser (wasm)](/en/notes/wasm/) uses others).
 
 | Empties | Ordering |
 | --- | --- |
 | 29 or more | Eval + **2-ply lookahead** |
 | 20–28 | Eval + **1-ply lookahead** |
 | 16–19 | Eval (no lookahead) |
-| 14–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest follow in that order |
+| 14–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest follow in that order (evaluating all makes FFO 53–58 1% slower) |
 | 13 or fewer | Static ordering |
 
-Evaluating every move at 14–15 empties makes FFO 53–58 1% slower.
-
-When the eval is used, a move's ordering value has this form (moves with smaller values are
-searched first). The eval and lookahead values are the child position's value from the
-opponent's side.
+The score when the eval is used (**lowest first**; eval and lookahead values are the child position seen from the opponent, and a reply to a corner counts as two):
 
 ```text
 eval × 8
@@ -172,46 +145,33 @@ eval × 8
   − own corners and own discs edge-adjacent to them × 8
 ```
 
-A reply to a corner counts as two.
-
-**At null-window nodes likely to search every child, moves are ordered without the eval.**
-Order does not matter at such nodes, so there is no point paying for scoring. A node is
-treated this way when the transposition-table move failed to cut, or when the node's eval is
-10 or more discs below the window.
+**At null-window nodes likely to search every child, the eval is not used.** That is when the
+transposition-table move failed to cut, or when the node's eval is 10 or more discs below the window.
 
 ### A network for the endgame only
 
-For the eval at 30 empties and below, KUROOBI uses a **small network built only for the
-endgame**. At 31 empties and above it uses the same [NNUE](/en/notes/nnue/) as the
-midgame.
+At 30 empties and below, a **small dedicated network** does the eval (31 and above use [NNUE](/en/notes/nnue/)).
 
 <FigFlow
   caption="One evaluation of the endgame network"
   legend={[['Table look-up', 'approx'], ['Output', 'ok']]}
   steps={[
     { n: 'The same 32 patterns as NNUE' },
-    { n: 'Look up 32 rows of 128 wide', sub: '3 tables, one per 10 empties, `i8`', role: 'approx' },
+    { n: 'Look up 32 rows, 128 wide', sub: '3 tables, one per 10 empties, `i8`', role: 'approx' },
     { n: 'Add them up', sub: '`i16`' },
     { n: 'Clip to 0–1 and square' },
-    { n: 'Dot product with 128 weights per number of empties' },
-    { n: 'Final disc difference for the side to move', sub: 'in 1/256 discs', role: 'ok' },
+    { n: 'Dot product with 128 weights', sub: 'per number of empties' },
+    { n: 'Add the mover\'s mobility term', sub: 'weight per number of empties' },
+    { n: 'Mover\'s final disc difference', sub: 'in 1/256 discs', role: 'ok' },
   ]}
 />
 
-- **One evaluation is 32 row additions, a square and one dot product.** Ordering calls it
-  once per child, so it has no stacked layers
-- **Pattern indices are updated incrementally.** It keeps 32 from black's side and 32 from
-  white's side next to each other, and carries them through the tree above 13 empties with
-  each move. It reads the half that matches the side to move, so no swap is needed
-- **It computes with integers only.** Tests guard that NEON, AVX2 and scalar give the same
-  value. The eval does not change between machines, so neither does the ordering
+- **No stacked layers** — it is called once per child, so its cost decides how deep the lookahead can go
+- **Incremental indices** — 32 from black's side and 32 from white's are carried through the tree above 13 empties; it reads the half for the side to move
+- **Integers only** — tests guard that NEON, AVX2 and scalar give the same value
+- **Training** — with the NNUE trainer, keeping only the per-stage tables and the output layer ([Training the evaluation function](/en/notes/training/))
 
-It is trained with the NNUE trainer as is, at a size that keeps only NNUE's per-stage tables
-and output layer ([training](/en/notes/training/)).
-
-Results on FFO 40–59 for the current KUROOBI, which uses this network for ordering and for
-the run-up's pruning ([below](#cut-only-on-the-high-side)) (conditions as in
-[measurement conditions](#measurement-conditions)):
+FFO 40–59 on **today's KUROOBI**, which uses it for ordering and the run-up's pruning:
 
 | Threads | Time | Nodes |
 | ---: | ---: | ---: |
@@ -220,47 +180,35 @@ the run-up's pruning ([below](#cut-only-on-the-high-side)) (conditions as in
 
 ### Potential mobility
 
-One of the terms added to the eval is potential mobility: **the number of empty squares next
-to the mover's discs**. These are places the opponent might be able to play later, so moves
-with more of them go later.
+- **Potential mobility** — the number of empties next to the mover's discs (where the opponent may play later). Moves with more go later
+- **The weight on replies gets lighter the deeper the lookahead** — a deeper value already holds what the reply count says
 
-The weight on the number of replies is **lighter the deeper the lookahead**. A value read
-deeper already contains what the reply count is trying to say.
-
-Together the two give, on 1 thread, **nodes −9.0% on FFO 33–51 and −5.9% on FFO 40–59**.
-On 180 self-play positions at 20–22 empties, not used for tuning, it was −4.9%, and every
-value stayed the same.
-
-The numbers in this paragraph were measured on KUROOBI before the ordering eval was switched
-to the current network.
+<FigBars
+  caption="Node reduction from the two together (1 thread, every value unchanged; self-play is 180 positions not used for tuning)"
+  unit="%"
+  rows={[
+    ['FFO 33–51', 9.0],
+    ['FFO 40–59', 5.9],
+    ['Self-play, 20–22 empties', 4.9],
+  ]}
+  digits={1}
+/>
 
 ### Lookahead one ply at a time
 
-The shallow search for ordering is not full-width; it has alpha-beta pruning. Its upper bound
-is capped at the node's alpha with a margin of 12 discs. At the leaves, 0.3 discs per reply
-for the side to move is added to the eval.
-
-**The lookahead depth rises one ply at a time.** At odd depths the side-to-move bias can make
-the order worse, but using only even depths and stepping 0 → 2 → 4 plies makes each step
-several times heavier, even with pruning.
+The lookahead has alpha-beta (upper bound at the node's alpha + 12 discs; +0.3 discs per reply for the side to move at the leaves), and
+**its depth rises one ply at a time.** Odd depths can order worse from side-to-move bias, but even depths alone make each step too heavy.
 
 | How lookahead rises | FFO 56 (29 empties) | FFO 40–49 |
 | --- | --- | --- |
 | Even only (2 plies at 18 empties, 4 at 21) | 46.6 s / 503M nodes | 28.8 s / 547M nodes |
-| **One ply at a time** (1 ply at 18, 2 at 21, 3 or more at 24) | **34.8 s** / 622M nodes | **28.4 s** / 596M nodes |
+| **One ply at a time** (1 ply at 18, 2 at 21, 3 at 24) | **34.8 s** / 622M nodes | **28.4 s** / 596M nodes |
 
-This table was measured on KUROOBI before the ordering eval was switched to the current
-network.
-
-Nodes go up, but the deeper the problem, the more it wins on time. Where the steps fall
-depends on how heavy the eval is, so they are measured again whenever the eval changes. With
-the current network it is 1 ply from 20 empties and 2 plies from 29.
+Nodes go up, but deeper problems get faster. Where the steps fall depends on the eval's cost; today it is 1 ply from 20 empties and 2 from 29.
 
 ### Static ordering
 
-At 13 empties and below, the eval is not called; moves are scored from the board alone. The
-terms are not blended: the weights are close to lexicographic, so **a lower term only matters
-when the terms above it tie**.
+At 13 empties and below, the eval is not called; moves are scored from the board alone. **A lower term only matters when the terms above it tie.**
 
 | Rank | Term | Weight |
 | --- | --- | ---: |
@@ -269,10 +217,8 @@ when the terms above it tie**.
 | 3 | Whether the move is in an odd quadrant | 256 |
 | 4 | Square value | 0–18 |
 
-It looks **only at the mover's discs and the opponent's replies**. Compared with taking the
-difference between both sides, scoring a move is lighter and the node count also drops.
-Potential mobility is not used in this band; it does not shrink the tree enough to pay for
-the scoring.
+- It looks **only at the mover's discs and the opponent's replies**: lighter than taking the difference of both sides, and fewer nodes
+- No potential mobility: the tree does not shrink enough to pay for the scoring
 
 ## What helped most
 
@@ -280,33 +226,19 @@ the scoring.
   caption="Node reduction per endgame change"
   unit="%"
   rows={[
-    ['ETC', 22],
+    ['ETC', 23],
     ['Potential mobility and per-lookahead weights', 9],
     ['Parity (shallow)', 7],
-    ['Lone empties first', 6.4],
+    ['Lone empties and corners first', 6.4],
   ]}
 />
 
-| Change | Effect |
-| --- | --- |
-| ETC (when added at 8 or more empties) | **Nodes −22%** (FFO 40–45, 717M → 552M, 50.5 → 38.1 s) |
-| Potential mobility and per-lookahead reply weights | Nodes −9.0% (FFO 33–51) |
-| Parity order (5–6 empties) | Nodes −7% (FFO 40–45) |
-| Lone empties first (4–6 empties) | Nodes −6.4% (FFO 40–49) |
-
-This table and the figure were each measured on KUROOBI at the time that change went in. The
-empties at which ordering, the transposition table and ETC apply differ from their current
-form, and the nodes do not include children touched by ordering or ETC. They were measured
-separately, so adding them up does not give today's value.
-
-The speed of the implementation (bitboards, transposition table) is in their own notes
-([bitboards](/en/notes/bitboard/), [transposition table](/en/notes/transposition-table/)).
+- ETC (at 8 or more empties): 717M → 552M nodes, 50.5 → 38.1 s on FFO 40–45. The others, top down: FFO 33–51, 40–45 (5–6 empties), 40–49 (4–6 empties)
+- Measured separately, before children touched by ordering or ETC were counted, so they do not add up to today's value
 
 ## The selective solve passes
 
-From 18 empties up, KUROOBI does not go straight to the exact search. It **first runs the
-search to the end of the game three times with pruning**. The goal is less to warm the tables
-than **the value that comes back**, which becomes the centre of the exact pass's window.
+From 18 empties up, **three pruned passes run first**. The aim is **the value that comes back**, which becomes the center of the exact pass's window.
 
 <FigFlow
   caption="Three pruned passes run before the exact pass"
@@ -322,190 +254,132 @@ than **the value that comes back**, which becomes the centre of the exact pass's
   ]}
 />
 
-- Each pass starts from a window of **±2** around the previous pass's value (rounded to even)
-  and widens if the value falls outside
-- With a cheap first pass, the next pass does not start on cold tables
-- Below 18 empties the exact search is fast enough that the run-up does not pay for itself
-- If time runs out before the exact pass finishes, KUROOBI plays the move of the last pass
-  (t = 3.6), if that pass finished
+- Each pass starts at **±2** around the previous value (rounded to even) and widens if it falls outside. The next pass starts on warm tables
+- Below 18 empties the run-up does not pay for itself
+- If the exact pass runs out of time, KUROOBI plays pass 3's move, if pass 3 finished
 
 ### Cut only on the high side
 
-The run-up's pruning applies **only to null windows at 13 or more empties, and only on the
-fail-high side**. If the 2-ply value reaches the following target, the node is taken to beat
-the window.
+The run-up prunes **only null windows at 13 or more empties, on the fail-high side**. If the 2-ply value reaches the target, the node is taken to beat the window.
 
 ```text
 target = α + max(0, t × empties / 16 × σ − mean)
 ```
 
-- **σ and the mean are fitted on the nodes the passes actually visit.** They are derived from
-  three things: the number of empties, its parity, and whether the node is expected to cut
-  ([ProbCut](/en/notes/probcut/#use-in-the-exact-solves-preliminary-search))
-- **The margin widens with the number of empties.** A wrong cut higher up is more likely to
-  reach the root
-- **A static value screens nodes before the 2-ply search.** Nodes far from the target skip
-  the 2-ply search
-- **The value comes from the endgame network at 20 empties and below, and from NNUE at 21 and
-  above**
+- **σ and the mean are fitted on the nodes the passes visit** — by empties, their parity, and whether the node is expected to cut
+  ([Selective search (ProbCut, MPC)](/en/notes/probcut/#use-in-the-exact-solves-run-up))
+- **The margin widens with the empties** — a wrong cut higher up reaches the root more often
+- **A static value screens first** — nodes far from the target skip the 2-ply search
+- **The eval is the endgame network at 20 empties and below, NNUE at 21 and above**
 
-The two-sided form is used by solves whose answer is the value itself (the empties just
-before the exact solve at a fixed level). With one side only, the value is off by 10–20%
-more at the same node count. That form checks both sides with a shallow NNUE search, and its
-first window is ±6
-([ProbCut](/en/notes/probcut/#reading-selectively-just-before-a-levels-exact-solve)). In the
-run-up, the exact pass checks the value at the end, so speed can come first.
+| | Run-up | Solve whose answer is the value |
+| --- | --- | --- |
+| Where | Before solves at 18 or more empties | At a fixed level, just before the unpruned solve ([Selective search (ProbCut, MPC)](/en/notes/probcut/#reading-selectively-just-before-a-levels-exact-solve)) |
+| Side cut | Fail high only | Both |
+| Why | The exact pass checks the value at the end, so speed comes first | One side alone is off by 10–20% more at the same node count |
+| Shallow search | 2 plies | A shallow NNUE search, first window ±6 |
 
 ### Dropping bounds after each pass
 
-After each pass, KUROOBI **downgrades the shared table's entries at 13 or more empties to
-"trust only the best move"** (it only advances the generation; the table is not rewritten).
-If the exact pass trusted an estimated bound, the value would break. If a careful pass
-trusted a rough pass's entries, it would only confirm the same errors.
-
-**Entries at 12 empties and below are kept as they are.** No pass prunes there, so their
-values are exact.
+After each pass, the shared table's **entries at 13 or more empties are downgraded to "trust only the best move"** (only the generation advances).
+Trusting estimated bounds would break the exact pass's value and make a careful pass only confirm the same errors.
+**Entries at 12 empties and below are never pruned, so they stay as they are.**
 
 ### The exact pass's window starts at ±1
 
-A wide window means that when the first move is not the best, its value is computed exactly
-too. On FFO 74, where the passes gave −28 and the true value was −30, the ways of opening the
-exact pass were compared.
+A wide window means that when the first move is not the best, its value is computed exactly too. When the value falls outside,
+the side it fell out of doubles, and the other end goes one past the returned value.
 
-| First window | Nodes |
-| --- | ---: |
-| [−34, −22] | 31.1 billion |
-| [−32, −20] | 16.8 billion |
-| **Value ±1** | **10.4 billion** |
-
-This table was measured on KUROOBI before the run-up passes, move ordering and the
-transposition table took their current form.
-
-When the value falls outside, the side it fell out of is widened by doubling. The other end
-is put one past the returned value.
+<FigBars
+  caption="The exact pass's first window and its nodes (FFO 74, passes gave −28, true value −30)"
+  unit=" billion"
+  rows={[
+    ['[−34, −22]', 31.1],
+    ['[−32, −20]', 16.8],
+    ['Value ±1', 10.4],
+  ]}
+/>
 
 ## Splitting across threads
 
-All threads read and write the shared table **without locks**. An entry's two board words are
-written XORed with the value word, so an entry read halfway between two writes matches no
-board and is treated as a miss. Compared with taking a spin lock per entry, nodes per second
-on FFO 40–59 with 8 threads rose by 2.2%, and the 1-thread node count did not change (release
-build without PGO, 4 runs alternated). Details are in
-[transposition table](/en/notes/transposition-table/).
+**The shared table is read and written without locks.** An entry's two board words are XORed with the value word, so an entry
+read mid-write matches no board and is a miss. Against 4096 spin locks, nodes per second rose 2.2% (FFO 40–59, 8 threads)
+with the same node count ([Transposition table](/en/notes/transposition-table/)).
 
-**Small solves use every thread too.** Nodes are normally split from 16 empties, but in
-solves around 20 empties the tree above that is small, and 8 threads were only 1.5–4 times as
-fast as 1. So **when there are idle threads, KUROOBI splits down to 13 empties.** In large
-solves there are hardly ever idle threads, so they run as before.
+**Small solves use every thread too.** Around 20 empties the tree above the usual split point of 16 empties is small,
+and 8 threads were only 1.5–4 times as fast as 1. Three things changed:
 
-| | Before | After |
+- **With idle threads, split down to 13 empties**
+- With three or more idle, a cut node no longer reads its second move alone first
+- The first estimate, computed on one thread, looks 2 plies ahead instead of 6
+
+| 8 threads | Before | After |
 | --- | ---: | ---: |
-| FFO 20–39, 8 threads | 0.397 s | **0.335 s** (−16%) |
-| FFO 40–59, 8 threads | 25.9 s | 26.0 s |
+| FFO 20–39 | 0.397 s | **0.335 s** (−16%; −12% from the split floor alone) |
+| FFO 40–59 | 25.9 s | 26.0 s |
 
-Values from a release build without PGO. How nodes are split is in
-[parallel search](/en/notes/parallel-search/).
+Large solves have no idle threads, so nothing changes there ([Parallel search](/en/notes/parallel-search/)).
 
 ## Checking under game conditions
 
-Benchmark time alone does not tell you how strong an engine plays. Engines with the same
-setup, reading the midgame at a fixed depth and switching to an exact solve at N empties,
-are played against each other.
-
-**Once both sides have entered the exact solve, the result is decided**, so the side running
-the match only needs to call the solver once to get the final disc difference. There is no
-need to play the game out.
+Engines with the same setup, reading the midgame at a fixed depth and solving from N empties, play each other.
+**Once both are in the solve the result is decided**, so one call to the solver gives the final disc difference.
 
 ## Solving move after move in a game
 
-Benchmarks solve each problem independently. Games are different: **once the solve starts,
-KUROOBI solves every move until the end of the game.** Solving in a row showed two things.
+In a game, **once the solve starts, every move is solved to the end.** Two things differ from one-problem benchmarks.
 
 ### Not clearing the table every time
 
-The subtree read on the previous move contains most of the next move's tree. Clearing the
-whole transposition table for each solve means reading it all again from zero each time.
-The clearing itself also took 2.5 ms every time, even at 1 empty.
+The previous move's tree holds most of the next one. Clearing means reading it again, and clearing alone took 2.5 ms even at 1 empty.
+**The generation advances instead.**
 
-Instead of clearing, KUROOBI **only advances the generation**. Among older-generation entries,
-those at 13 or more empties are used only as best-move hints, never as bounds. Entries at 12
-empties and below, and the small per-thread tables, are exact values whichever search wrote
-them, so they are used as they are.
+| Older-generation entry | Use |
+| --- | --- |
+| Shared table, 13 or more empties | Best-move hint only, never a bound |
+| 12 empties and below, small per-thread tables | Exact whichever search wrote them, so used as they are |
 
-Results for playing 40 games from 22 empties to the end:
+<FigBars
+  caption="Total time for 40 games from 22 empties to the end"
+  series={['Clear every time', 'Carry over']}
+  unit=" s"
+  rows={[
+    ['1 thread', 30.6, 11.7],
+    ['4 threads', 15.2, 5.4],
+  ]}
+/>
 
-| Threads | Clear every time | Carry over |
-| ---: | ---: | ---: |
-| 1 | 30.6 s | **11.7 s** |
-| 4 | 15.2 s | **5.4 s** |
-
-This table and the 2.5 ms above were measured on KUROOBI before move ordering and the
-transposition table took their current form.
-
-All 875 moves were checked to give the same exact value as clearing every time. The table is
-really cleared only when the game changes, after a solve is cut off midway, just before the
-generation number wraps around, and when measuring speed.
+All 875 moves gave the same exact values. The table is cleared only when the game changes, after a solve is cut off, just before the generation number wraps, and when measuring speed.
 
 ### Reopening the window one below the known value
 
-An exact solve without the run-up (below 18 empties, for example) first checks win or loss
-with a `[−1, 1]` window, then reopens the window from the returned value to get the exact
-value. The **lower end of the reopened window** is put one below the returned value, not
-exactly at it.
+A solve without the run-up (below 18 empties, for example) first checks win or loss with `[−1, 1]`, then reopens the window
+from the returned value. **The reopened window's lower end goes one below the returned value.**
 
-| Lower end | What happens |
-| --- | --- |
-| Exactly the returned value | A move that only failed low without reaching that value can look as if it "reached the value" and stay as the best move |
-| **One below** | A move that does not reach it always returns below the lower end, so the two can be told apart |
+| Lower end | What happens | Best move chosen (same game replayed) |
+| --- | --- | --- |
+| Exactly the returned value | A move that only failed low can look as if it "reached" the value and stay as the best move | 0 / 4 |
+| **One below** | A move that does not reach it always returns below the lower end, so they can be told apart | **4 / 4** |
 
-The difference shows only when the returned value was already exact. The result has **the
-right value but the wrong move**, so a check that compares values cannot tell them apart.
-Which move is tried first depends on what the transposition table holds, so the result
-changes with whether the engine pondered.
-
-Results for replaying the same game with the same table:
-
-| Lower end | Best move chosen |
-| --- | --- |
-| Exactly the returned value | 0 / 4 |
-| One below | **4 / 4** |
-
-This table was measured on KUROOBI before move ordering and the transposition table took
-their current form.
-
-In the exact pass after the run-up too, the window reopened after a fail high starts one
-below. It is checked the same way as in [parallel search](/en/notes/parallel-search/): play
-the returned move and see that the value does not change.
-
-When the returned value is −64, KUROOBI stops there without reopening. There is nothing below
-it, so it is already exact. `[−64, −64]` is an empty window, and searching it just returns
-whatever value the table held.
+- It shows only when the returned value was already exact. **Right value, wrong move**, so a value check cannot see it. It depends on the table, so it changes with pondering
+- After the run-up, the exact pass also reopens one below after a fail high. Checked by playing the returned move and seeing the value hold ([Parallel search](/en/notes/parallel-search/))
+- If −64 comes back, stop without reopening. `[−64, −64]` is an empty window and returns whatever the table held
 
 ## Guidelines for building one
 
-- **Split paths by the number of empties.** Nodes are extremely skewed, so lightening the
-  shallow side helps most
-- **Keep the shallow tables small and per thread.** Take latency over hit rate
-- **The stable-disc cut is decided by its trigger.** Choosing a condition that holds in a
-  null window matters more than the approximation's accuracy
-- **Build a small eval just for ordering.** It is called once per child, so the cost of one
-  call decides how deep the lookahead can go
-- **Deepen the ordering lookahead one ply at a time.** Stepping by even depths makes each
-  step too heavy
-- **Guess the value with pruning before the exact search.** If the window's centre is right,
-  the exact pass gets by with a narrow window
-- **Do not pass bounds from pruning to the exact pass.** Pass only the best move
-- **In a game, advance the generation instead of clearing the table.** Reuse the previous
-  move's tree for the next
-- **Use the node count as a control.** The values are exact, so implementation
-  improvements and search improvements can be separated every time. Time makes the final
-  call
+- **Split paths by the number of empties and lighten the shallow side**, with small per-thread tables
+- **For the stable-disc cut, choose a trigger that holds in a null window**
+- **Build a small eval just for ordering, and deepen its lookahead one ply at a time**
+- **Guess the value with pruning before the exact search.** Pass on the value and the best move, never the bounds
+- **In a game, advance the generation instead of clearing the table**
+- **Tell changes apart by node count; let time make the final call**
 
 ## Related
 
-- [Selective search (ProbCut)](/en/notes/probcut/) — the run-up's pruning and how σ is measured
-- [Move ordering](/en/notes/move-ordering/) — ordering in the midgame
+- [Selective search (ProbCut, MPC)](/en/notes/probcut/) — the run-up's pruning and how σ is measured
+- [Search and move ordering](/en/notes/move-ordering/) — ordering in the midgame
 - [Transposition table](/en/notes/transposition-table/) — entry layout and replacement
 - [Parallel search](/en/notes/parallel-search/) — how the work is split, and correctness in parallel
-- [Bitboards](/en/notes/bitboard/) — move generation and stable discs
+- [Bitboards and move generation](/en/notes/bitboard/) — move generation and flipping
+- [Using properties unique to Reversi](/en/notes/reversi-properties/) — how stable discs are found
 - [Running in the browser (wasm)](/en/notes/wasm/) — the browser build's ordering network

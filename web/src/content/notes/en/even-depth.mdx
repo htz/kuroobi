@@ -1,6 +1,6 @@
 ---
 title: Aligning the parity of search depth
-summary: How the midgame search keeps the number of empty squares at the leaves it evaluates always even. The three settings that align it, and how that affects the eval cache, the transposition table, window stability and the depth reached, following KUROOBI's measurements.
+summary: How the midgame search keeps the number of empty squares at the leaves it evaluates always even. The three settings that align it, and what it does for the eval cache, the transposition table, window stability and the depth reached.
 date: 2026-12-02
 tags: [search]
 ---
@@ -9,32 +9,22 @@ import { FigBars } from '../../../components/notes/FigBars';
 import { FigColumns, FigLines } from '../../../components/notes/FigAxis';
 import { FigLanes } from '../../../components/notes/FigLanes';
 
-In reversi, an evaluation function's values **shift systematically depending on whether
-the search depth is even or odd.** The side that moved last tends to look better. If the
-number of empties in the positions evaluated at the leaves is kept all even or all odd,
-this shift no longer mixes into the values. On top of that, the results of earlier
-searches can be reused as they are.
-
-This note covers **what to set to align the parity, what it affects, and how to check it**.
+An eval's values **shift systematically with the parity of the search depth** (the side that moved last
+tends to look better). Aligning the parity of the leaves' empties keeps that shift out of the values, and
+lets earlier searches' results be reused as they are.
 
 ## Measurement conditions
 
-The midgame search (iterative deepening + alpha-beta + transposition table + ProbCut) with an
-NNUE eval. Measured on an Apple Silicon Mac (8 performance cores, 2 efficiency cores) with 8
-threads, in self-play games with 1 minute on the clock.
-
-Two searches are compared.
+The midgame search (iterative deepening + alpha-beta + transposition table + ProbCut) with an NNUE eval.
+Apple Silicon (8 performance cores, 2 efficiency cores), 8 threads, self-play games with 1 minute on the clock.
 
 | | Search with aligned parity | Search with mixed parity |
 | --- | ---: | ---: |
 | Share of leaf evals with an even number of empties | 99.9% | 52.3% |
 
-The numbers change with the environment, but the ratio between the two should be a useful guide.
-
 ## The three settings that decide parity
 
-The empties at a leaf are "empties at the root − search depth". To fix its parity, align all
-three places in the search where depth is decided.
+A leaf's empties are "empties at the root − search depth". Align all three places where depth is decided.
 
 | Setting | How to align it | Role |
 | --- | --- | --- |
@@ -42,7 +32,7 @@ three places in the search where depth is decided.
 | Depth step between iterations | 2 at a time | Keeps the next iteration's leaves at the same parity |
 | Depth of ProbCut's shallow search | Always an even difference from the original depth | Keeps the shallow search's leaves at the same parity |
 
-With E empties at the root and a search depth d (same parity as E), the leaves have these empties.
+With E empties at the root and a search depth d (same parity as E):
 
 | Search | Depth | Empties at the leaf |
 | --- | --- | --- |
@@ -50,43 +40,42 @@ With E empties at the root and a search depth d (same parity as E), the leaves h
 | Next iteration | d + 2 | E − d − 2 (even) |
 | ProbCut's shallow search | d − 2k | E − d + 2k (even) |
 
-When few empties remain, KUROOBI stops stepping by 2 and jumps to the depth that reads to the
-end. The leaves then have 0 empties, which is still even.
-
-**Changing only one place does not mix the parity.** If only the starting depth is fixed (say
-6), the leaves within one search keep the same parity; it only swaps between even and odd for
-Black and White to move. To compare against mixed parity, change all three places, count the
-leaves to confirm they are half and half, and then compare.
-
-When child positions are evaluated for move ordering, only the children of nodes with an even
-remaining depth have the opposite parity. These are not leaf evals, and they are few (0.26% of
-all evals).
+- When few empties remain it jumps to the depth that reads to the end (the leaves have 0 empties, still even)
+- **Changing one place alone does not mix the parity** (fixing only the starting depth just swaps it between
+  Black and White to move). To compare, change all three and **count the leaves to confirm half and half**
+- Only the children evaluated for move ordering can have the other parity (0.26% of all evals)
 
 ## Where it helps
 
 ### Eval cache
 
 <FigBars
-  caption="Hit rate of the eval cache"
+  caption="Eval cache hit rate"
   rows={[
-    ['Aligned parity', 32.1],
-    ['Mixed parity', 24.0],
+    ['Search with aligned parity', 32.1],
+    ['Search with mixed parity', 24.0],
   ]}
   unit="%"
   digits={1}
 />
 
-When leaves gather at one parity, positions evaluated in the previous iteration or in a shallow
-search show up again as leaves in the next search. With mixed parity, the searches that reuse
-each parity's evals are halved.
-
-It does not drop to half because some hits do not depend on parity, such as transpositions
-within the same iteration (reaching the same position by another move order).
+Positions evaluated by the previous iteration or a shallow search show up as leaves again in the next search
+(mixed parity does not halve it because some hits, like transpositions, ignore parity).
 
 ### Transposition table — it is the shallow search that benefits
 
 <FigBars
-  caption="Share of transposition-table probes that cut. The difference is in the shallow search"
+  caption="Share of transposition-table lookups where the stored depth was enough"
+  series={['Mixed parity', 'Aligned parity']}
+  rows={[
+    ['Main search', 2.2, 2.0],
+    ['ProbCut’s shallow search', 18.2, 25.9],
+  ]}
+  unit="%"
+/>
+
+<FigBars
+  caption="Share of transposition-table lookups that cut off. The difference is in the shallow search"
   series={['Mixed parity', 'Aligned parity']}
   rows={[
     ['Main search', 2.04, 1.89],
@@ -95,46 +84,24 @@ within the same iteration (reaching the same position by another move order).
   unit="%"
 />
 
-| Probe kind | | Depth sufficient | Cut |
-| --- | --- | ---: | ---: |
-| Main search | Aligned | 2.0% | 1.89% |
-| Main search | Mixed | 2.2% | 2.04% |
-| ProbCut's shallow search | Aligned | 25.9% | **16.1%** |
-| ProbCut's shallow search | Mixed | 18.2% | 10.5% |
-
-The shares are per probe.
-
-The main search shows no difference. A table value can be used whatever its parity, as long as
-the stored remaining depth is at least the depth needed.
-
-The difference is in the shallow search. Its depth has the same parity as the previous
-iteration's remaining depth, so the previous iteration's value cuts exactly. Most table probes
-(85% in this measurement) come from the shallow search, so the difference here carries over to
-the whole.
+- **The main search shows no difference.** A stored value with enough depth is usable whatever the parity
+- **The shallow search has the same parity as the previous iteration's remaining depth**, so it cuts off
+  exactly. 85% of lookups are from the shallow search, so it shows in the total
 
 ### A steadier window
 
 <FigBars
-  caption="Share of root searches re-read after missing the window"
+  caption="Share of root searches re-searched after missing the window"
   rows={[
-    ['Aligned parity', 1.1],
-    ['Mixed parity', 3.0],
+    { label: 'Search with aligned parity', values: 1.1, text: '1.1% (of 1,914)' },
+    { label: 'Search with mixed parity', values: 3.0, text: '3.0% (of 3,221)' },
   ]}
-  unit="%"
-  digits={1}
 />
 
-| | Root searches | Share re-read after missing the window |
-| --- | ---: | ---: |
-| Aligned | 1,914 | **1.1%** |
-| Mixed | 3,221 | 3.0% |
-
-With mixed parity, the value swings between the even and odd series from iteration to
-iteration, so the window predicted from the previous value is missed more often.
+With mixed parity, values swing between the even and odd series from iteration to iteration, and the
+expected window misses.
 
 ### Deeper in the same time
-
-Together, the three above show up in the depth reached in the same time.
 
 <FigLines
   caption="Depth at which the midgame search finished, by band of empties at the root"
@@ -149,20 +116,16 @@ Together, the three above show up in the depth reached in the same time.
   digits={1}
 />
 
-| Empties | | Midgame search depth | Share that reached the read to the end | Time used |
+| Empties | | Midgame search depth | Share that reached the exact solve | Time used |
 | --- | --- | ---: | ---: | ---: |
 | 44–39 | Aligned | **32.8** | 17% | 5.88 s |
 | 44–39 | Mixed | 30.9 | 17% | 5.75 s |
 | 38–33 | Aligned | **26.0** | **72%** | 3.83 s |
 | 38–33 | Mixed | 23.1 | 61% | 4.05 s |
 
-In about the same time it reads about 2 plies deeper, and with 38–33 empties about 3 plies
-deeper in less time.
+About 2 plies deeper in about the same time, and with 38–33 empties about 3 plies deeper in less time.
 
 ## Deepen iterations by 2
-
-Iterative deepening usually steps by 1. The previous iteration provides the ordering and the
-expected window for the next.
 
 <FigLanes
   caption="Stepping by 1 swaps the leaves' parity every iteration; stepping by 2 lets the previous iteration be reused as it is"
@@ -180,25 +143,18 @@ expected window for the next.
   ]}
 />
 
-With aligned parity, **the iteration two back is a better guide** than the previous one.
+With aligned parity, **the iteration two back is the better guide.**
 
-- Its values are in the same parity series, so as the expected window it hits more often than
-  the previous one (whose values are systematically shifted)
-- The parity of the leaves and the shallow search matches, so the eval cache and the
-  transposition table can be used as they are
-- One iteration's worth of computation in between is saved
+- Its values are in the same series, so as the expected window it hits more often than the previous one
+- The eval cache and the transposition table can be used as they are
+- One iteration's computation in between is saved
 
-Stepping by 2 pays off in combination with aligned parity. Stepping by 2 in a search with mixed
-parity does not give the same effect.
-
-Each iteration gets larger, so throwing one away midway on a timeout costs more. Consider it
-together with how the clock cuts the search off ([Spending the clock](/en/notes/time-control/)).
+Stepping by 2 with mixed parity does not help. Each iteration is larger, so throwing one away midway costs
+more ([Spending the clock](/en/notes/time-control/)).
 
 ## Effect on training the eval
 
-With aligned parity, the evaluation function is called almost only on positions with an even
-number of empties. In games with 1 minute on the clock, the leaves' empties were spread over the
-even numbers 4–38, with 14 the most common and 12–18 making up about half.
+The eval is called almost only on positions with even empties (4–38 empties, 12–18 about half, 36 and 38 only a tiny share).
 
 <FigColumns
   caption="Empty squares of the positions evaluated at the leaves (1 minute on the clock). 14 is the most common"
@@ -210,24 +166,19 @@ even numbers 4–38, with 14 the most common and 12–18 making up about half.
   digits={1}
 />
 
-It is at these even-empties stages that the eval's accuracy directly affects playing strength.
+The eval's accuracy at these even stages is what affects playing strength directly.
 
-## Guidelines
+## Guidelines for building one
 
-- **Align the leaves' parity in three places.** Starting depth, depth step between iterations,
-  and the depth difference to the shallow search
-- **Deepen iterations by 2.** With aligned parity, the iteration in between is no use as a guide
-  either
-- **In experiments that change parity, count the leaves.** A comparison that does not hit the
-  intended share means nothing
-- **Look at the effect separately in the eval cache, the shallow search's transposition table,
-  and window stability.** Looking only at the main search's transposition table, there seems to
-  be no difference
+- **Align the leaves' parity in three places** (starting depth, depth step, difference to the shallow search)
+- **Deepen iterations by 2**
+- **In experiments that change parity, count the leaves**
+- **Look at the effect separately in the eval cache, the shallow search's transposition table and window stability.** The main search's transposition table alone shows no difference
 
 ## Related
 
 - [Selective search (ProbCut, MPC)](/en/notes/probcut/) — shallow search depth and σ
-- [Midgame search](/en/notes/midgame-search/) — keeping the parity of reduced depths
+- [Making the midgame search stronger](/en/notes/midgame-search/) — keeping the parity of reduced depths
 - [Transposition table](/en/notes/transposition-table/) — bound pairs and how depth is handled
 - [Spending the clock](/en/notes/time-control/) — where to cut iterations off
 - [Exact endgame solving](/en/notes/endgame-solve/) — the ordering lookahead, and steps that use the parity of empties

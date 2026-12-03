@@ -60,7 +60,7 @@ export function niceTicks(lo: number, hi: number, fromZero: boolean): number[] {
   const p = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => span / s <= 5) ?? 10 * p;
   const a = Math.floor(lo / step) * step;
-  const b = Math.ceil(hi / step) * step;
+  const b = Math.max(Math.ceil(hi / step) * step, a + step);
   const out: number[] = [];
   for (let v = a; v <= b + step / 1e6; v += step) out.push(Number(v.toFixed(10)));
   return out;

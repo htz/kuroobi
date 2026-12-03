@@ -1,32 +1,20 @@
 ---
 title: Pondering
-summary: While the opponent thinks, read the position on the opponent's turn ahead with the same search used in games, and fill the transposition table. Following KUROOBI's implementation, this note covers a comparison of what to read ahead, an implementation that calls the game search as it is, how to stop it and test the stop, and how to measure it with a clock and at fixed depth, with the results.
+summary: While the opponent thinks, read the position on the opponent's turn with the same search used in games, and fill the transposition table. Following KUROOBI's implementation, this note covers the choice of method, the implementation and how to stop it, and how it was measured, with the results.
 date: 2026-12-02
 tags: [search]
 ---
 
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigBars } from '../../../components/notes/FigBars';
+import { FigLanes, FigSequence } from '../../../components/notes/FigLanes';
 
-During a game, while the opponent is thinking, our CPU is idle. Pondering uses that time to
-**read ahead from the position on the opponent's turn and fill the transposition table**.
-When the opponent's move arrives, the search on our own turn can pick up whatever was read
-from the table. It does not use our own clock, so whatever is picked up is pure gain.
+Pondering means **reading the position on the opponent's turn while they think, and filling
+the transposition table.** The search on our own turn picks up whatever was read from the
+table, and our own clock does not run.
 
 KUROOBI **reads the position on the opponent's turn itself, with the game search.** It is
-used in games with a clock. The results are as follows.
-
-| What was looked at | Conditions | Result |
-| --- | --- | --- |
-| Time available for reading ahead | 10 pairs of 1-minute games | **+10%** of our own thinking time |
-| Depth reached by the reply | 20 s clock, 4 s of reading ahead, 12 positions with 42–49 empties | Same on 10 positions, **+2 and +6 plies** on 2 |
-| Disc difference | Two runs of 10 pairs of 1-minute games | **±0 and −2** (no visible difference) |
-
-This table was measured on KUROOBI before the way parallel search splits work and the solve
-took their current form.
-
-Below are how the method was chosen, the implementation and how it was measured, in that
-order.
+used in games with a clock.
 
 <FigFlow
   caption="One round of pondering: the search on our turn starts from the table filled on the opponent's turn"
@@ -35,48 +23,47 @@ order.
     { n: 'Our move', id: 'mine' },
     { n: 'Read the position on the opponent’s turn with the game search', sub: 'fills the transposition table', role: 'main' },
     { n: 'The opponent’s move arrives' },
-    { n: 'Stop reading ahead', sub: 'the unfinished iteration is thrown away' },
-    { n: 'Search on our turn', sub: 'starts from the same transposition table', back: { to: 'mine' } },
+    { n: 'Stop reading ahead', sub: 'the unfinished pass is thrown away' },
+    { n: 'Search on our turn', sub: 'starts from the same table', back: { to: 'mine' } },
   ]}
 />
 
-## Measurement conditions
+| What was looked at | Conditions | Result |
+| --- | --- | --- |
+| Time available for reading ahead | 10 pairs of 1-minute games | **+10%** of our own thinking time |
+| Depth reached by the reply | 20 s clock, 4 s of reading ahead, 12 positions with 42–49 empties | Same on 10 positions, **+2 and +6 plies** on 2 |
+| Disc difference | Two runs of 10 pairs of 1-minute games | **±0 and −2** (no visible difference) |
 
-All measurements are on an Apple Silicon Mac (8 performance cores, 2 efficiency cores).
-Threads, clocks and game counts are given with each table. Games with a clock pit the side
-that reads ahead against the same build with only reading ahead turned off, with the same
-transposition table size, and compare pairs of 2 games with colors swapped.
+Measurements are on an Apple Silicon Mac (8 performance and 2 efficiency cores). Games with a
+clock pit the side that reads ahead against the same build with only reading ahead turned off,
+with equal transposition tables, in pairs of two games with colors swapped. **Every number
+was measured on KUROOBI before it took its current form** (the table above: before the way
+parallel search splits work and the solve changed).
 
 ## Choosing the method
 
-"Reading ahead" splits into different designs depending on what is read.
-
-| Method | Content |
+| Method | What it does |
 | --- | --- |
-| (1) One predicted move | Get the opponent's best move from the transposition table, and read only past it, deep |
-| (2) All legal moves | Split the time evenly over all the opponent's legal moves and read each shallow |
-| (3) Deepen the current position | Do not advance the position; read the position on the opponent's turn itself, deep |
-| (4) Mixed | Half to the predicted move, the rest spread over the top few moves |
+| (1) One predicted move | Get the opponent's best move from the transposition table and read only past it, deeply |
+| (2) All legal moves | Split the time evenly over all the opponent's legal moves and read each shallowly |
+| (3) Deepen the current position | Do not advance; read the position on the opponent's turn itself, deeply |
+| (4) Mixed | Half to the predicted move, the rest to the next few best |
 
-KUROOBI takes **(3)**.
-
-Othello branches 8–13 ways in the midgame. That is narrower than chess's 30–35, so even (2)'s
-"1/N per move" looked as if it could be practical.
+KUROOBI uses **(3)**. Reversi branches 8–13 ways in the midgame (chess 30–35), so (2) looked
+workable too.
 
 ### Comparing the 3 that advance a move
 
-(1), (2) and (4) have in common that they read past the opponent's move. In games with a
-clock, we compared how deep each read in the same time. The side reading ahead played the
-side that does not in the same game, and we looked at the difference in depth reached by the
-side reading ahead. The control is a game in which neither side reads ahead. (1) is the
-value from before the deadline was passed the way described later.
+The side that reads ahead played the side that does not in games with a clock, and we
+compared how much deeper it got in the same time. The control is a game where neither reads
+ahead.
 
 <FigBars
-  caption="Difference in depth reached per method (6 games). The band is the control's spread of ±0.2 plies, and only (1) goes well beyond it"
+  caption="Difference in depth reached, by method (6 games). The band is the control's spread of ±0.2 plies; only (1) is far outside it"
   unit=" plies"
   digits={2}
   band={0.2}
-  bandLabel="Noise ±0.2"
+  bandLabel="noise ±0.2 plies"
   rows={[
     ['(1) One predicted move', 1.57],
     ['(2) All legal moves', -0.18],
@@ -90,81 +77,54 @@ value from before the deadline was passed the way described later.
 | **(1) One predicted move** | **+1.57 plies** | **+1.77 plies** |
 | (2) All legal moves | −0.18 plies | −0.23 plies |
 | (4) Mixed | +0.18 plies | — |
-| Control (neither side reads ahead) | +0.20 plies | −0.17 plies |
+| Control (neither reads ahead) | +0.20 plies | −0.17 plies |
 
-This table was measured on KUROOBI before games with a clock were played with today's single
-search, on top of the midgame search of that time.
+Measured before games with a clock were played by one search, on the midgame search of the
+time. (1) is in its form before [passing the deadline in](#pass-the-deadline-and-the-stop-into-the-search).
 
-The control's spread is ±0.2 plies, and that is the noise of this measurement. **(1) is
-8 times that. (2) and (4) cannot be told apart from the noise.**
+**(1) is 8 times the noise; (2) and (4) cannot be told from it.**
 
 ### Why (2) does not work
 
-**Shallow transposition table entries are no use to a deep search.**
-
-Split the time evenly over 11 moves, and each move only reaches 4–6 plies. The real
-search reads to around 17, so entries at that depth cannot prune anything and only take up
-slots in the table.
-
-For the same reason, KUROOBI's analysis (a feature that reads every move of a position deep,
-one after another) clears the transposition table after each candidate move and at the end,
-and does not hand the shallow entries the analysis added on to the game search.
-
-**Only entries that reached the same depth as the real search help.** (2) and (4), whose gain
-could not be measured, are not used.
+**Shallow transposition table entries do not help a deep search.** Split over 11 moves, each
+gets only 4–6 plies, while the real search reads about 17, so those entries prune nothing and
+only take up slots. For the same reason, analysis (reading every move of a position deeply in
+turn) clears the table after each candidate and at the end.
 
 ### Why (3)
 
-(1) has two weaknesses.
+| | (1) One predicted move | (3) Deepen the current position |
+| --- | --- | --- |
+| When the prediction misses | What was read is wasted (it hits a little under 60%) | No line to miss |
+| When there is no predicted move (second player's first move, our last move came from the book) | Cannot start | Can start |
+| Entries left in the table | Only past the predicted move | Alpha-beta reads the promising replies exactly and the rest with a narrow window, so entries near the real depth remain past every reply |
 
-- **When it misses, what was read is wasted.** As the next section shows, a prediction is
-  available and right a little under 60% of the time
-- **It needs a predicted move.** On the first move as the second player, or when our previous
-  move came from the book, we did not search, so the table holds no reply for the opponent
-
-(3) just searches the position on the opponent's turn normally, so **it never reads the wrong
-line.** It needs no predicted move either.
-
-It also differs from splitting time evenly as in (2). An αβ search reads the promising replies
-exactly, and only shows that the other replies are "worse than that" with a narrow window at
-the same depth. So **entries close to the real search's depth tend to be left past every
-reply.**
-
-(3) runs on top of the search for games with a clock. That search is a single one from the
-opening up to just before the solve, with a single transposition table. The table filled on
-the opponent's turn is read as is on our next turn. Depth reached was not compared directly
-with (1).
+(3) runs on one search and one transposition table from the opening to just before the solve,
+and our next turn reads that table as it is. Depth reached was not compared directly with (1).
 
 ## Prediction accuracy
 
-The value of method (1) is decided by how often it predicts right. It was measured in self-play
-with midgame search at depth 8 and exact solve at 14.
+The value of (1) is set by its hit rate. In self-play at midgame depth 8 and solve 14, we
+measured a prediction that **only asks the transposition table about the position after our
+move** (the only prediction (1) can actually use).
 
-**The predicted move is not found by searching again.** We only query the transposition table
-for the position after our move. That is all (1) can do when it actually reads ahead, so
-measuring a better prediction than that would mean nothing.
-
-| Opponent | Prediction available | Right | Effective |
+| Opponent | Prediction available | Hit | Effective |
 | --- | ---: | ---: | ---: |
 | Same strength (14 games, 353 moves) | 82.7% | 70.2% | **58.1%** |
-| Much weaker opponent (12 games, 302 moves) | 83.4% | 63.9% | **53.3%** |
+| Much weaker (12 games, 302 moves) | 83.4% | 63.9% | **53.3%** |
 
-This table was measured on KUROOBI before games with a clock were played with today's single
-search.
+Measured before games with a clock were played by one search.
 
-- **It hardly depends on the opponent's strength.** Even a much weaker opponent lowers it by
-  only 4 points
-- **No prediction is available in the endgame.** The exact endgame solve uses a transposition
-  table separate from the midgame's, so no best move is left in the midgame table
+- **The opponent's strength matters little** (4 points lower against a much weaker one)
+- **No prediction in the endgame.** The solve uses a table separate from the midgame's, so the
+  best move is not left in the midgame table
 
 ## Implementation
 
 ### Call the game search as it is
 
-Reading ahead turns the time it is given into **a clock whose one-move budget equals that
-time**, and calls the same search as on our own turn. Iterative deepening and the steps that
-widen the ProbCut margin are the same as on our own turn
-([Time control](/en/notes/time-control/)).
+The given time is turned into **a clock whose per-move budget equals it**, and the same search
+as on our own turn is called ([Spending the clock](/en/notes/time-control/)).
 
 ```rust
 pub fn ponder(&mut self, b: &Board, span: Duration) -> u64 {
@@ -179,276 +139,226 @@ pub fn ponder(&mut self, b: &Board, span: Duration) -> u64 {
 }
 ```
 
-The time passed in (`span`) is **the opponent's remaining time**. That is the most the opponent
-can use, so there is no need to worry about it running out midway; it stops when the move
-arrives. The search's early stops (the best move is well ahead, or past half the budget the
-best move has not moved) work the same way, so it can also finish before the opponent's move.
-
-**Values the search carries from move to move are restored around reading ahead.** These are
-the ProbCut margin step (`step`) and "is this the game's first move" (`first_move`). Only the
-transposition table and history carry over.
-
-It does not use the book. A move returned from the book does not go through the search, so it
-leaves nothing in the table. Even when our previous move came from the book, reading ahead
-starts normally.
+- **`span` is the opponent's time left.** It is the most they can use, so it stops when their
+  move arrives. Early cutoffs (best move far ahead, best move unchanged past half the budget)
+  can also end it first
+- **Values carried from move to move are restored around it**: the ProbCut margin step
+  (`step`) and "is this the first move of the game" (`first_move`). Only the transposition
+  table and history carry over
+- Reading ahead that is the game's first search gets 1.2 times the budget under 40 discs (as
+  our first move does)
+- **No book lookups** (a book move does not go through the search and leaves nothing in the
+  table). It starts normally even after our own book move
+- **Not the analysis path.** It clears the table, against the point of handing results on to
+  the real search
+- No reading ahead when strength is set by level (fixed depth). Each run logs empties, threads,
+  seconds and nodes
 
 ### Pass the deadline and the stop into the search
 
-Writing the reading-ahead loop like this causes a problem.
+<FigLanes
+  caption="Where the deadline and the stop are checked. In an outer loop, one deep pass cannot be stopped"
+  legend={[['does not stop', 'bad'], ['returns at once', 'ok']]}
+  lanes={[
+    {
+      head: 'Checked in an outer loop',
+      steps: [
+        { n: 'Check the deadline, start the next depth' },
+        { n: 'A move arrives; the pass runs to its end', role: 'bad' },
+      ],
+    },
+    {
+      head: 'Checked inside the search',
+      steps: [
+        { n: 'Check deadline and stop every 1,024 nodes' },
+        { n: 'A move arrives; return the last pass', sub: '0–7 ms, the unfinished pass dropped', role: 'ok' },
+      ],
+    },
+  ]}
+/>
 
-```
-from depth 1 up:
-    if the deadline has passed, break
-    search at that depth
-```
+The 0–7 ms is with 2 threads and other work on every core. How the deadline is passed also
+shows in the measurements.
 
-**Once a deep iteration starts, it does not stop until that iteration ends.** Even when the
-opponent's move arrives, the search on our own turn cannot start.
-
-Use a function that keeps iterative deepening inside, throws away the iteration in which the
-deadline or the stop came, and returns up to the iteration before it. KUROOBI's search checks
-the deadline and the stop every 1,024 nodes. From raising the stop to reading ahead ending took
-**0–7 ms** (2 threads, with other work running on every core).
-
-How the deadline is passed also affects the measurements. Method (1) gained +1.57 plies
-in the loop form above and **+1.25 plies** with the deadline passed inside. The loop form
-used 2.8 times the nodes; what it read past the deadline had been added on top.
-
-### The analysis path cannot be used
-
-As written earlier, analysis clears the transposition table. That works against the purpose
-of pondering (**handing what was read to the real search**), so the game search is used.
-
-### When to read ahead
-
-- When strength is set by level (fixed depth), it does not read ahead
-- Each time reading ahead ends, it logs the empties, thread count, seconds and node count
+| Form of (1) | Depth difference |
+| --- | ---: |
+| Outer loop | +1.57 plies (2.8 times the nodes, reading past the deadline) |
+| Deadline passed in | **+1.25 plies** (control spread ±0.2 plies) |
 
 ### Run it on a separate thread in online games
 
-The engine runs on a thread of its own for each game, and the network loop hands it
-reading-ahead jobs (a position and a time) and **does not wait for the reply.** Run reading
-ahead inside the network loop, and receiving stops while it reads, so the opponent's move goes
-unnoticed. On a separate thread there is also no need to cut it into small slices taken in
-turns.
+The engine runs on its own thread per game, and the network loop **hands it work without
+waiting for a reply.** Reading ahead inside the loop would stop receiving, and the opponent's
+move would go unnoticed.
 
-In games played as two boards at once, the search on our turn runs one board at a time on all
-threads. Threads are free **only when every board is on the opponent's turn**. Then the boards
-waiting on the opponent share the threads to read ahead (with 8 threads and 2 boards, 4 each).
-As soon as even one board is on our turn, everything is stopped before the search is handed
-off.
+<FigSequence
+  caption="The network loop only hands over the reading ahead and keeps receiving"
+  who={['Server', 'Network loop', 'Engine thread']}
+  steps={[
+    { from: 1, to: 2, text: 'Read ahead (position, time)' },
+    { self: 2, text: 'Reading ahead' },
+    { from: 0, to: 1, text: 'Opponent’s move' },
+    { from: 1, to: 2, text: 'Stop' },
+    { from: 1, to: 2, text: 'Search on our turn' },
+  ]}
+/>
 
-With a separate engine and thread for each board, it reads ahead when that board is on the
-opponent's turn.
+| Kind of game | When to read ahead | Threads |
+| --- | --- | --- |
+| Two boards at once (one engine) | **Every board is on the opponent's turn** | Shared among the waiting boards (4 each for 2 boards on 8 threads). As soon as one board is our turn, stop them all before handing over the search. The search on our turn runs one board at a time on all threads |
+| A separate engine per game | That game is on the opponent's turn | That game's threads |
 
 ### Keep a stop from reaching another job
 
-A stop only raises a flag shared with the engine; it does not wait for completion. As is,
-two things can happen.
+A stop only raises a shared flag and does not wait for completion. Left as is, two things can
+happen, **with nothing visible from outside.**
 
-- **The stop lands late**: a stop meant for the previous reading ahead stops the search started
-  next right after it begins
-- **The stop is lost**: lowering the flag for the next search leaves the reading ahead still
-  running unstopped, and the search on our turn waits behind it
+| Failure | What happens |
+| --- | --- |
+| A stop takes effect late | A stop meant for the previous reading ahead stops the next search right after it starts |
+| A stop is lost | Lowering the flag for the next search leaves the reading ahead running, and the search on our turn waits behind it |
 
-From the outside, both look as if nothing happened. KUROOBI prevents them with these 4 rules.
-
-1. **Reading ahead never lowers the flag itself.** If it is raised before it starts, it ends
-   right there
-2. **The flag is lowered only after the engine's thread has finished reading ahead**
-3. The side handing off the search for a move only raises the stop if that engine is reading
-   ahead, and **does not lower the flag**
-4. A reading-ahead job with work queued behind it is **thrown away without starting**. The stop
-   meant to end it may already have been used up by the reading ahead before it
+1. **Reading ahead never lowers the flag itself.** If it is up before it starts, it ends at once
+2. **The flag is lowered only after the engine thread has finished reading ahead**
+3. The side handing over a move search only raises the stop if the engine is reading ahead,
+   and **does not lower it**
+4. Reading ahead with work queued behind it is **dropped without starting** (the stop meant to
+   end it may have been used up by the one before)
 
 ### Check that a stopped reading ahead does not pollute the table
 
-Reading ahead is almost always stopped midway. **If a stopped search leaves a wrong value in
-the table, our next move reads it.**
+Reading ahead is nearly always stopped midway, and **if it leaves a wrong value, our next move
+reads it.** The test uses a zero evaluation with no ProbCut (no σ), so full-depth passes are
+exact, and checks the reply after the stop against the solve.
 
-The test uses a zero eval under which ProbCut does not work (no σ). Then the full-depth
-iterations give exact values, and the reply's values after a stop can be checked against an
-exact solve. It covers 2 points.
+- **A fresh table for each stopping point** (with the same table, a later reading ahead
+  overwrites the error)
+- **Check every full-depth pass of the reply** (the last one alone does not read entries
+  written with a narrower window)
 
-- **Use a fresh table for each stop position.** Continue with the same table, and a later
-  reading ahead runs to the end and overwrites the error
-- **Check every full-depth iteration of the reply.** With only the last iteration, entries
-  written with a narrower margin than that are not read, and the error is missed
-
-Put in on purpose a search that writes 0 when cut off, and this test fails on both 1 and 4
-threads.
+Deliberately writing 0 on a cut-off search makes the test fail on 1 thread and on 4.
 
 ### No reading ahead for the exact solve
 
-Once the game search has finished every ProbCut margin step, it returns **without starting**
-the solve. On our own turn it goes on into the exact solve, but reading ahead ends there. The
-steps after reaching full depth that re-read with a wider ProbCut margin are still read ahead.
-
-The exact solve is not read ahead because it gained nothing. In the form of method (1), we
-tried solving the predicted move ahead so the real search could take it straight from the
-table, but **over 16 games the time per move went from 121.8 ms to 122.6 ms, unchanged**
-(exact solve at 24), and no effect could be measured. Reading ahead itself ran 188 times, for
-23.6 s in all.
+Reading ahead goes up to the passes that widen the ProbCut margin at full depth, and returns
+**without starting** the solve. Solving the predicted move ahead in form (1) gave nothing:
+**121.8 ms → 122.6 ms per move over 16 games** (solve 24), while reading ahead ran 188 times
+for 23.6 s in all.
 
 ## How to measure
 
-How the effect of pondering shows depends on the game format.
-
 ### Games with a clock
 
-There are 3 things to look at.
-
-- **Depth reached in the same time.** Hold the time per move equal and compare by band of
-  empties
-- **Time available for reading ahead.** If the opponent plays fast, reading ahead barely runs.
-  Reading ahead on split threads is converted to all-thread time and compared with our own
-  thinking time
-- **Disc difference.** Between the same builds, turn reading ahead off for one only, hold the
-  transposition table size equal, and look at the total over pairs with colors swapped
+| What to look at | How |
+| --- | --- |
+| Depth reached in the same time | Equal time per move, compared by band of empties |
+| Time available for reading ahead | Converted to all threads and compared with our own thinking time (barely runs if the opponent plays fast) |
+| Disc difference | Same build with reading ahead off on one side, equal transposition tables, summed over pairs with colors swapped |
 
 ### Fixed depth
 
-The depth read is the same, so the moves are the same too. So **the win rate is no measure.**
-What to look at is **the total time spent searching**. Four points are needed for this.
+The moves come out the same, so **win rate is no measure; look at total search time.**
 
-**1. Measure only the time after our turn begins**
+| Point | Why |
+| --- | --- |
+| Count only time after our turn starts | Time spent reading ahead is the opponent's thinking time |
+| **Run with and without reading ahead from the same random seed and compare the same player's totals.** The opponent's totals matching across the two runs is the control | Comparing the two sides of one game adds bias from color and position (in a control with neither reading ahead, one side was 24.5% slower) |
+| Run on 1 thread | Parallel search is nondeterministic and the games branch (table below) |
+| Use only games whose record fingerprints match exactly across the two runs | To compare the same positions |
 
-The time spent reading ahead is the opponent's thinking time, not ours. Leave it out of the
-total.
-
-**2. Compare two runs of the same player, not one player against the other**
-
-Comparing the side that reads ahead with the side that does not in the same game does not
-work. The two hold different colors and face different positions, so a bias creeps in. In
-fact, a control where neither side reads ahead showed one side 24.5% slower.
-
-The right way is to **run twice with the same random seed, "with reading ahead" and "without",
-and compare the totals of the same player.** Then **whether the opponent's totals match
-across the two runs** serves as the control.
-
-**3. Run on 1 thread**
-
-Parallel search is nondeterministic. Under the same conditions the moves change and the game
-branches.
-
-| Conditions | Game records matching |
+| Conditions | Matching records |
 | --- | ---: |
-| 1 thread, with ProbCut | **8/8** |
-| 2 threads, without ProbCut | 7/8 |
+| 1 thread, ProbCut on | **8/8** |
+| 2 threads, ProbCut off | 7/8 |
 
-ProbCut, a probabilistic pruning, has nothing to do with it; the cause is parallelism. **On 1
-thread, not a single move changes with or without reading ahead.** This also confirms that
-reading ahead does not change the search's result.
-
-**4. Use only games whose records match exactly**
-
-Print a fingerprint of each game record and match them across the two runs. Compare only the
-games that match.
+The cause is parallelism, not ProbCut. **On 1 thread not a single move changes with or without
+reading ahead**, which also confirms that reading ahead does not change the search's result.
 
 ## Results
 
 ### The current form (reading the opponent's position with the game search)
 
-**Depth reached by the reply.** A rough measurement on 2 threads, with other work running on
-every core. It read ahead for 4 s before a reply on a 20 s clock.
+Measured before the way parallel search splits work and the solve changed.
+
+**Depth reached by the reply** (2 threads, other work on every core, 4 s of reading ahead
+before a 20 s clock):
 
 | Positions | Result |
 | --- | --- |
-| 12 positions with 42–49 empties | Same depth on 10, **+2 and +6 plies** on 2. None got shallower |
-| 12 positions with 28–37 empties (mostly solves) | No difference |
+| 12 positions with 42–49 empties | Same depth on 10, **+2 and +6 plies** on 2. None shallower |
+| 12 positions with 28–37 empties (mostly solved) | No difference |
 
-**Games.** 4 threads, a transposition table of 2^24 entries, 1 minute on the clock, two boards
-played at once, random openings of 14 discs; 10 pairs on a local server.
+**Games** (4 threads, 2^24-entry table, 1-minute games on two boards at once, random 14-disc
+openings, 10 pairs on a local server):
 
 | Item | Value |
 | --- | --- |
-| Times it read ahead | 311 |
-| Length of one | 0.65 s on average, 7.83 s at most |
-| Total reading ahead | 101.8 s in all-thread time |
-| Total of our own thinking | 1029.4 s (reading ahead is **+10%** of it, 4–37% per pair) |
+| Times reading ahead ran | 311 |
+| Length of one run | 0.65 s average, 7.83 s longest |
+| Total reading ahead | 101.8 s, converted to all threads |
+| Total own thinking | 1029.4 s (reading ahead is **+10%** of it, 4–37% by pair) |
 
-| Empties | Depth reached: with reading ahead | Depth reached: without | Time per move: with reading ahead | Time per move: without |
+<FigBars
+  caption="Time per move by band of empties (10 pairs of 1-minute games)"
+  series={['No reading ahead', 'Reading ahead']}
+  rows={[
+    { label: '40–31 empties', values: [3.95, 3.68], text: ['3.95 s', '3.68 s'] },
+    { label: '30–25 empties', values: [1.94, 1.52], text: ['1.94 s', '1.52 s'] },
+  ]}
+/>
+
+| Empties | Depth: reading ahead | Depth: none | Time per move: reading ahead | Time per move: none |
 | --- | ---: | ---: | ---: | ---: |
 | 60–41 | **33.8** | 33.5 | — | — |
 | 40–31 | 30.8 | 30.9 | 3.68 s | 3.95 s |
 | 30–25 | 24.6 | 25.0 | 1.52 s | 1.94 s |
 
-The total disc difference, seen from the side reading ahead, was **−2** (8 pairs drawn, 1 pair
-won, 1 pair lost by 2 discs). Another 10 pairs played separately under the same conditions
-were **all drawn, ±0 in total**. With 10 pairs, no difference in disc difference from reading
-ahead can be seen.
-
-The tables and numbers in this section were measured on KUROOBI before the way parallel search
-splits work and the solve took their current form.
-
-**What reading ahead is worth depends on whether the opponent uses time.** In games played as
-two boards at once, threads are free only when both boards are on the opponent's turn, so the
-time available is short.
-
-### Method (1), games with a clock
-
-In the form that reads one predicted move on top of the midgame search, passing the deadline
-into the search read **+1.25 plies** deeper in the same time (the control's spread was
-±0.2 plies).
-
-This number was measured on KUROOBI before games with a clock were played with today's single
-search.
+The disc difference summed **−2** for the side reading ahead (8 pairs drawn, 1 won, 1 lost by
+2 discs), and another 10 pairs were **all drawn, ±0**. **Its worth depends on whether the
+opponent uses time**, and on two boards at once threads are free only while both are on the
+opponent's turn, so there is less of it.
 
 ### Method (1), fixed depth
 
-Measured in the form that reads one predicted move, on top of the midgame search. Today's
-KUROOBI does not read ahead in fixed-depth games.
-
-1 thread, no book, two runs with the same random seed. The time spent reading ahead is left
-out; the search time on our own turn is totalled per game.
+This reads one predicted move on the midgame search (KUROOBI no longer reads ahead at fixed
+depth). 1 thread, no book, two runs from the same random seed, with our own turns' search time
+summed per game. Measured before games with a clock were played by one search.
 
 <FigBars
-  caption="Total search time on our turn at fixed depth (games with matching records, 1 thread)"
-  series={['Without reading ahead', 'With reading ahead']}
+  caption="Total search time on our own turns at fixed depth (games with matching records, 1 thread)"
+  series={['No reading ahead', 'Reading ahead']}
   rows={[
-    { label: 'Depth 13 / exact solve 20', values: [8.74, 5.08], text: ['8.74 s', '5.08 s (−41.9%)'] },
-    { label: 'Depth 16 / exact solve 22', values: [22.0, 13.5], text: ['22.0 s', '13.5 s (−38.8%)'] },
-    { label: 'Depth 20 / exact solve 24', values: [123.2, 72.1], text: ['123.2 s', '72.1 s (−41.5%)'] },
+    { label: 'Depth 13 / solve 20', values: [8.74, 5.08], text: ['8.74 s', '5.08 s (−41.9%)'] },
+    { label: 'Depth 16 / solve 22', values: [22.0, 13.5], text: ['22.0 s', '13.5 s (−38.8%)'] },
+    { label: 'Depth 20 / solve 24', values: [123.2, 72.1], text: ['123.2 s', '72.1 s (−41.5%)'] },
   ]}
 />
 
-| Setting | Matching games | With reading ahead | Without | Difference | Control (opponent) |
+| Setting | Matching games | Reading ahead | None | Difference | Control (opponent) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Depth 13 / exact solve 20 | **14/14** | 5.08 s | 8.74 s | **−41.9%** | −0.3% |
-| Depth 16 / exact solve 22 | **10/10** | 13.5 s | 22.0 s | **−38.8%** | +22.4% |
-| Depth 20 / exact solve 24 | 7/8 | 72.1 s | 123.2 s | **−41.5%** | +9.0% |
+| Depth 13 / solve 20 | **14/14** | 5.08 s | 8.74 s | **−41.9%** | −0.3% |
+| Depth 16 / solve 22 | **10/10** | 13.5 s | 22.0 s | **−38.8%** | +22.4% |
+| Depth 20 / solve 24 | 7/8 | 72.1 s | 123.2 s | **−41.5%** | +9.0% |
+| Depth 12 (both reach 12.00) | — | 8.2 ms/move | 23.3 ms/move | **−64.9%** | +6.6% |
 
-**Even as the depth goes up, it stays steady at −39–42%.** Per game it ranged from −22% to
-−68%, and every game got shorter.
+**It holds steady at −39 to −42% as depth rises**, and every game got shorter, by −22% to −68%.
 
-At shallow settings it is larger still: at a fixed depth of 12, the time per move went from
-23.3 ms to 8.2 ms (**−64.9%**, control +6.6%). Depth reached was the same, 12.00, for both.
+## Guidelines for building one
 
-This table and these numbers were measured on KUROOBI before games with a clock were played
-with today's single search.
-
-## Guidelines
-
-- **Read the position on the opponent's turn itself.** Call the game search as it is, and it
-  never mispredicts and can start even in positions with no predicted move
-- **Do not split time evenly over all legal moves.** Shallow entries are no use to the real
-  search
-- **Pass the deadline and the stop into the search.** Checked in an outer loop, a deep
-  iteration does not stop
-- **The gain depends on how much time the opponent uses.** In 1-minute games it stayed at +10%
-  of our own thinking time, and 10 pairs showed no difference in disc difference
-- **Run it on a separate thread, and keep the cleanup after a stop in one place.** Keep a stop
-  from reaching the next search, or from being lost and leaving reading ahead running
-- **Test that a stopped reading ahead leaves no errors in the table.** Reading ahead is almost
-  always stopped midway
-- **When measuring at fixed depth, look at search time, not the win rate.** Run on 1 thread,
-  and compare only games whose records match, across two runs of the same player
+- **Read the position on the opponent's turn itself.** Calling the game search as it is never
+  misses a prediction and can start without a predicted move
+- **Do not split the time evenly over all legal moves.** Shallow entries do not help the real search
+- **Pass the deadline and the stop into the search.** In an outer loop, one deep pass cannot be stopped
+- **The gain depends on the opponent's time.** In 1-minute games it was +10% of thinking time,
+  and 10 pairs showed no difference in discs
+- **Run it on a separate thread and settle the cleanup after a stop in one place**
+- **Test that a stopped reading ahead leaves no errors in the table**
+- **At fixed depth, look at search time, not win rate.** 1 thread, only games with matching
+  records, two runs of the same player compared
 
 ## Related
 
-- [Time control](/en/notes/time-control/) — the game search that reading ahead calls, and the
-  budget for one move
-- [Transposition table](/en/notes/transposition-table/) — where what was read ahead is handed
-  over
+- [Spending the clock](/en/notes/time-control/) — the game search reading ahead calls, and the per-move budget
+- [Transposition table](/en/notes/transposition-table/) — where the results of reading ahead are handed over
 - [Parallel search](/en/notes/parallel-search/) — how threads are shared while reading ahead
-- [Midgame search](/en/notes/midgame-search/) — iterative deepening and stopping early
+- [Making the midgame search stronger](/en/notes/midgame-search/) — early cutoffs for settled moves, and extensions
