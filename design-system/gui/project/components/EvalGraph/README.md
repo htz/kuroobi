@@ -12,7 +12,7 @@ The eval graph shown at the bottom of the study screen. It draws the disc differ
 - `busy`: with no points at all, shows "Analyzing…"; otherwise "Run analysis to see evals".
 - `extra` (required): content placed at the right end of the heading row (in the app, the analysis progress and a `Progress`). `null` if not needed.
 - `onJump(n)`, `moveName(n)` (required): used for the hover label "Move 24 c8".
-- `decimals`: decimal places of the hover readout (default 1).
+- The hover readout shows the eval as a whole number.
 - `open`: in windows 620px tall or less `.k-graph` is hidden, so this forces it open.
 
 ## Rules

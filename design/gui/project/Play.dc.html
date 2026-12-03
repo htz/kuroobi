@@ -224,20 +224,20 @@ class Component extends DCLogic {
     const [pa, pb] = self ? ['alice', 'ymatioun'] : ['saio', 'Rhapsody'];
     const [ra, rb] = self ? [1704.3, 2051.2] : [1987.0, 1902.8];
     const work = self ? '思考中 · 深さ 22' : '解析中 · 深さ 18';
-    const mark = { 20: { score: 2.4, src: { depth: self ? 22 : 18 }, best: true } };
+    const mark = { 20: { score: 2, src: { depth: self ? 22 : 18 }, best: true } };
     const all = [
       {
         face: faces === 2 ? '1 面目' : '', score: '24 – 19', ply: '39 手目',
         cells: P24, last: 23, legal: [5, 14, 20, 22, 31, 39, 41, 49, 59, 61, 62], evals: mark,
-        top: { color: 'w', name: pb, rate: rb, meta: '評価値 -1.8 · 6 秒', clock: '3:05', active: false },
-        bottom: { color: 'b', name: pa, rate: ra, meta: '評価値 +2.4 · 5 秒', clock: '2:41', active: true },
+        top: { color: 'w', name: pb, rate: rb, meta: '評価値 -2 · 6 秒', clock: '3:05', active: false },
+        bottom: { color: 'b', name: pa, rate: ra, meta: '評価値 +2 · 5 秒', clock: '2:41', active: true },
         state: pa + ' の手番 · ' + work, stateColor: 'var(--accent)',
       },
       {
         face: '2 面目', score: '40 – 21', ply: '38 手目',
         cells: P44, last: 6, legal: [], evals: {},
-        top: { color: 'b', name: pb, rate: rb, meta: '評価値 +3.0 · 4 秒', clock: '2:47', active: true },
-        bottom: { color: 'w', name: pa, rate: ra, meta: '評価値 -2.6 · 7 秒', clock: '2:58', active: false },
+        top: { color: 'b', name: pb, rate: rb, meta: '評価値 +3 · 4 秒', clock: '2:47', active: true },
+        bottom: { color: 'w', name: pa, rate: ra, meta: '評価値 -3 · 7 秒', clock: '2:58', active: false },
         state: pb + ' の手番', stateColor: 'var(--sub)',
       },
     ];
@@ -264,7 +264,7 @@ class Component extends DCLogic {
       const base = Math.min(7, 1 + 3 * Math.sin(x / 8) + (x > 24 ? (x - 24) * 0.2 : 0));
       const a = x % 2 === 1;
       trend.push(faces === 2
-        ? { x, mine: Math.round(base * 2) / 2, opp: Math.round((base - (x % 5 === 0 ? 1.5 : x % 7 === 0 ? -1 : 0)) * 2) / 2, mySecs: 2 + (x % 7) * 1.5, oppSecs: 1 + (x % 5) }
+        ? { x, mine: Math.round(base), opp: Math.round(base - (x % 5 === 0 ? 1.5 : x % 7 === 0 ? -1 : 0)), mySecs: 2 + (x % 7) * 1.5, oppSecs: 1 + (x % 5) }
         : { x, mine: a ? Math.round(base) : null, opp: a ? null : Math.round(base - 1), mySecs: a ? 2 + (x % 7) * 1.5 : null, oppSecs: a ? null : 1 + (x % 5) });
     }
     // The graph's lines and points as the design draws them, over EvalTrend's frame (EvalTrend gets the points without values,
@@ -358,7 +358,7 @@ class Component extends DCLogic {
         const liveItems = done ? live.slice(1) : live;
         const overItems = done ? [live[0], ...over] : over;
         // MatchRow's `m`: the disc difference from the first line's player, taken from the result text of the sample
-        const EV = ['+3.2', '−1.5', '+0.8', '−6.0', '0.0', '+12.4', '−2.2', undefined];
+        const EV = ['+3', '−2', '+1', '−6', '0', '+12', '−2', undefined];
         const evColor = (v) => (v == null || v === '0.0' ? 'var(--sub)' : v[0] === '+' ? 'var(--ok)' : 'var(--bad)');
         const item = (m, active) => {
           const fin = m.ended === 'finished';

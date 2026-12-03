@@ -1235,8 +1235,6 @@ settings:
     stored: "登録局面"
     title: "学習"
     toggle: "この盤の対局を取り込む"
-  numbers:
-    decimals: "評価値の小数"
   play:
     book_help: "GGS の対局で定石の手を使う"
     book_tolerance: "定石の揺らぎ"

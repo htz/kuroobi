@@ -97,10 +97,14 @@ pub fn play_arg(mstr: &str, value: f32, took: Option<std::time::Duration>) -> St
     if mstr == "pa" {
         return mstr.to_string();
     }
-    let v = if value.is_finite() { value } else { 0.0 };
+    let v = if value.is_finite() {
+        value.round().clamp(-64.0, 64.0) as i32
+    } else {
+        0
+    };
     match took {
-        Some(t) => format!("{mstr}/{v:.2}/{:.2}", t.as_secs_f64()),
-        None => format!("{mstr}/{v:.2}"),
+        Some(t) => format!("{mstr}/{v}/{:.2}", t.as_secs_f64()),
+        None => format!("{mstr}/{v}"),
     }
 }
 
@@ -363,13 +367,14 @@ mod play_arg_tests {
     #[test]
     fn a_move_carries_its_score_and_seconds() {
         let s = play_arg("D8", 6.0, Some(Duration::from_millis(17_390)));
-        assert_eq!(s, "D8/6.00/17.39");
+        assert_eq!(s, "D8/6/17.39");
     }
 
     #[test]
-    fn a_negative_score_keeps_its_sign() {
+    fn a_score_goes_in_whole_discs_halves_away_from_zero() {
         let s = play_arg("F5", -3.5, Some(Duration::from_millis(1_200)));
-        assert_eq!(s, "F5/-3.50/1.20");
+        assert_eq!(s, "F5/-4/1.20");
+        assert_eq!(play_arg("F5", 2.4, None), "F5/2");
     }
 
     #[test]
@@ -380,11 +385,11 @@ mod play_arg_tests {
     #[test]
     fn a_non_finite_score_becomes_zero() {
         let s = play_arg("A1", f32::INFINITY, Some(Duration::from_secs(1)));
-        assert_eq!(s, "A1/0.00/1.00");
+        assert_eq!(s, "A1/0/1.00");
     }
 
     #[test]
     fn an_unmeasured_move_omits_the_time() {
-        assert_eq!(play_arg("C4", 2.0, None), "C4/2.00");
+        assert_eq!(play_arg("C4", 2.0, None), "C4/2");
     }
 }

@@ -8,11 +8,10 @@ Draws the Othello board in SVG, showing discs, legal moves, the last move and ev
 - `cells`: an array of 64 squares. 0 empty, 1 black, 2 white. The index is `column*8 + row` (a1=0, a2=1 … b1=8).
 - `coords` (required): whether to show a–h and 1–8 coordinates outside the board.
 - `legal`: square numbers of the legal moves. Shown as dots (`k-legal`); a square with an entry in `evals` becomes an eval circle.
-- `evals`: square number → `{ score, src, best }`. `src` is `{ book: true }` ("Book"), `{ exact: true }` ("Solved", shown as an integer) or `{ depth: n }` ("n ply", one decimal place). The `best` move has its rim and number in bold `mark-*-best`. Negative values use `mark-*-neg`.
+- `evals`: square number → `{ score, src, best }`. `src` is `{ book: true }` ("Book"), `{ exact: true }` ("Solved") or `{ depth: n }` ("n ply"); every value is shown as a whole number. The `best` move has its rim and number in bold `mark-*-best`. Negative values use `mark-*-neg`.
 - `last`: the last move's square. Its disc gets an `accent` ring.
 - `turn`: the side to move (`'b'` / `'w'`, default `'b'`). Legal-move dots and eval circles are drawn in the side to move's disc colour. Pass `evals` values from this side's view (+ is good for the side to move).
 - `flip`: rotates the board 180 degrees to view it from White's side (coordinates reversed too).
-- `decimals`: decimal places of a searched eval (default 1). A solved eval is always a whole number.
 - `grain`: the tatami grain pattern (default true). `disabled`: makes legal moves unclickable. `onPlay(sq)`: called when a legal move is clicked.
 - `edit`: board editing. Every square takes presses (`onDown(sq)`, `onEnter(sq)`), and the `ghost` disc is overlaid on the empty square under the pointer.
 

@@ -24,6 +24,7 @@ import { Tourney } from './ggs/Tourney';
 import { Console } from './ggs/Console';
 import { Login } from './ggs/Login';
 import { act, condLine, lastEval, ListHead, ListPane, Page, signed as signedNum, sumBoards, TitleBit, type TrendPoint } from './ggsui';
+import { wholeEval } from './evalfmt';
 
 export function GgsScreen({ nav, snap, onNav, prefs, onKifu }: {
   nav: NavId; snap: GgsSnapshot | null; onNav: (id: NavId) => void; prefs: Prefs;
@@ -472,20 +473,19 @@ function MatchBoard({ snap, m, clock, prefs, face, side, lead }: {
       const p = m.eval_series[i];
       if (p.mine !== want || p.eval == null) continue;
       const v = p.eval;
-      return t('play.eval', { v: (v > 0 ? '+' : '') + v.toFixed(1) })
+      return t('play.eval', { v: wholeEval(v) })
         + (p.secs != null ? ` · ${p.secs.toFixed(0)}${t('unit.s')}` : '');
     }
     return undefined;
   };
   const myEval = m.last_eval != null
     ? t('play.eval', {
-        v: (m.last_from_book ? t('ggs.play.book_mark') + ' ' : '') + (m.last_eval > 0 ? '+' : '')
-          + (m.last_eval_exact ? m.last_eval.toFixed(0) : m.last_eval.toFixed(1))
+        v: (m.last_from_book ? t('ggs.play.book_mark') + ' ' : '') + wholeEval(m.last_eval)
           + (m.last_eval_exact ? ' ' + t('ggs.play.solve_mark') : ''),
       })
     : undefined;
   const oppEval = m.opp_eval != null
-    ? t('play.eval', { v: (m.opp_eval > 0 ? '+' : '') + m.opp_eval.toFixed(1) })
+    ? t('play.eval', { v: wholeEval(m.opp_eval) })
       + (m.opp_secs_used != null ? ` · ${m.opp_secs_used.toFixed(0)}${t('unit.s')}` : '')
     : undefined;
 
@@ -533,7 +533,7 @@ function MatchBoard({ snap, m, clock, prefs, face, side, lead }: {
       parts.push(t('ggs.play.thinking'));
       busy = true;
     } else if (observer && m.watch_eval != null) {
-      parts.push(`${t('ggs.play.analysis')} ${m.watch_eval > 0 ? '+' : ''}${m.watch_eval.toFixed(1)}`
+      parts.push(`${t('ggs.play.analysis')} ${wholeEval(m.watch_eval)}`
         + (m.watch_best ? ` (${m.watch_best})` : ''));
     }
     state = parts.filter(Boolean).join(' · ');

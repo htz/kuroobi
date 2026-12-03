@@ -435,13 +435,6 @@ export function ViewSettings({ prefs, setPref }: {
           <Select value={prefs.lang} onChange={(v) => setPref('lang', v as Prefs['lang'])}
                   options={languages()} width="var(--w-select)" />
         </SettingRow>
-        <SettingRow label={t('settings.numbers.decimals')}>
-          <Segmented value={String(prefs.decimals)}
-                     onChange={(v) => setPref('decimals', +v as Prefs['decimals'])}
-                     options={[{ value: '0', label: '0' },
-                               { value: '1', label: '1' },
-                               { value: '2', label: '2' }]} />
-        </SettingRow>
       </SettingGroup>
       <SettingGroup title={t('settings.board.title')}>
         <SettingRow label={t('settings.board.coords')}>

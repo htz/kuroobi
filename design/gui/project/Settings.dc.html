@@ -156,12 +156,6 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <x-import component-from-global-scope="KuroobiUI.Select" value="auto" options="{{langOpts}}"></x-import>
 </div>
 </div>
-<div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
-<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">評価値の小数</span>
-<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<x-import component-from-global-scope="KuroobiUI.Segmented" value="1" options="{{decimalOpts}}"></x-import>
-</div>
-</div>
 </div>
 </x-import>
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Section" title="盤">
@@ -622,7 +616,6 @@ class Component extends DCLogic {
       })),
       themeOpts: [{ value: 'dark', label: 'ダーク' }, { value: 'light', label: 'ライト' }, { value: 'os', label: 'システムに合わせる' }],
       langOpts: [['auto', 'システムに合わせる'], ['ja', '日本語'], ['en', 'English']],
-      decimalOpts: [{ value: '0', label: '0' }, { value: '1', label: '1' }, { value: '2', label: '2' }],
       flipOpts: [{ value: '0', label: '動かさない' }, { value: '120', label: '速い' }, { value: '240', label: 'ゆっくり' }],
       facingOpts: [{ value: 'black', label: '黒が下' }, { value: 'white', label: '白が下' }, { value: 'auto', label: '自分が下' }],
       tatamiOpts: [{ value: 'default', label: '標準' }, { value: 'forest', label: '深緑' }, { value: 'moss', label: '苔' }, { value: 'straw', label: '枯草' }],

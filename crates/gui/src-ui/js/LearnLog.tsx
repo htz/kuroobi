@@ -6,6 +6,7 @@ import { BoardFit, Col, Empty, KeyValue, List, Section, TableHead, TableRow } fr
 import { Button, Segmented, Select } from './components/primitives';
 import { t } from './i18n';
 import { whenShort } from './when';
+import { wholeEval } from './evalfmt';
 
 const lossOf = (c: LearnChange) => c.best - c.after;
 
@@ -25,7 +26,7 @@ function blunderOf(e: LearnEntry): LearnChange | undefined {
   return worst;
 }
 
-const sign = (v: number) => (v > 0 ? '+' : '') + v.toFixed(1);
+const sign = (v: number) => wholeEval(v);
 const keyOf = (e: LearnEntry) => e.at + e.kifu;
 
 export function LearnLog({ items: all, onOpen, onUndo, onBook }: {
@@ -214,7 +215,7 @@ function BlunderPane({ cur, bad, frame, onOpen }: {
               {t('learn.blunder.move', { n: bad.ply, move: bad.mv })}
             </span>
             <span style={{ color: 'var(--bad)', fontVariantNumeric: 'tabular-nums' }}>
-              ▼{lossOf(bad).toFixed(1)}
+              ▼{Math.round(lossOf(bad))}
             </span>
             <span style={{ marginLeft: 'auto' }}>
               <Button onClick={() => onOpen(cur, bad.ply)}>{t('learn.blunder.open_study')}</Button>

@@ -10,7 +10,7 @@ A row in the left list of FlipSight "Matches": one bot match, the opponent first
 - `when`: when the match started, in epoch seconds (the site's `room_created_at` while in progress, its record's `started_ms` once finished); 0 or missing leaves the line empty.
 - `kind` (required): the format, as a `Tag` ("標準"; a match is always two games, so that is not said).
 - `diff`: the disc difference of a finished match, both games summed. `undefined` = still playing (nothing shown); `null` = ended without a result ("—").
-- `ev`: a match in progress's latest evaluation from this machine's bot, both games summed; shown under the `Tag` like `MatchRow`'s ("+5.4" `ok` / "−2.0" `bad` / "0.0" `sub`, `fs-5` weight 400). `null` or `undefined` = nothing.
+- `ev`: a match in progress's latest evaluation from this machine's bot, both games summed; shown under the `Tag` like `MatchRow`'s ("+5" `ok` / "−2" `bad` / "0" `sub`, `fs-5` weight 400). `null` or `undefined` = nothing.
 - `outcome`: `win` / `loss` / `draw`, the result whose colour the difference takes when its sign does not tell it (a resignation at equal discs).
 - `active`, `onSelect` (required). `onClose`: given on a finished match; shows the ✕.
 

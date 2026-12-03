@@ -1,5 +1,6 @@
 import React from 'react';
 import { t } from '../i18n';
+import { wholeEval } from '../evalfmt';
 
 const CELL = 100;
 const PAD = 40;
@@ -50,13 +51,7 @@ const sourceLabel = (s: EvalSource) =>
   : 'exact' in s ? t('ui.board.src_solve')
   : t('ui.board.src_depth', { n: s.depth });
 
-const evalText = (score: number, exact: boolean, decimals: number) => {
-  const body = exact ? String(Math.round(score)) : score.toFixed(decimals);
-  const zero = Number(body) === 0;
-  return (Number(body) > 0 ? '+' : '') + (zero ? body.replace('-', '') : body);
-};
 
-const numSize = (s: string) => (s.length <= 3 ? 24 : s.length === 4 ? 21 : 17);
 
 const cx = (i: number) => PAD + i * CELL + CELL / 2;
 const fr = (sq: number): [number, number] => [Math.floor(sq / 8), sq % 8];
@@ -64,7 +59,7 @@ const fr = (sq: number): [number, number] => [Math.floor(sq / 8), sq % 8];
 /** Editing: every square takes the pointer; a press starts a stroke that the squares it crosses join. */
 export type BoardEdit = { ghost: Cell; onDown: (sq: number) => void; onEnter: (sq: number) => void };
 
-export function Board({ cells, legal = [], evals, last, turn = 'b', coords, grain = true, flip = false, disabled, onPlay, edit, decimals = 1 }: {
+export function Board({ cells, legal = [], evals, last, turn = 'b', coords, grain = true, flip = false, disabled, onPlay, edit }: {
   cells: readonly Cell[];                          // 64 (sq = file*8 + rank)
   legal?: number[];
   evals?: Record<number, EvalInfo>;
@@ -76,7 +71,6 @@ export function Board({ cells, legal = [], evals, last, turn = 'b', coords, grai
   disabled?: boolean;
   onPlay?: (sq: number) => void;
   edit?: BoardEdit;
-  decimals?: number;                                // places shown for a searched eval; a solve is always whole
 }) {
   const legalSet = new Set(legal);
   const [hover, setHover] = React.useState<number | null>(null);
@@ -130,7 +124,7 @@ export function Board({ cells, legal = [], evals, last, turn = 'b', coords, grai
              onClick={disabled ? undefined : () => onPlay?.(sq)}>
             <circle cx={x} cy={y} r={46} fill="transparent" />
             {ev
-              ? <g className="k-eval"><EvalCell x={x} y={y} info={ev} side={turn} decimals={decimals} /></g>
+              ? <g className="k-eval"><EvalCell x={x} y={y} info={ev} side={turn} /></g>
               : <circle className="k-legal" cx={x} cy={y} r={9} fill={`var(--mark-${turn}-dot)`}
                         stroke={`var(--mark-${turn}-dot-edge)`} strokeWidth={1.5} opacity={.85} />}
           </g>
@@ -170,17 +164,17 @@ function Stone({ x, y, color, last }: { x: number; y: number; color: 1 | 2; last
   );
 }
 
-function EvalCell({ x, y, info, side, decimals }: { x: number; y: number; info: EvalInfo; side: 'b' | 'w'; decimals: number }) {
+function EvalCell({ x, y, info, side }: { x: number; y: number; info: EvalInfo; side: 'b' | 'w' }) {
   const { score, src, best } = info;
   const label = sourceLabel(src);
-  const num = evalText(score, 'exact' in src, decimals);
+  const num = wholeEval(score);
   const c = (k: string) => `var(--mark-${side}-${k})`;
   const srcColor = 'book' in src ? c('best') : 'exact' in src ? c('strong') : c('weak');
   return (
     <g>
       <circle cx={x} cy={y} r={30} fill={c('bg')}
               stroke={best ? c('best') : c('edge')} strokeWidth={best ? 2.5 : 1.5} />
-      <text x={x} y={y + 2} textAnchor="middle" fontSize={numSize(num)}
+      <text x={x} y={y + 2} textAnchor="middle" fontSize={24}
             fill={best ? c('best') : score < 0 ? c('neg') : c('text')}
             fontWeight={best ? 700 : 400}>
         {num}

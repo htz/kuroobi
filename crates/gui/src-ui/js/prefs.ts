@@ -7,12 +7,10 @@ export type Theme = 'os' | 'dark' | 'light';
 type Facing = 'black' | 'white' | 'auto';
 
 type Tatami = 0 | 1 | 2 | 3;
-type Decimals = 0 | 1 | 2;
 
 export interface Prefs {
   theme: Theme;
   tatami: Tatami;
-  decimals: Decimals;
   coords: boolean;
   grain: boolean;
   flipMs: 0 | 120 | 240;
@@ -30,7 +28,7 @@ export interface Prefs {
 }
 
 const DEFAULTS: Prefs = {
-  theme: 'os', tatami: 0, decimals: 1,
+  theme: 'os', tatami: 0,
   coords: true, grain: true, flipMs: 120, facing: 'black',
   clockSecs: 0, learnLocal: true, learnGgs: true, bookTolLocal: 1, lang: 'auto', exportFormat: 'moves',
 };

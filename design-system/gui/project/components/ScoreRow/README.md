@@ -7,7 +7,7 @@ A single row under the board laying out black and white disc counts, the side to
 ## Props
 - `black` / `white`: disc counts.
 - `turn`: `'b'` or `'w'`. Gives the side to move's frame an `accent` edge and background (16%), and dims the other side's count (opacity 0.55). When omitted, no frame shows and both are full strength (e.g. game over).
-- `meta`: a note shown after a divider (at game over "Black wins", in study "Eval of this move +9.1 ▼7", etc.).
+- `meta`: a note shown after a divider (at game over "Black wins", in study "Eval of this move +9 ▼7", etc.).
 - `blackClock` / `whiteClock`: clock strings (`4:12`, etc.). If either is present, "Black 4:12 White 3:58" shows at the right end.
 
 ## Rules

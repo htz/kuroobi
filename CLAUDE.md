@@ -165,6 +165,10 @@ file dialogs, both rendered from Rust. Rust commands never return a
 message; they return an `err.*` key (with `|name=value` for
 interpolation) that the frontend translates via `tErr()`.
 
+**Evals leave the engine as whole numbers**: on every screen
+(`wholeEval` in `js/evalfmt.ts`) and in what is sent to GGS and
+FlipSight. Decimals stay internal.
+
 Japanese terms, used consistently in `ja.yaml`, the site and every Japanese document:
 
 | Use | Not |

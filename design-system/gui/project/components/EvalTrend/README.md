@@ -16,7 +16,7 @@ A small graph drawn during a GGS match, overlaying the evals sent by the two pla
 - The `mine` line (1.5px) and points are `accent`; the `opp` line (1px, drawn over `mine`'s) and points are `text`. Both sides' points are the same size (4.4px across). Where both values meet at a move, `mine`'s point becomes an 8px ring (1.6px `accent` on `bg`) with `opp`'s point inside it, so a value both sides share still shows two marks. The legend's marks take the same colours. The zero line is `border`; the other gridlines are `border-weak`.
 - Thinking time is overlaid in the same frame: `mine` grows up from the zero line (`accent` 22%), `opp` grows down (`sub` 30%). Seconds scale on the right edge.
 - The heading row is height `h-head`, `fs-7`, `sub`, with only the title and legend (the names of the two lines).
-- For the hovered move, it shows a vertical dotted line, rings on the points, and beside them a tooltip with "Move n", both players' evals and thinking times (only when that move has a time). The tooltip goes to the right of the dotted line, or to the left if it does not fit.
+- For the hovered move, it shows a vertical dotted line, rings on the points, and beside them a tooltip with "Move n", both players' evals (whole numbers) and thinking times (only when that move has a time). The tooltip goes to the right of the dotted line, or to the left if it does not fit.
 - Vertical-axis tick labels are thinned out when their spacing gets narrower than 14px (all lines remain). Labels do not overlap even when the graph shrinks in a short window.
 - Width follows the parent, measured with ResizeObserver.
 

@@ -6,12 +6,11 @@ A game record table that lists move number, move, eval, time and source, one mov
 
 ## Props
 - `moves`: an array of `{ n, move, color, score?, loss?, secs?, src?, selective?, pass? }`. `src` is `book` / `book_learned` / `search` / `solve` / `selective` ("Book", "Learned", "Search", "Solve", "Sel. 73%" with the confidence in `selective`).
-- `decimals` (required): the number of decimal places of evals.
 - `current`: the move number to highlight. Scrolls automatically if it is out of view.
 - `onSelect(n)`: when a row is clicked (in the app, goes to that move, and pauses if a game is in progress).
 
 ## Rules
-- The header is `TableHead`, each row `TableRow` (height `h-row`). Column widths: # 22, move 58, eval 56, time 34, source (the rest).
+- The header is `TableHead`, each row `TableRow` (height `h-row`). Column widths: # 22, move 58, eval 34, time 34, source (the rest).
 - The time column appears only when some move has `secs`. For a loaded game record (with no time records) the whole column is omitted.
 - Rows without `score` (moves not yet evaluated) are dimmed with `muted`.
 - Moves use `ff-mono` and `StoneDot`. A pass is "Pass". If there is a `loss`, "▼7" appears left of the eval in `bad` colour.

@@ -28,6 +28,7 @@ import { onGgsFailure } from './ggsui';
 import { markApplied, useApplied } from './applied';
 import { Icon } from './components/Icons';
 import { GlobalStatus } from './GlobalStatus';
+import { wholeEval } from './evalfmt';
 
 function RolePicker({ value, onChange }: {
   value: EngineSide;
@@ -440,10 +441,10 @@ export function App() {
       <b style={{
         fontSize: 'var(--fs-3)', fontWeight: 600, color: 'var(--text)',
         fontVariantNumeric: 'tabular-nums',
-      }}>{cur.score > 0 ? '+' : ''}{cur.score.toFixed(1)}</b>
+      }}>{wholeEval(cur.score)}</b>
       {!!cur.loss && (
         <span style={{ color: 'var(--bad)', fontVariantNumeric: 'tabular-nums' }}>
-          ▼{cur.loss.toFixed(1)}
+          ▼{Math.round(cur.loss)}
         </span>
       )}
       <span>{cur.pass ? t('app.moves.pass') : cur.move} · {t(cur.color === 'b' ? 'app.color.black' : 'app.color.white')}</span>
@@ -663,7 +664,7 @@ export function App() {
           bookTab === 'book' ? (
             <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
               {book.node?.size !== 0 && (
-                <BookTree b={book} decimals={prefs.decimals}
+                <BookTree b={book}
                           onStudy={(kifu) => void openInStudy(kifu)} />
               )}
               <BookPane b={book} coords={prefs.coords} grain={prefs.grain}
@@ -739,7 +740,7 @@ export function App() {
 
       {bookDock && (
         <Dock tabs={[{ id: 'book', label: t('app.book.tab_book') }]} active="book" open={dockOpen}>
-          <BookDock b={book} decimals={prefs.decimals} />
+          <BookDock b={book} />
         </Dock>
       )}
 
