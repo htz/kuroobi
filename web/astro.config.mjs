@@ -39,6 +39,17 @@ export default defineConfig({
       weights: [400, 500, 700],
       fallbacks: ['sans-serif'],
     },
+    // Google serves Noto Sans JP without its Greek, so σ comes from Noto Sans; Greek only, no fallback face.
+    {
+      provider: fontProviders.google(),
+      name: 'Noto Sans',
+      cssVariable: '--font-greek',
+      weights: [400, 500, 700],
+      subsets: ['greek'],
+      styles: ['normal'],
+      fallbacks: [],
+      optimizedFallbacks: false,
+    },
     {
       provider: fontProviders.google(),
       name: 'JetBrains Mono',

@@ -22,7 +22,8 @@ the theme menu or the OS switches to light. Text keeps 4.5:1 on its ground.
 ## Type
 
 Two families: `ff-web` (Noto Sans JP) for everything, `ff-code` (JetBrains
-Mono) for moves, records, numbers in columns and code.
+Mono) for moves, records, numbers in columns and code. Greek letters (σ) come
+from Noto Sans, which `ff-web` loads for that range alone.
 
 | Token | Size | For |
 |---|---|---|

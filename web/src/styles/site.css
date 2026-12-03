@@ -2,7 +2,7 @@
 
 /* Colours, board and stones come from the app; type, measure and spacing are the site's own. */
 :root {
-  --ff-web: var(--font-jp), -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  --ff-web: var(--font-greek), var(--font-jp), -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
   --ff-code: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* A site is read at arm's length, so body text starts at 16px, not the app's 13px. */

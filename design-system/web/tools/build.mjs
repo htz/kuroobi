@@ -34,7 +34,7 @@ writeFileSync(new URL('bundle.js', OUT), '/* @ds-bundle: ' + JSON.stringify({ fo
 // The colour tokens come from the canvas's own copy of the app's tokens.css; the fonts from its Google Fonts link.
 const css = readFileSync(new URL('../../../web/src/styles/site.css', import.meta.url), 'utf8')
   .replace(/^@import [^\n]*\n/m, '')
-  .replace('--ff-web: var(--font-jp),', '--ff-web: "Noto Sans JP",')
+  .replace(/--ff-web: (var\(--font-greek\), )?var\(--font-jp\),/, '--ff-web: "Noto Sans JP",')
   .replace('--ff-code: var(--font-mono),', '--ff-code: "JetBrains Mono",');
 writeFileSync(new URL('bundle.css', OUT), '/* Kuroobi web — web/src/styles/site.css */\n' + css);
 console.log(names.length, 'components:', names.join(' '));
