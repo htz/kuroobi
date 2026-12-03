@@ -822,7 +822,10 @@ impl HashSlot {
 struct HashTable {
     mask: u64,
     date: std::sync::atomic::AtomicU8,
-    slots: Vec<HashSlot>,
+    slots: crate::zeroed::ZeroedTable<HashSlot>,
+    /// A solve has run since the last wipe; a table never written is all zero already, and
+    /// wiping it would make the OS map every page of it.
+    written: bool,
 }
 
 impl HashTable {
@@ -831,7 +834,8 @@ impl HashTable {
         HashTable {
             mask: ((size >> 1) - 1) as u64,
             date: std::sync::atomic::AtomicU8::new(1),
-            slots: zeroed_vec::<HashSlot>(size),
+            slots: crate::zeroed::ZeroedTable::new(size),
+            written: false,
         }
     }
 
@@ -858,6 +862,9 @@ impl HashTable {
     }
 
     fn wipe(&mut self, threads: usize) {
+        if !std::mem::take(&mut self.written) {
+            return;
+        }
         let clear = |slots: &mut [HashSlot]| {
             for w in slots.iter_mut().flat_map(|s| s.0.iter_mut()) {
                 *w.get_mut() = 0;
@@ -1341,6 +1348,7 @@ impl Solver {
         } else {
             self.hash_table.clear(self.threads);
         }
+        self.hash_table.written = true;
         CLEAR_NS.fetch_add(
             t_clear.elapsed().as_nanos() as u64,
             std::sync::atomic::Ordering::Relaxed,

@@ -96,7 +96,7 @@ impl EngineWorker {
     /// Starts the engine thread with `cfg` as given (resources and table sizes already resolved).
     /// `fixed_level` plays every move at the configured depth instead of by the clock.
     pub fn spawn(cfg: EngineConfig, fixed_level: bool) -> Result<EngineWorker, String> {
-        let assets = EngineAssets::load(&cfg)?;
+        let assets = EngineAssets::shared(&cfg)?;
         EngineWorker::spawn_with(assets, cfg, fixed_level)
     }
 

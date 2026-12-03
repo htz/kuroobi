@@ -43,6 +43,7 @@ pub mod stability;
 pub mod time;
 pub mod trainer;
 pub mod wthor;
+mod zeroed;
 pub mod zobrist;
 
 pub use board::Board;

@@ -187,7 +187,47 @@ pub struct EngineAssets {
     nnue: std::sync::Arc<Nnue>,
 }
 
+/// The weights an [`EngineAssets`] was read from: a file replaced in place reads anew.
+type AssetsKey = Vec<(std::path::PathBuf, Option<(std::time::SystemTime, u64)>)>;
+
+/// Assets alive in this process by the files they came from, so engines on the same weights share
+/// one copy (the network is over a gigabyte); held weakly, so the last engine dropped frees it.
+static SHARED_ASSETS: std::sync::Mutex<Vec<HeldAssets>> = std::sync::Mutex::new(Vec::new());
+
+type HeldAssets = (AssetsKey, std::sync::Weak<OrderEval>, std::sync::Weak<Nnue>);
+
 impl EngineAssets {
+    /// As [`Self::load`], but the copy another engine of this process already holds when it was
+    /// read from the same files.
+    pub fn shared(config: &EngineConfig) -> Result<EngineAssets, String> {
+        let stamp = |p: &std::path::Path| {
+            std::fs::metadata(p)
+                .ok()
+                .map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))
+        };
+        let key: AssetsKey = [&config.eval, &config.endgame]
+            .into_iter()
+            .map(|p| (p.clone(), stamp(p)))
+            .collect();
+        // Held through a load, so engines started together read the files once.
+        let mut held = SHARED_ASSETS.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|(_, o, n)| o.strong_count() > 0 && n.strong_count() > 0);
+        if let Some((o, n)) = held
+            .iter()
+            .find(|(k, _, _)| *k == key)
+            .and_then(|(_, o, n)| Some((o.upgrade()?, n.upgrade()?)))
+        {
+            return Ok(EngineAssets { order: o, nnue: n });
+        }
+        let a = EngineAssets::load(config)?;
+        held.push((
+            key,
+            std::sync::Arc::downgrade(&a.order),
+            std::sync::Arc::downgrade(&a.nnue),
+        ));
+        Ok(a)
+    }
+
     pub fn load(config: &EngineConfig) -> Result<EngineAssets, String> {
         let mut nn = Nnue::new(NNUE_PATTERNS);
         nn.load(&config.eval)
@@ -280,7 +320,7 @@ fn merged_book(base: Option<Book>, learned: &Book) -> Option<Book> {
 
 impl Engine {
     pub fn new(config: EngineConfig) -> Result<Engine, String> {
-        let assets = EngineAssets::load(&config)?;
+        let assets = EngineAssets::shared(&config)?;
         Engine::with_assets(assets, config)
     }
 
