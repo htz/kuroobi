@@ -156,7 +156,8 @@ export const fsApi = {
   /** Reads the site's records of a disconnected bot's games since the last one kept. */
   sync: (id: number) => call('fs_sync', { id }),
   readBots: () => call('fs_read_bots'),
-  results: (id: number) => call<FsResult[]>('fs_results', { id }),
+  /** A bot's finished matches, oldest first: all, or only the `last` few. */
+  results: (id: number, last?: number) => call<FsResult[]>('fs_results', { id, last: last ?? null }),
 };
 
 export async function onFsSnapshot(fn: (s: FsSnapshot) => void): Promise<() => void> {

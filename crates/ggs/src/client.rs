@@ -1,7 +1,7 @@
 //! GGS session thread (Generic Game Server, skatgame.net:5000).
 
 use crate::formula;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -2565,6 +2565,11 @@ fn handle_block(
         return;
     }
     forget_finished_on_join(matches, &block[0], &mid);
+    if !matches.contains_key(&mid) {
+        for k in forget_old_finished(matches, KEEP_FINISHED) {
+            ctx.release_worker(&k);
+        }
+    }
     let m = matches.entry(mid.clone()).or_insert_with(MatchState::new);
     m.seen += 1;
     m.updated_ms = epoch_ms();
@@ -2691,6 +2696,42 @@ fn forget_finished_on_join(matches: &mut HashMap<String, MatchState>, first: &st
     if first.starts_with("/os: join") && matches.get(mid).is_some_and(|m| m.over) {
         matches.remove(mid);
     }
+}
+
+/// Finished matches the list keeps; each is sent to the screen on every update, so a list left
+/// to grow over a long session slows the screen down. Every game is still on the results screen.
+const KEEP_FINISHED: usize = 100;
+
+/// Drops the oldest finished matches past `keep` (a synchro pair counts once); returns their boards.
+fn forget_old_finished(matches: &mut HashMap<String, MatchState>, keep: usize) -> Vec<String> {
+    let mut done: HashMap<&str, u64> = HashMap::new();
+    let mut live: HashSet<&str> = HashSet::new();
+    for (k, m) in matches.iter() {
+        if m.over {
+            let o = done.entry(base_id(k)).or_insert(0);
+            *o = (*o).max(m.order);
+        } else {
+            live.insert(base_id(k));
+        }
+    }
+    let mut old: Vec<(&str, u64)> = done
+        .into_iter()
+        .filter(|(b, _)| !live.contains(b))
+        .collect();
+    if old.len() <= keep {
+        return Vec::new();
+    }
+    old.sort_by_key(|&(_, o)| std::cmp::Reverse(o));
+    let gone: HashSet<String> = old[keep..].iter().map(|(b, _)| b.to_string()).collect();
+    let keys: Vec<String> = matches
+        .keys()
+        .filter(|k| gone.contains(base_id(k)))
+        .cloned()
+        .collect();
+    for k in &keys {
+        matches.remove(k);
+    }
+    keys
 }
 
 fn apply_block(m: &mut MatchState, block: &[String], login: &str) -> (bool, Option<char>) {
@@ -4026,6 +4067,29 @@ mod tests {
             series[2].eval.is_none(),
             "a missing move leaves a gap, not a shift"
         );
+    }
+
+    #[test]
+    fn only_the_latest_finished_matches_stay_listed() {
+        let mut matches = HashMap::new();
+        for (k, over) in [
+            (".1.0", true),
+            (".1.1", true),
+            (".2", true),
+            (".3", false),
+            (".4", true),
+        ] {
+            let mut m = MatchState::new();
+            m.over = over;
+            matches.insert(k.to_string(), m);
+        }
+        let mut gone = forget_old_finished(&mut matches, 1);
+        gone.sort();
+        assert_eq!(gone, [".1.0", ".1.1", ".2"]);
+        let mut left: Vec<&String> = matches.keys().collect();
+        left.sort();
+        assert_eq!(left, [".3", ".4"]);
+        assert!(forget_old_finished(&mut matches, 1).is_empty());
     }
 
     #[test]

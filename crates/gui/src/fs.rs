@@ -232,6 +232,6 @@ pub fn fs_clear_pending(app: State<App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn fs_results(id: i64) -> Vec<serde_json::Value> {
-    manager::results(id)
+pub fn fs_results(id: i64, last: Option<usize>) -> Vec<serde_json::Value> {
+    manager::results(id, last)
 }

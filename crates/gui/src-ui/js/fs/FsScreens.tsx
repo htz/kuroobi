@@ -72,16 +72,19 @@ function stateOf(b: FsBotRow): { word: string; tone: 'ok' | 'accent' | 'gold' | 
   return { word: t('fs.state.off'), tone: 'sub', color: 'var(--sub)' };
 }
 
-function useResults(ids: number[], rev: string): Map<number, FsResult[]> {
+/** The finished matches the play screen lists; the rest are on the results screen. */
+const PLAY_LIST = 100;
+
+function useResults(ids: number[], rev: string, last?: number): Map<number, FsResult[]> {
   const [all, setAll] = useState(new Map<number, FsResult[]>());
   const key = ids.join(',');
   useEffect(() => {
     let alive = true;
-    void Promise.all(key ? key.split(',').map(async (id) => [Number(id), await fsApi.results(Number(id))] as const) : [])
+    void Promise.all(key ? key.split(',').map(async (id) => [Number(id), await fsApi.results(Number(id), last)] as const) : [])
       .then((rows) => { if (alive) setAll(new Map(rows)); })
       .catch(() => { /* no records yet */ });
     return () => { alive = false; };
-  }, [key, rev]);
+  }, [key, rev, last]);
   return all;
 }
 
@@ -442,13 +445,13 @@ const oppName = (r: FsResult): string => r.opponent_name || (humanResult(r) ? t(
 function FsPlay({ fs, onNav, prefs, onKifu }: { fs: FsSnapshot; onNav: (id: NavId) => void; prefs: Prefs; onKifu: (title: string, kifu: string, parts?: string[]) => void }) {
   const live: Live[] = fs.bots.flatMap((bot) => (bot.view?.matches ?? []).map((m) => ({ bot, m })));
   const rev = fs.bots.map((b) => `${b.id}:${b.view?.finished ?? 0}`).join(',');
-  const results = useResults(fs.bots.map((b) => b.id), rev);
+  const results = useResults(fs.bots.map((b) => b.id), rev, PLAY_LIST);
   const [closed, setClosed] = useState(new Set<string>());
   const over: Over[] = fs.bots
     .flatMap((bot) => (results.get(bot.id) ?? []).map((r) => ({ bot, r })))
     .filter((o) => !closed.has(`${o.bot.id}:${o.r.match}`))
     .sort((a, b) => b.r.t - a.r.t)
-    .slice(0, 100);
+    .slice(0, PLAY_LIST);
   const [filter, setFilter] = useState<'all' | 'live' | 'over'>('all');
   const [pick, setPick] = useState('');
   const photos = photosOf(fs);
