@@ -971,6 +971,198 @@
       "h": 330,
       "page": "parts",
       "title": "記事のシェアの画像 · タグごとの図"
+    },
+    "FigLiveIdle.dc.html": {
+      "x": 0,
+      "y": 10000,
+      "w": 760,
+      "h": 620,
+      "page": "site",
+      "title": "記事の動く図 · 押す前"
+    },
+    "FigLiveLoading.dc.html": {
+      "x": 840,
+      "y": 10000,
+      "w": 760,
+      "h": 620,
+      "page": "site",
+      "title": "記事の動く図 · 読み込み中"
+    },
+    "FigLiveRunning.dc.html": {
+      "x": 1680,
+      "y": 10000,
+      "w": 760,
+      "h": 620,
+      "page": "site",
+      "title": "記事の動く図 · 読んでいる"
+    },
+    "FigLiveFailed.dc.html": {
+      "x": 2520,
+      "y": 10000,
+      "w": 760,
+      "h": 620,
+      "page": "site",
+      "title": "記事の動く図 · 読み込めない"
+    },
+    "FigLiveSolve.dc.html": {
+      "x": 3360,
+      "y": 10000,
+      "w": 760,
+      "h": 620,
+      "page": "site",
+      "title": "記事の動く図 · 読切"
+    },
+    "FigLiveSel.dc.html": {
+      "x": 4200,
+      "y": 10000,
+      "w": 760,
+      "h": 800,
+      "page": "site",
+      "title": "記事の動く図 · 選択読み"
+    },
+    "FigLiveTt.dc.html": {
+      "x": 5040,
+      "y": 10000,
+      "w": 760,
+      "h": 800,
+      "page": "site",
+      "title": "記事の動く図 · 置換表"
+    },
+    "FigLiveClock.dc.html": {
+      "x": 5880,
+      "y": 10000,
+      "w": 760,
+      "h": 800,
+      "page": "site",
+      "title": "記事の動く図 · 持ち時間"
+    },
+    "FigLivePhoneSolve.dc.html": {
+      "x": 0,
+      "y": 11140,
+      "w": 390,
+      "h": 1000,
+      "page": "site",
+      "title": "記事の動く図 · 読切 · スマートフォン"
+    },
+    "FigLivePhoneClock.dc.html": {
+      "x": 470,
+      "y": 11140,
+      "w": 390,
+      "h": 1000,
+      "page": "site",
+      "title": "記事の動く図 · 持ち時間 · スマートフォン"
+    },
+    "FigLive.dc.html": {
+      "x": 1340,
+      "y": 11140,
+      "w": 760,
+      "h": 620,
+      "page": "site",
+      "title": "記事の動く図 (部品)"
+    },
+    "FigReplayA.dc.html": {
+      "x": 840,
+      "y": 12700,
+      "w": 760,
+      "h": 640,
+      "page": "site",
+      "title": "棋譜ビュアー · + 棋譜表 (list)"
+    },
+    "FigReplayStart.dc.html": {
+      "x": 1680,
+      "y": 12700,
+      "w": 760,
+      "h": 640,
+      "page": "site",
+      "title": "棋譜ビュアー · + 棋譜表 · 初手の前"
+    },
+    "FigReplayBook.dc.html": {
+      "x": 2520,
+      "y": 12700,
+      "w": 760,
+      "h": 640,
+      "page": "site",
+      "title": "棋譜ビュアー · + 棋譜表 + 手順 (lines) · 実戦"
+    },
+    "FigReplayBookAlt.dc.html": {
+      "x": 3360,
+      "y": 12700,
+      "w": 760,
+      "h": 640,
+      "page": "site",
+      "title": "棋譜ビュアー · + 棋譜表 + 手順 (lines) · 代替"
+    },
+    "FigReplayB.dc.html": {
+      "x": 4200,
+      "y": 12700,
+      "w": 760,
+      "h": 760,
+      "page": "site",
+      "title": "棋譜ビュアー · + 手ごとの値と帯 (series, bars) · 持ち時間"
+    },
+    "FigReplayCMid.dc.html": {
+      "x": 5040,
+      "y": 12700,
+      "w": 760,
+      "h": 720,
+      "page": "site",
+      "title": "棋譜ビュアー · + 2 つ目の盤 (compare) · 途中"
+    },
+    "FigReplayC.dc.html": {
+      "x": 5880,
+      "y": 12700,
+      "w": 760,
+      "h": 720,
+      "page": "site",
+      "title": "棋譜ビュアー · + 2 つ目の盤 (compare) · 同じ局面"
+    },
+    "FigReplayPhoneBook.dc.html": {
+      "x": 470,
+      "y": 13640,
+      "w": 390,
+      "h": 1250,
+      "page": "site",
+      "title": "棋譜ビュアー · + 棋譜表 + 手順 · スマートフォン"
+    },
+    "FigReplayPhoneC.dc.html": {
+      "x": 940,
+      "y": 13640,
+      "w": 390,
+      "h": 1500,
+      "page": "site",
+      "title": "棋譜ビュアー · + 2 つ目の盤 · スマートフォン"
+    },
+    "FigReplayS.dc.html": {
+      "x": 0,
+      "y": 12700,
+      "w": 760,
+      "h": 600,
+      "page": "site",
+      "title": "棋譜ビュアー · 盤と手送り"
+    },
+    "FigReplayPhoneS.dc.html": {
+      "x": 0,
+      "y": 13640,
+      "w": 390,
+      "h": 760,
+      "page": "site",
+      "title": "棋譜ビュアー · 盤と手送り · スマートフォン"
+    },
+    "FigReplay.dc.html": {
+      "x": 1810,
+      "y": 13640,
+      "w": 760,
+      "h": 720,
+      "page": "site",
+      "title": "記事の棋譜ビュアー (部品)"
+    },
+    "FigReplayStable.dc.html": {
+      "x": 6720,
+      "y": 12700,
+      "w": 640,
+      "h": 640,
+      "page": "site",
+      "title": "棋譜ビュアー · + 枠 (marks) · 確定石"
     }
   },
   "createdOnFiles": {
@@ -990,7 +1182,24 @@
     "page": "skeleton",
     "view": "canvas"
   },
-  "notes": {},
+  "notes": {
+    "figlive": {
+      "kind": "title1",
+      "maxW": 4000,
+      "page": "site",
+      "text": "記事の動く図",
+      "x": 0,
+      "y": 9700
+    },
+    "figreplay": {
+      "kind": "title1",
+      "maxW": 4000,
+      "page": "site",
+      "text": "記事の棋譜ビュアー",
+      "x": 0,
+      "y": 12400
+    }
+  },
   "order": [
     "Main.dc.html",
     "Sitemap.dc.html",
@@ -1100,7 +1309,31 @@
     "FigBoardPhone.dc.html",
     "FigPatterns.dc.html",
     "FigPatternsPhone.dc.html",
-    "OgpNoteMotifs.dc.html"
+    "OgpNoteMotifs.dc.html",
+    "FigLiveIdle.dc.html",
+    "FigLiveLoading.dc.html",
+    "FigLiveRunning.dc.html",
+    "FigLiveFailed.dc.html",
+    "FigLiveSolve.dc.html",
+    "FigLiveSel.dc.html",
+    "FigLiveTt.dc.html",
+    "FigLiveClock.dc.html",
+    "FigLivePhoneSolve.dc.html",
+    "FigLivePhoneClock.dc.html",
+    "FigLive.dc.html",
+    "FigReplayS.dc.html",
+    "FigReplayA.dc.html",
+    "FigReplayStart.dc.html",
+    "FigReplayBook.dc.html",
+    "FigReplayBookAlt.dc.html",
+    "FigReplayB.dc.html",
+    "FigReplayCMid.dc.html",
+    "FigReplayC.dc.html",
+    "FigReplayStable.dc.html",
+    "FigReplayPhoneS.dc.html",
+    "FigReplayPhoneBook.dc.html",
+    "FigReplayPhoneC.dc.html",
+    "FigReplay.dc.html"
   ],
   "pages": [
     {

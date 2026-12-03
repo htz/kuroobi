@@ -8,6 +8,8 @@ tags: [search]
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigBars } from '../../../components/notes/FigBars';
 import { FigColumns, FigLines } from '../../../components/notes/FigAxis';
+import { FigLive } from '../../../components/notes/FigLive';
+import { FigReplay } from '../../../components/notes/FigReplay';
 
 How much to spend on a move, and where to start solving. **Get this wrong, and the search's
 strength does not show.**
@@ -67,6 +69,13 @@ budget = max(0.02 s, 1.8 × r / max(4.8, 37 − n))   (n is the disc count)
   shallower. A game resumed after an adjournment works as is
 - **No time held back for the endgame.** A few seconds left around move 50 is what the
   formula intends
+
+<FigLive client:visible lang="en" demo="clock" caption="Per time left, the move’s budget and the time it actually used" />
+
+<FigReplay client:visible lang="en" caption="One game with 60 seconds a side: the time each move used, and the mover's time left" moves="c4e3f5e6f6c5c3c6d3d2e2b3e1f4f3f2f1c2b1g4g3g5h6h5d6d7f7h3g6c7d8e8f8e7b4b6a6a5b5b7a4d1h4h7c1a3a8a7a2h2g7h8b8c8g8g2h1g1b2a1" at={20} series={[
+  { label: 'Time this move used', values: [0.0, 0.0, 4.61, 6.96, 3.31, 2.12, 2.97, 6.78, 3.39, 0.04, 4.12, 5.84, 6.79, 1.88, 0.47, 4.09, 3.43, 3.49, 6.94, 6.89, 0.05, 1.5, 0.02, 3.31, 4.38, 3.4, 0.23, 3.51, 6.23, 3.07, 4.15, 1.92, 2.6, 0.01, 0.02, 1.1, 0.15, 0.08, 0.08, 0.02, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.0, 0.0, 0.0, 0.01, 0.01, 0.0], unit: ' s', digits: 2, bars: true },
+  { label: "Mover's time left", values: [60.0, 60.0, 55.4, 53.0, 52.1, 50.9, 49.1, 44.1, 45.7, 44.1, 41.6, 38.3, 34.8, 36.4, 34.3, 32.3, 30.9, 28.8, 24.0, 21.9, 23.9, 20.4, 23.9, 17.1, 19.5, 13.7, 19.3, 10.2, 13.1, 7.1, 8.9, 5.2, 6.3, 5.2, 6.3, 4.1, 6.1, 4.0, 6.1, 4.0, 6.1, 4.0, 6.0, 4.0, 6.0, 4.0, 6.0, 4.0, 6.0, 4.0, 6.0, 3.9, 6.0, 3.9, 6.0, 3.9, 6.0, 3.9, 6.0, 3.9], unit: ' s', digits: 1 },
+]} />
 
 ### A denominator that counts moves that never happen leaves time over
 

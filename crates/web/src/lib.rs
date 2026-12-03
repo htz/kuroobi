@@ -164,12 +164,14 @@ pub extern "C" fn evaluate(depth: u32, solve_empties: u32) -> f32 {
 
 /// For study: every legal move valued at `depth` (one more when the game's search ends at the other parity),
 /// solved outright when no deeper than that.
-/// Returns how many moves were valued; read them with [`analysis_move`] and [`analysis_score`], best first.
+/// Returns how many moves were valued; read them with [`analysis_move`] and [`analysis_score`], best first,
+/// and the positions it took with [`last_nodes`].
 #[no_mangle]
 pub extern "C" fn analyze(depth: u32) -> u32 {
     with_ai(0, |ai| {
         let mut out = Vec::new();
         let board = ai.board;
+        let before = ai.engine.nodes();
         ai.engine
             .analyze_deepening(&board, depth.max(1), |_, moves, _| {
                 out = moves
@@ -178,6 +180,7 @@ pub extern "C" fn analyze(depth: u32) -> u32 {
                     .collect();
                 false
             });
+        ai.nodes = ai.engine.nodes() - before;
         ai.analysis = out;
         ai.analysis.len() as u32
     })
@@ -204,6 +207,14 @@ pub extern "C" fn last_depth() -> i32 {
         } else {
             ai.last.depth as i32
         }
+    })
+}
+
+/// The time the last [`choose`] was given, in milliseconds; 0 after any other search.
+#[no_mangle]
+pub extern "C" fn last_budget_ms() -> f64 {
+    with_ai(0.0, |ai| {
+        ai.last.budget.map_or(0.0, |b| b.as_secs_f64() * 1000.0)
     })
 }
 

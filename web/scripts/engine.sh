@@ -18,13 +18,15 @@ cp "$here/../target/wasm32-wasip1-threads/release/kuroobi_ai.wasm" "$out/kuroobi
 cp "$out/kuroobi_ai_mt.wasm" "$out/kuroobi_ai-mt-$(hash12 "$out/kuroobi_ai_mt.wasm").wasm"
 
 [ "${1:-}" = --wasm ] && exit 0
-# Prints `"url":"/engine/<name>-<hash>.bin","bytes":<size>` for model/<name>.bin, copied in under that name.
+# Prints `"url":"/engine/<name>-<hash>.bin","bytes":<size>,"sent":<brotli size>` for model/<name>.bin, copied in
+# under that name; without brotli, "sent" is left out and the page shows the size itself.
 stage() {
   f=$here/model/$1.bin
   [ -s "$f" ] || { echo "no $f" >&2; exit 1; }
   n=$1-$(hash12 "$f").bin
   cp "$f" "$out/$n"
   printf '"url":"/engine/%s","bytes":%s' "$n" "$(wc -c < "$f" | tr -d ' ')"
+  if command -v brotli > /dev/null; then printf ',"sent":%s' "$(brotli -q 11 -c "$f" | wc -c | tr -d ' ')"; fi
 }
 net=$(stage eval)
 order=$(stage endgame)

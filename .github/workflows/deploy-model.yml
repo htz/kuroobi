@@ -51,14 +51,14 @@ jobs:
             hash=$(if command -v sha256sum > /dev/null; then sha256sum "$model"; else shasum -a 256 "$model"; fi | cut -c1-12)
             name=$1-$hash.bin
             # CloudFront compresses only up to 10 MB, so the model goes up brotli-compressed; the index carries the
-            # real size because a compressed response's length is not it.
+            # real size because a compressed response's length is not it, and the compressed one a reader downloads.
+            brotli -q 11 -c "$model" > "$stage/$1"
             if ! aws s3api head-object --bucket "$bucket" --key "engine/$name" > /dev/null 2>&1; then
-              brotli -q 11 -c "$model" > "$stage/$1"
               # Its progress goes to stderr: stdout is the entry the caller captures.
               aws s3 cp "$stage/$1" "s3://$bucket/engine/$name" --content-encoding br \
                 --content-type application/octet-stream --cache-control 'public, max-age=31536000, immutable' >&2
             fi
-            printf '"url":"/engine/%s","bytes":%s' "$name" "$(wc -c < "$model" | tr -d ' ')"
+            printf '"url":"/engine/%s","bytes":%s,"sent":%s' "$name" "$(wc -c < "$model" | tr -d ' ')" "$(wc -c < "$stage/$1" | tr -d ' ')"
           }
           net=$(upload eval)
           order=$(upload endgame)

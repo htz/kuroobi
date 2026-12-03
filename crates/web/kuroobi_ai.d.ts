@@ -9,6 +9,11 @@ export interface Choice {
   nodes: number;
 }
 
+export interface ClockChoice extends Choice {
+  /** The time the clock gave this move, in milliseconds. */
+  budget: number;
+}
+
 export interface Valued {
   move: number;
   score: number;
@@ -26,9 +31,11 @@ export class KuroobiAI {
   ): Promise<KuroobiAI>;
   newGame(): void;
   setPosition(black: bigint, white: bigint, blackToMove: boolean): void;
-  choose(clockMs: number): Choice;
+  choose(clockMs: number): ClockChoice;
   chooseLevel(depth: number, solveEmpties: number): Choice;
   evaluate(depth: number, solveEmpties: number): { score: number; exact: boolean; depth: number; selective: number };
   analyze(depth: number): Valued[];
+  /** The positions the last search or analysis took. */
+  lastNodes(): number;
   stop(): void;
 }

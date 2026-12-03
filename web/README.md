@@ -59,7 +59,8 @@ them the page is not isolated and the engine runs on one thread.
 The wasm and the model are named by their hash (`engine/kuroobi_ai-<hash>.wasm`,
 `engine/kuroobi_ai-mt-<hash>.wasm`, `engine/eval-<hash>.bin`, `engine/endgame-<hash>.bin`)
 and cached for a year. The site names its wasm at build time; the model it finds at run time in
-`engine/model.json`, which is never cached and also gives the two files' sizes, so a new model needs no new
+`engine/model.json`, which is never cached and also gives the two files' sizes (and what each downloads as, for
+the notes' live figures), so a new model needs no new
 site. Both go up brotli-compressed, since CloudFront compresses only files up to 10 MB. Pages are checked
 again on every visit. The distribution must serve `dir/index.html` for `dir/` and `/404.html` for missing
 paths.

@@ -8,6 +8,7 @@ tags: [book]
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
 import { FigLines } from '../../../components/notes/FigAxis';
+import { FigReplay } from '../../../components/notes/FigReplay';
 
 定石は 2 層です。
 
@@ -134,6 +135,72 @@ import { FigLines } from '../../../components/notes/FigAxis';
     { n: '終局', val: '−4', role: 'bad' },
   ]}
 />
+
+<FigReplay client:visible lang="ja" caption="ランダムに 8 手進めた開局から KUROOBI 同士で打った 1 局 (黒 +6)。書き戻した後の、指した手と代替の値 (打った側から見た石差)" at={8} list lines={[
+  { label: '実戦', moves: 'c4e3f5c5c3g6e2c2b4a3c6d6e6c7b5a4c8d3d2f3f2f6b3d1g5f4a6g1e7a5a2h6b6f7h5g4f1e1h7d8d7b7h4b8g3g7h8g8b1h3h2g2f8e8a8a7h1a1c1b2', notes: {
+    1: { value: '−0.2', text: '代替 f5 −0.2' },
+    2: { value: '+0.2', text: '代替 c3 −0.6' },
+    3: { value: '−0.3', text: '代替 f6 −0.2' },
+    4: { value: '−1.5', text: '代替 e6 +0.3' },
+    5: { value: '+0.5', text: '代替 f4 +1.5' },
+    6: { value: '−2.5', text: '代替 b4 −0.5' },
+    7: { value: '−3.1', text: '代替 c6 +2.5' },
+    8: { value: '−4.9', role: 'bad', text: '敗着 · 代替 d3 +3.1' },
+    9: { value: '+4.9', text: '代替 b3 +1.9' },
+    10: { value: '−7.3', text: '代替 d3 −4.9' },
+    11: { value: '+6.4', text: '代替 g5 +7.3' },
+    12: { value: '−7.8', text: '代替 d3 −6.4' },
+    13: { value: '+6.2', text: '代替 b5 +7.8' },
+    14: { value: '−6.2', text: '代替 d7 −7.6' },
+    15: { value: '+6.2', text: '代替 g5 +6.2' },
+    16: { value: '−6.2', text: '代替 d7 −6.2' },
+    17: { value: '+5.4', text: '代替 g5 +6.2' },
+    18: { value: '−5.4', text: '代替 d7 −7.6' },
+    19: { value: '+5.4', text: '代替 f4 +0.6' },
+    20: { value: '−5.4', text: '代替 f1 −8.1' },
+    21: { value: '+5.4', text: '代替 b3 +4.3' },
+    22: { value: '−5.4', text: '代替 d7 −6.2' },
+    23: { value: '+5.4', text: '代替 f4 +3.7' },
+    24: { value: '−5.7', text: '代替 b7 −5.4' },
+    25: { value: '+5.7', text: '代替 e1 +5.4' },
+    26: { value: '−6.2', text: '代替 d7 −5.7' },
+    27: { value: '+6.2', text: '代替 g4 +5.1' },
+    28: { value: '−6.2', text: '代替 h5 −7.5' },
+    29: { value: '+6.2', text: '代替 a5 +6.0' },
+    30: { value: '−6.6', text: '代替 h6 −6.2' },
+    31: { value: '+6.6', text: '代替 g3 +0.1' },
+    32: { value: '−6.6', text: '代替 g4 −7.0' },
+    33: { value: '+4.2', text: '代替 c1 +6.6' },
+    34: { value: '−4.2', text: '代替 d8 −5.3' },
+    35: { value: '+4.2', text: '代替 f1 +2.0' },
+    36: { value: '−6.0', text: '代替 b7 −4.2' },
+    37: { value: '+6.0', text: '代替 h4 +1.8' },
+    38: { value: '−6.0', text: '代替 h4 −16.4' },
+    39: { value: '+6.0', text: '代替 h4 −2.3' },
+    40: { value: '−6.0', text: '代替 b7 −6.2' },
+    41: { value: '+6.0', text: '代替 h4 −9.4' },
+    42: { value: '−6.0', text: '代替 b8 −12.0' },
+    43: { value: '+6.0', text: '代替 b1 +2.0' },
+    44: { value: '−6.0', text: '代替 g3 −8.0' },
+    45: { value: '+6.0', text: '代替 b1 +2.0' },
+    46: { value: '−6.0', text: '代替 h2 −14.0' },
+    47: { value: '+6.0', text: '代替 b1 +6.0' },
+    48: { value: '−6.0', text: '代替 h3 −14.0' },
+    49: { value: '+6.0', text: '代替 f8 +4.0' },
+    50: { value: '−6.0', text: '代替 h2 −8.0' },
+    51: { value: '+6.0', text: '代替 f8 +6.0' },
+    52: { value: '−6.0', text: '代替 a7 −14.0' },
+    53: { value: '+6.0', text: '代替 e8 +6.0' },
+    54: { value: '−6.0', text: '代替 a7 −16.0' },
+    55: { value: '+6.0', text: '代替 c1 −8.0' },
+    56: { value: '−6.0', text: '代替 c1 −34.0' },
+    57: { value: '+6.0', text: '代替 c1 −6.0' },
+    58: { value: '−6.0', text: '代替 c1 −10.0' },
+    59: { value: '+6.0', text: '' },
+    60: { value: '−6.0', text: '' }
+  } },
+  { label: '代替', moves: 'c4e3f5c5c3g6e2d3', notes: { 8: { value: '+3.1', role: 'ok', text: '定石が選び直す手' } } },
+]} />
 
 対局が終わるたびに自動で走ります。通った各局面に**指した手**と**代替** (それ以外の合法手の
 最善、深さ 18) を評価して持たせ、終局の石差 (終局していなければ最後の局面の探索値) を

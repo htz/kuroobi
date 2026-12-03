@@ -8,11 +8,12 @@ export type Request =
   | { id: number; kind: 'choose'; cells: Cell[]; turn: Side; level: Level }
   | { id: number; kind: 'evaluate'; cells: Cell[]; turn: Side; level: Level }
   | { id: number; kind: 'analyze'; cells: Cell[]; turn: Side; depth: number }
+  | { id: number; kind: 'clock'; cells: Cell[]; turn: Side; ms: number }
   | { id: number; kind: 'newGame' };
 
 /** KUROOBI's move, and what it took: `nodes` searched in `ms` milliseconds. */
-/** `selective`: a selective endgame solve's confidence in %, 0 when it was not one. */
-export type Choice = { move: number; score: number; depth: number; exact: boolean; selective: number; nodes: number; ms: number };
+/** `selective`: a selective endgame solve's confidence in %, 0 when it was not one. `budget`: the ms a clock gave it, 0 off the clock. */
+export type Choice = { move: number; score: number; depth: number; exact: boolean; selective: number; nodes: number; ms: number; budget: number };
 export type Valued = { move: number; score: number };
 /** `depth` is how deep the search reached; 0 when the value was solved. */
 export type Value = { score: number; exact: boolean; depth: number; selective: number };
@@ -23,7 +24,7 @@ export type Reply =
   | { kind: 'failed'; message: string }
   | { id: number; kind: 'choose'; choice: Choice }
   | { id: number; kind: 'evaluate'; value: Value }
-  | { id: number; kind: 'analyze'; moves: Valued[] }
+  | { id: number; kind: 'analyze'; moves: Valued[]; nodes: number; ms: number }
   | { id: number; kind: 'newGame' };
 
 /** The wasm is the site's own, named by its hash at build time (scripts/engine.sh puts it there). */
@@ -36,5 +37,6 @@ export const WASM_MT_URL = `/engine/kuroobi_ai-mt-${__WASM_MT_HASH__}.wasm`;
  * one again only when it changed) and their sizes.
  */
 export const MODEL_INDEX = '/engine/model.json';
-export type ModelFile = { url: string; bytes: number };
+/** `bytes` the file's size, `sent` what a reader downloads of it (compressed; absent where it is not). */
+export type ModelFile = { url: string; bytes: number; sent?: number };
 export type ModelIndex = ModelFile & { order: ModelFile };

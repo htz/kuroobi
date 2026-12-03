@@ -8,6 +8,7 @@ tags: [search]
 import { FigBars, FigRange } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLines } from '../../../components/notes/FigAxis';
+import { FigLive } from '../../../components/notes/FigLive';
 
 A method that estimates a deep search's value from a shallow one and **prunes branches expected to fall
 outside the window**. It can be wrong, and in exchange it reads deeper. **Whether it works is decided almost
@@ -225,6 +226,8 @@ instead of the midgame search. For each number of empties, `t` is **the most acc
 - At 25 empties it is 1.40 discs, about the midgame search's 1.45. From 26 every `t` is slower, so the midgame search is used
 - The value is the answer, so it **prunes on both sides**. The first window is ±6 around the 2-ply value
 - The probe is a shallow NNUE search: with 25+ empties at the root, 6 plies at nodes with 20+ empties and 2 below; with 24 or fewer at the root, 3 plies
+
+<FigLive client:visible lang="en" demo="selective" caption="Selective (t = 1.1) against the exact solve, on this device" />
 
 ## Use in the exact solve's run-up
 

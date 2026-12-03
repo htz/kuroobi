@@ -247,5 +247,31 @@
     "wrong": "wrong",
     "more": "{n} more",
     "caption": "{set} #{no} · {e} empty · {side} to move"
+  },
+  "live": {
+    "position": "Position",
+    "clock": "Time left",
+    "size": "{mb} MB the first time",
+    "reading": "Reading",
+    "solve": "Solve",
+    "selective": "Selective",
+    "exact": "Exact",
+    "read": "Read",
+    "clear": "Clear the table",
+    "choose": "Choose a move",
+    "value": "Disc diff",
+    "best": "Best",
+    "how": "Solve",
+    "confidence": "Confidence",
+    "run": "Run",
+    "budget": "Budget",
+    "used": "Used",
+    "nth": "Run {n}",
+    "cleared": "Run {n} (cleared)",
+    "empties": "{set} #{no} · {e} empty"
+  },
+  "replay": {
+    "same": "Same position",
+    "lines": "Line"
   }
 }
