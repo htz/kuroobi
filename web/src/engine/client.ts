@@ -11,6 +11,7 @@ export class Engine {
   private worker!: Worker;
   private next = 1;
   private pending = new Map<number, (r: Reply) => void>();
+  private budgets = new Map<number, (ms: number) => void>();
   onProgress: (loaded: number, total: number) => void = () => {};
   ready!: Promise<void>;
   /** The threads it searches on, known once ready. */
@@ -31,9 +32,11 @@ export class Engine {
           resolve();
         }
         else if (r.kind === 'failed') reject(new Error(r.message));
+        else if (r.kind === 'budget') this.budgets.get(r.id)?.(r.ms);
         else {
           this.pending.get(r.id)?.(r);
           this.pending.delete(r.id);
+          this.budgets.delete(r.id);
         }
       };
     });
@@ -43,6 +46,7 @@ export class Engine {
   restart(): Promise<void> {
     this.worker.terminate();
     this.pending.clear();
+    this.budgets.clear();
     this.start();
     return this.ready;
   }
@@ -65,8 +69,10 @@ export class Engine {
     return (r as Extract<Reply, { kind: 'choose' }>).choice;
   }
 
-  /** The move KUROOBI plays with `ms` left on its clock, and the time the clock gave it. */
-  async clock(cells: Cell[], turn: Side, ms: number): Promise<Choice> {
+  /** The move KUROOBI plays with `ms` left on its clock, and the time the clock gave it; `onBudget` hears that
+   *  time as the search starts. */
+  async clock(cells: Cell[], turn: Side, ms: number, onBudget?: (ms: number) => void): Promise<Choice> {
+    if (onBudget) this.budgets.set(this.next, onBudget);
     const r = await this.ask({ kind: 'clock', cells, turn, ms });
     return (r as Extract<Reply, { kind: 'choose' }>).choice;
   }

@@ -1036,6 +1036,14 @@
       "page": "site",
       "title": "記事の動く図 · 持ち時間"
     },
+    "FigLiveClockRun.dc.html": {
+      "x": 6720,
+      "y": 10000,
+      "w": 760,
+      "h": 800,
+      "page": "site",
+      "title": "記事の動く図 · 持ち時間 · 読んでいる途中"
+    },
     "FigLivePhoneSolve.dc.html": {
       "x": 0,
       "y": 11140,
@@ -1318,6 +1326,7 @@
     "FigLiveSel.dc.html",
     "FigLiveTt.dc.html",
     "FigLiveClock.dc.html",
+    "FigLiveClockRun.dc.html",
     "FigLivePhoneSolve.dc.html",
     "FigLivePhoneClock.dc.html",
     "FigLive.dc.html",

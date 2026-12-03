@@ -31,6 +31,8 @@ export class KuroobiAI {
   ): Promise<KuroobiAI>;
   newGame(): void;
   setPosition(black: bigint, white: bigint, blackToMove: boolean): void;
+  /** The ms `choose(clockMs)` would start its search with here, before it runs. */
+  clockBudget(clockMs: number): number;
   choose(clockMs: number): ClockChoice;
   chooseLevel(depth: number, solveEmpties: number): Choice;
   evaluate(depth: number, solveEmpties: number): { score: number; exact: boolean; depth: number; selective: number };

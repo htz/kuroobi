@@ -23,6 +23,8 @@ export type Reply =
   | { kind: 'ready'; threads: number }
   | { kind: 'failed'; message: string }
   | { id: number; kind: 'choose'; choice: Choice }
+  /** Sent as a clock move starts: the ms its search begins with, before the move comes back. */
+  | { id: number; kind: 'budget'; ms: number }
   | { id: number; kind: 'evaluate'; value: Value }
   | { id: number; kind: 'analyze'; moves: Valued[]; nodes: number; ms: number }
   | { id: number; kind: 'newGame' };

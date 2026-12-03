@@ -3,7 +3,7 @@
 // beside the first, a word on a move.
 import React from 'react';
 import { t, type Lang } from '../../i18n';
-import { parseSquare, play, START, type Position } from '../../lib/othello';
+import { legal, parseSquare, play, START, type Position } from '../../lib/othello';
 import { Board, BoardDefs } from '../Board';
 import { KifuTable, Segmented, StepNav, type Move } from '../ui';
 import { cx, Figure, fmt } from './figure';
@@ -63,11 +63,16 @@ export function FigReplay({ lang, caption, moves, lines, at: start = 0, nav = tr
   const total = Math.max(main.moves.length, other?.moves.length ?? 0);
   const [at, setAt] = React.useState(Math.min(start, total));
   const go = (n: number) => setAt(Math.max(0, Math.min(total, n)));
+  // A shorter line keeps the ply only as far as it goes.
+  const pickLine = (i: number) => {
+    setLine(i);
+    setAt((a) => Math.min(a, steps(all[i].moves).moves.length));
+  };
   const here = (s: Step[]) => s[Math.min(at, s.length - 1)];
 
   const marked = (marks?.[at]?.toLowerCase().match(/[a-h][1-8]/g) ?? []).map(parseSquare);
   const board = (s: Step, own = true) => (
-    <Board lang={lang} cells={s.pos.cells} last={s.last} marks={own ? marked : undefined} turn={s.pos.turn === 1 ? 'b' : 'w'} coords disabled />
+    <Board lang={lang} cells={s.pos.cells} legal={legal(s.pos.cells, s.pos.turn)} last={s.last} marks={own ? marked : undefined} turn={s.pos.turn === 1 ? 'b' : 'w'} coords disabled />
   );
   const stepNav = nav && <StepNav lang={lang} at={at} total={total} onJump={go} />;
 
@@ -117,7 +122,7 @@ export function FigReplay({ lang, caption, moves, lines, at: start = 0, nav = tr
         {side && (
           <div className="rp-col">
             {all.length > 1 && (
-              <Segmented label={R('lines')} items={all.map((l, i) => ({ label: l.label, on: i === lineAt, onSelect: () => setLine(i) }))} />
+              <Segmented label={R('lines')} items={all.map((l, i) => ({ label: l.label, on: i === lineAt, onSelect: () => pickLine(i) }))} />
             )}
             {note && (
               <div className="rp-note">

@@ -266,6 +266,7 @@
     "run": "Run",
     "budget": "Budget",
     "used": "Used",
+    "over": "Past the budget",
     "nth": "Run {n}",
     "cleared": "Run {n} (cleared)",
     "empties": "{set} #{no} · {e} empty"

@@ -142,6 +142,19 @@ pub extern "C" fn choose(clock_ms: u32) -> i32 {
     })
 }
 
+/// The time [`choose`] would start its search with at `clock_ms`, in milliseconds; read before it, so a page
+/// can show it while the move is being chosen.
+#[no_mangle]
+pub extern "C" fn clock_budget_ms(clock_ms: u32) -> f64 {
+    with_ai(0.0, |ai| {
+        let board = ai.board;
+        ai.engine
+            .clock_budget(&board, Duration::from_millis(clock_ms.into()))
+            .as_secs_f64()
+            * 1000.0
+    })
+}
+
 /// The move at a fixed strength, as the app's levels play: a `depth`-deep search, the exact solve
 /// once `solve_empties` or fewer squares are left, or just above that at the deeper levels a selective one. -1 when there is none to play.
 #[no_mangle]

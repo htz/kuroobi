@@ -94,13 +94,13 @@ body{margin:0}
 <sc-if value="{{showBars}}" hint-placeholder-val="{{false}}">
 <div>
 <sc-if value="{{bars.legend}}" hint-placeholder-val="{{false}}">
-<div class="fg-legend"><span><i class="fg-key fg-key-quiet"></i>{{bars.legend.a}}</span><span><i class="fg-key"></i>{{bars.legend.b}}</span></div>
+<div class="fg-legend"><span><i class="fg-key fg-key-quiet"></i>{{bars.legend.a}}</span><span><i class="fg-key"></i>{{bars.legend.b}}</span><sc-if value="{{bars.legend.c}}" hint-placeholder-val="{{false}}"><span><i class="fg-key fg-key-bad"></i>{{bars.legend.c}}</span></sc-if></div>
 </sc-if>
 <div class="fg-bars">
 <sc-for list="{{bars.rows}}" as="r" hint-placeholder-count="2">
 <div class="fg-bar-label">{{r.label}}</div>
-<div class="{{r.track}}"><sc-for list="{{r.bars}}" as="b" hint-placeholder-count="1"><i class="{{b.cls}}" style="{{b.style}}"></i></sc-for></div>
-<div class="{{r.valCls}}"><sc-for list="{{r.bars}}" as="b" hint-placeholder-count="1"><span class="{{b.valCls}}">{{b.text}}</span></sc-for></div>
+<div class="fg-bar-track"><i class="fg-bar fg-quiet" style="{{r.budget}}"></i><i class="fg-bar" style="{{r.used}}"></i><sc-if value="{{r.over}}" hint-placeholder-val="{{false}}"><i class="fg-bar fg-over" style="{{r.past}}"></i></sc-if><i class="fg-bar-mark" style="{{r.mark}}"></i></div>
+<div class="{{r.valCls}}">{{r.val}}</div>
 </sc-for>
 </div>
 </div>
@@ -125,15 +125,15 @@ class Component extends DCLogic {
     const t = ja ? {
       position: '局面', clock: '持ち時間', size: '初回 26.4 MB', loading: '評価関数を読み込んでいます', failed: '評価関数を読み込めませんでした', reload: 'ページを再読み込み',
       reading: '読んでいます', stop: '止める', solve: '読み切る', selective: '選択読み', exact: '読切', read: '読む', clear: '表を消す', choose: '手を選ぶ',
-      value: '石差', best: '最善', nodes: 'ノード数', time: '時間', nps: 'NPS', how: '読み方', conf: '確率', run: '回', move: '手', depth: '深さ', budget: '予算', used: '使った時間',
+      value: '石差', best: '最善', nodes: 'ノード数', time: '時間', nps: 'NPS', how: '読み方', conf: '確率', run: '回', move: '手', depth: '深さ', budget: '予算', used: '使った時間', over: '予算を超えた分',
       sec: (x) => x + ' 秒', nth: (n) => n + ' 回目', cleared: (n) => n + ' 回目 (消した後)', legend: '読切',
-      caps: { solve: 'この端末で読み切る。盤の数字は各手の厳密な石差', selective: '選択読み (t = 1.1) と読切を、この端末で比べる', tt: '同じ局面を深さ 20 で読み直す。表が残ると 2 回目は速い', clock: '持ち時間ごとの、1 手の予算と実際に使った時間' },
+      caps: { solve: 'この端末で読み切る。盤の数字は各手の厳密な石差', selective: '選択読み (t = 1.1) と読切を、この端末で比べる', tt: '同じ局面を深さ 20 で読み直す。表が残ると 2 回目は速い', clock: '押した時点で決まる 1 手の予算と、そのうち実際に使った時間' },
     } : {
       position: 'Position', clock: 'Time left', size: '26.4 MB the first time', loading: 'Loading the evaluation', failed: 'Could not load the evaluation', reload: 'Reload the page',
       reading: 'Reading', stop: 'Stop', solve: 'Solve', selective: 'Selective', exact: 'Exact', read: 'Read', clear: 'Clear the table', choose: 'Choose a move',
-      value: 'Disc diff', best: 'Best', nodes: 'Nodes', time: 'Time', nps: 'NPS', how: 'Solve', conf: 'Confidence', run: 'Run', move: 'Move', depth: 'Depth', budget: 'Budget', used: 'Used',
+      value: 'Disc diff', best: 'Best', nodes: 'Nodes', time: 'Time', nps: 'NPS', how: 'Solve', conf: 'Confidence', run: 'Run', move: 'Move', depth: 'Depth', budget: 'Budget', used: 'Used', over: 'Past the budget',
       sec: (x) => x + ' s', nth: (n) => 'Run ' + n, cleared: (n) => 'Run ' + n + ' (cleared)', legend: 'Solved',
-      caps: { solve: "Solved on this device: each move's exact disc difference on the board", selective: 'Selective (t = 1.1) against the exact solve, on this device', tt: 'The same position read again at depth 20: with the table kept, the second run is fast', clock: 'Per time left, the move’s budget and the time it actually used' },
+      caps: { solve: "Solved on this device: each move's exact disc difference on the board", selective: 'Selective (t = 1.1) against the exact solve, on this device', tt: 'The same position read again at depth 20: with the table kept, the second run is fast', clock: 'The move’s budget, set when it starts, and how much of it the search used' },
     };
 
     // FFO #40, Black to move, 20 empties; its moves' exact values from problems/fforum-40-59.obf
@@ -158,15 +158,44 @@ class Component extends DCLogic {
       mid[sq] = me; out.forEach((x) => { mid[x] = me; }); me = 3 - me;
     }
 
+    // The squares the side to move can play, shown until a solve puts its values there
+    const flipsAt = (b, sq, side) => {
+      if (b[sq]) return 0;
+      const f0 = Math.floor(sq / 8), r0 = sq % 8; let n = 0;
+      for (const [df, dr] of D) {
+        let f = f0 + df, r = r0 + dr, k = 0;
+        while (f >= 0 && f < 8 && r >= 0 && r < 8 && b[f * 8 + r] === 3 - side) { k++; f += df; r += dr; }
+        if (k && f >= 0 && f < 8 && r >= 0 && r < 8 && b[f * 8 + r] === side) n += k;
+      }
+      return n;
+    };
+    const legalOf = (b, side) => b.flatMap((_, i) => (flipsAt(b, i, side) ? [i] : []));
+
     const done = state === 'done';
     // The table and the clock read the middle game: the solver empties its table every solve
     const midgame = demo === 'tt' || demo === 'clock';
     const busy = state === 'loading' || state === 'running';
     const cell = (text, right) => ({ text, style: right ? 'text-align: right; font-family: var(--ff-code)' : '' });
     const head = (text, right) => ({ text, style: right ? 'text-align: right' : '' });
-    // A bar of `pct` of the track, quiet for the baseline
-    const bar = (pct, text, quiet) => ({ cls: 'fg-bar' + (quiet ? ' fg-quiet' : ''), style: 'left: 0; width: ' + pct + '%', text, valCls: quiet ? 'fg-quiet' : '' });
-        const two = (label, a, b) => ({ label, track: 'fg-bar-track fg-two', valCls: 'fg-bar-val fg-two', bars: [a, b] });
+    // One bar per clock: the track is the budget, known when the button is pressed; the time used fills it as the
+    // search runs, so a move that settles early stops short of the end
+    // The budget sits at 80% of the track from the press, so the time used runs on past its mark when a search
+    // overruns; the rest of the track is only rescaled when even that is passed
+    const clockRow = (s, used, budget) => {
+      const full = Math.max(budget / 0.8, used);
+      const pct = (x) => (x / full) * 100;
+      const b = pct(budget), over = used > budget;
+      return {
+        label: t.sec(s), over,
+        budget: 'left: 0; width: ' + b + '%',
+        used: 'left: 0; width: ' + pct(Math.min(used, budget)) + '%',
+        past: 'left: ' + b + '%; width: ' + pct(Math.max(0, used - budget)) + '%',
+        mark: 'left: ' + b + '%',
+        valCls: over ? 'fg-bar-val fg-over' : 'fg-bar-val',
+        val: used.toFixed(2) + ' / ' + t.sec(budget.toFixed(2)),
+      };
+    };
+    const clockBars = (rows) => ({ legend: { a: t.budget, b: t.used, c: rows.some((r) => r.over) ? t.over : '' }, rows });
 
     let buttons = [], kv = [], table = null, bars = null, boardEvals = {};
     const run = (label, kind = 'primary') => ({ label: busy && kind === 'primary' && state === 'running' ? t.stop : label, kind: state === 'running' && kind === 'primary' ? 'secondary' : kind, off: state === 'loading' || state === 'failed' });
@@ -191,14 +220,13 @@ class Component extends DCLogic {
       };
     } else {
       buttons = [run(t.choose)];
-      if (done) bars = {
-        legend: { a: t.budget, b: t.used },
-        rows: [two(t.sec(60), bar(100, t.sec('13.92'), true), bar(100, t.sec('13.92'))), two(t.sec(10), bar(13.8, t.sec('1.92'), true), bar(13.8, t.sec('1.92'))), two(t.sec(3), bar(1.7, t.sec('0.24'), true), bar(1.3, t.sec('0.18')))],
-      };
+      if (done) bars = clockBars([clockRow(60, 13.92, 13.92), clockRow(10, 2.16, 1.92), clockRow(3, 0.18, 0.24)]);
+      // Pressed at 10 s after a run at 60 s: the budget is drawn at once and fills as it reads
+      if (state === 'running') bars = clockBars([clockRow(60, 13.92, 13.92), clockRow(10, 0.84, 1.92)]);
     }
 
     return {
-      legal: Object.keys(boardEvals).map(Number), lang, t, cells: midgame ? mid : cells, turn: midgame && me === 2 ? 'w' : 'b', yes: true, boardEvals, busy,
+      legal: Object.keys(boardEvals).length ? Object.keys(boardEvals).map(Number) : legalOf(midgame ? mid : cells, midgame ? me : 1), lang, t, cells: midgame ? mid : cells, turn: midgame && me === 2 ? 'w' : 'b', yes: true, boardEvals, busy,
       positions: [['40', 'FFO #40 · ' + (ja ? '空き 20' : '20 empty')], ['41', 'FFO #41 · ' + (ja ? '空き 22' : '22 empty')], ['44', 'FFO #44 · ' + (ja ? '空き 22' : '22 empty')]],
       clocks: [['60', t.sec(60)], ['10', t.sec(10)], ['3', t.sec(3)]],
       pickPos: !midgame, showLegend: Object.keys(boardEvals).length > 0, pickClock: demo === 'clock',

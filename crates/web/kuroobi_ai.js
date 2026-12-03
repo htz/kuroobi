@@ -103,6 +103,11 @@ export class KuroobiAI {
     this.x.set_position(BigInt.asUintN(64, black), BigInt.asUintN(64, white), blackToMove ? 1 : 0);
   }
 
+  /** The ms `choose(clockMs)` would start its search with here, before it runs. */
+  clockBudget(clockMs) {
+    return this.x.clock_budget_ms(clockMs >>> 0);
+  }
+
   /** The move to play with `clockMs` left; `move` is -1 when there is none to play. */
   choose(clockMs) {
     const move = this.x.choose(clockMs >>> 0);

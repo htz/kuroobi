@@ -8,7 +8,6 @@ tags: [search]
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigBars, FigRange } from '../../../components/notes/FigBars';
 import { FigColumns } from '../../../components/notes/FigAxis';
-import { FigReplay } from '../../../components/notes/FigReplay';
 
 The endgame is settled by exact solving. Strength beyond that depends on **how deep, and how
 wisely, the search reads the midgame it cannot solve**. On top of **iterative deepening +
@@ -386,8 +385,6 @@ new budget = min(budget + extension, remaining time × 0.5)      // never shorte
 
 30 pairs from openings of 8 random moves with colors swapped, 3 minutes on the clock, 8
 threads.
-
-<FigReplay client:visible lang="en" caption="One opening of 8 random moves" moves="c4e3f5c5c3g6e2c2" at={8} />
 
 | | With the decision | Without |
 | --- | --- | --- |
