@@ -97,9 +97,12 @@ pub fn table_bytes(bits: u32) -> usize {
 
 /// Two-way buckets of (key ^ data, data), so a torn write fails the key check.
 struct Table {
-    slots: Vec<(AtomicU64, AtomicU64)>,
+    slots: crate::zeroed::ZeroedTable<(AtomicU64, AtomicU64)>,
     mask: usize,
     generation: AtomicU64,
+    /// Something was written since the last clear; a table never written needs no clearing,
+    /// and clearing it would make the OS map every page of it.
+    used: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -160,16 +163,18 @@ impl Table {
     fn new(bits: u32) -> Table {
         let n = 1usize << bits.max(1);
         Table {
-            slots: (0..n)
-                .map(|_| (AtomicU64::new(0), AtomicU64::new(0)))
-                .collect(),
+            slots: crate::zeroed::ZeroedTable::new(n),
             mask: n - 2,
             generation: AtomicU64::new(0),
+            used: AtomicBool::new(false),
         }
     }
 
     fn clear(&self) {
-        for s in &self.slots {
+        if !self.used.swap(false, Relaxed) {
+            return;
+        }
+        for s in self.slots.iter() {
             s.0.store(0, Relaxed);
             s.1.store(0, Relaxed);
         }
@@ -1023,6 +1028,7 @@ impl ClockSearch {
     pub fn seed_move(&self, b: &Board, pos: Position) {
         let h = zobrist::board_hash(b.player_bb(), b.opponent_bb());
         if self.sh.table.get(h).is_none() {
+            self.sh.table.used.store(true, Relaxed);
             self.sh.table.put(
                 h,
                 Entry {
@@ -1127,6 +1133,7 @@ impl ClockSearch {
         let forced = moves.count_ones() == 1;
         let sh = self.sh.clone();
         sh.table.generation.fetch_add(1, Relaxed);
+        sh.table.used.store(true, Relaxed);
         for v in self.history.iter_mut().flatten() {
             *v /= HISTORY_DECAY;
         }

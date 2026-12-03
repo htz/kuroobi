@@ -153,7 +153,7 @@ fn tt_level(depth: u8, relax: u8) -> u32 {
 }
 
 pub struct SharedTt {
-    buckets: Vec<TtBucket>,
+    buckets: crate::zeroed::ZeroedTable<TtBucket>,
     mask: u64,
     epoch: std::sync::atomic::AtomicU8,
 }
@@ -207,7 +207,8 @@ impl SharedTt {
     pub fn new(bits: u32) -> SharedTt {
         let n = 1usize << bits.saturating_sub(2);
         SharedTt {
-            buckets: (0..n).map(|_| TtBucket::default()).collect(),
+            // All zero is an empty bucket (`TtBucket::default`).
+            buckets: crate::zeroed::ZeroedTable::new(n),
             mask: (n - 1) as u64,
             epoch: std::sync::atomic::AtomicU8::new(1),
         }
