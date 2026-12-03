@@ -35,7 +35,7 @@ export function FigBars({
   let lo = min ?? Math.min(0, ...all, -(band ?? 0));
   const hi = max ?? Math.max(0, ...all, band ?? 0);
   if (min === undefined && lo < 0) lo -= (hi - lo) * 0.1;
-  const at = (v: number) => ((v - lo) / (hi - lo)) * 100;
+  const at = (v: number) => ((v - lo) / (hi - lo || 1)) * 100;
   const paired = series !== undefined;
   return (
     <Figure caption={caption} legend={legend ?? (paired ? ([[series[0], 'quiet'], [series[1], 'main']] satisfies LegendItem[]) : undefined)}>

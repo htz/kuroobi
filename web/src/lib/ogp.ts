@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
@@ -231,18 +231,29 @@ function font(chars: string): Promise<string> {
   const key = [...new Set(chars)].sort().join('');
   let f = fonts.get(key);
   if (!f) {
+    const name = `${fonts.size}.ttf`;
     f = (async () => {
-      const css = await (await fetch(`https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@700&text=${encodeURIComponent(key)}`)).text();
+      const css = await (await get(`https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@700&text=${encodeURIComponent(key)}`)).text();
       const url = css.match(/src: url\((.+?)\) format\('(?:truetype|opentype)'\)/)?.[1];
       if (!url) throw new Error('share image: Google Fonts sent no TrueType font');
-      fontDir ||= mkdtempSync(join(tmpdir(), 'kuroobi-ogp-'));
-      const file = join(fontDir, `${fonts.size}.ttf`);
-      writeFileSync(file, Buffer.from(await (await fetch(url)).arrayBuffer()));
+      if (!fontDir) {
+        const dir = mkdtempSync(join(tmpdir(), 'kuroobi-ogp-'));
+        fontDir = dir;
+        process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+      }
+      const file = join(fontDir, name);
+      writeFileSync(file, Buffer.from(await (await get(url)).arrayBuffer()));
       return file;
     })();
     fonts.set(key, f);
   }
   return f;
+}
+
+async function get(url: string): Promise<Response> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`share image: ${url} answered ${res.status}`);
+  return res;
 }
 
 export async function ogpPng(title: string, tag: string, lang: Lang): Promise<Buffer> {

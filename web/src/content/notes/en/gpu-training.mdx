@@ -1,6 +1,6 @@
 ---
 title: Faster training on the GPU
-summary: When an evaluation function with sparse features (NNUE) is trained on the GPU, the heavy part can be the optimizer update rather than the forward and backward passes. What becomes the bottleneck, how much each fix saves, and how to resume a stopped run, following KUROOBI's trainer.
+summary: When an evaluation function with sparse features (NNUE) is trained on the GPU, the heavy part can be the optimizer update rather than the forward and backward passes. The bottleneck, how much each fix saves, and how to resume a stopped run.
 date: 2026-12-02
 tags: [eval]
 ---
@@ -9,42 +9,32 @@ import { FigBars } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
 
-When the training of an evaluation function with sparse features ([NNUE](/en/notes/nnue/)) moves
-to the GPU, **the heavy part can be the optimizer update (step), not the forward and backward
-passes**. The feature tables have over a million rows, and one batch touches only a tenth of them.
-
-This note covers what becomes the bottleneck when training of that shape runs on the GPU, and how
-much each fix saves.
+Train an eval with sparse features ([NNUE](/en/notes/nnue/)) on the GPU and **the heavy part
+can be the optimizer update (step)**. The tables run past a million rows, and one batch
+touches a tenth of them.
 
 ## Measurement conditions
 
-All measurements are on an Apple M1 Max (10 cores); the GPU runs WGSL kernels on top of Metal.
-One batch is 65,536 examples.
+- Apple M1 Max (10 cores), WGSL kernels on Metal. 65,536 examples per batch
+- Times are before/after each change, not a full run of today's kernel set
 
-What is trained is two sparse tables and one dense vector (the layers from L1 on, and each table's
-biases).
+Training covers two sparse tables and one dense vector (the layers from L1 on and each
+table's biases).
 
 | Sparse table | Rows | Width |
 | --- | ---: | ---: |
 | Feature table (shared by all stages) | 297K | 256 |
-| Phase table (6 game stages) | 1.78M | 128 |
-
-Times compare before and after each change. They are not a fresh end-to-end measurement of the
-current set of kernels.
+| Phase table (6 sets, 10 stages each) | 1.78M | 128 |
 
 ## Decide how to measure first
 
-Before producing numbers, **make the old and new paths switchable in the same binary.** Comparing
-separate builds mixes the machine's thermal drift with the effect of the change, and they cannot be
-separated.
-
-- Make an environment variable **force the old dense update**. Measure both ways with the same
-  binary, the same data and the same random seed
-- The measure is **the epoch's wall-clock time**. The per-kernel breakdown is for reference only
+- **Switch between old and new in the same executable.** An environment variable forces the
+  old dense update; measure both ways on the same data and the same random seed. Comparing
+  separate builds mixes in the machine's thermal swings
+- **The metric is epoch wall-clock time.** The per-kernel breakdown is for reference
   ([below](#kernel-time-is-not-a-substitute-for-wall-clock-time))
-- **The control is the val loss.** A speed-up means nothing if the training result changes, so
-  check val every time. The difference between two runs of the same setup (0.006 here) is the
-  threshold for "unchanged"
+- **The control is the val loss.** The difference between two runs of the same setup (0.006)
+  is the bar for "unchanged"
 
 ## One batch, step by step
 
@@ -64,23 +54,15 @@ separated.
   ]}
 />
 
-The CPU builds each example's features and, for each table row, the list of "examples that used
-this row" (CSR), and sends them. The GPU runs the forward and backward pass one example at a time,
-gathers the results per row into gradients, and finally updates the weights with Adam.
-
-When timing was first added, **47% of a batch was waiting for the GPU**, and two thirds of that
-GPU time was the final step. Not the forward pass, not the backward pass.
-
-These shares were measured on KUROOBI before any of the changes below.
+The CSR is, per table row, the list of examples that used it. At first, **47% of a batch was
+waiting for the GPU, and two thirds of that was step**.
 
 ## Update sparse tables sparsely
 
-Why step was slow is simple. **It walked all 1.78M rows of the phase table every batch.** One
-batch actually touches 196K rows (11%), so the other 89% were **read and written back with a zero
-gradient**. That is 5.5 GB read and written per batch.
-
-Bandwidth was fine. It measured 158 GB/s, against the M1 Max's limit of 400 GB/s. **It was not a
-bandwidth problem but a volume problem.**
+**Step walked all 1.78M rows of the phase table every batch.** Only 196K (11%) were touched;
+the other 89% were read and written back with zero gradient. That is 5.5 GB per batch.
+Bandwidth was there at 158 GB/s (the limit is 400 GB/s): **a problem of volume, not
+bandwidth**.
 
 <FigLanes
   caption="The dense update walks every row, the sparse update only the touched rows"
@@ -101,14 +83,17 @@ bandwidth problem but a volume problem.**
   ]}
 />
 
-Going sparse needs a catch-up for "how many batches the row has missed since it last moved". Adam's
-moments keep decaying while a row is absent, and weight decay keeps applying. KUROOBI **keeps "the
-step at which it last moved" per row**, and the next time the row is touched it applies the steps
-in between in order.
+**Adam's moments keep decaying, and weight decay keeps applying, while a row is absent.**
+Each row keeps the step number it last moved at; the next time it is touched, the steps in
+between are applied in order.
 
-One trick keeps the computation down. **Once the moment has collapsed to 0, the replay of missed
-steps stops, and the remaining weight decay is applied as a single power.** However long the
-absence, the replay stops partway. The stop is per cell (one element of a row), not per row.
+- **Once the moment collapses to 0, stop replaying and apply the remaining weight decay with
+  one power.** The cut-off is per cell (one element of a row)
+- **Write the last update step in a kernel separate from step.** Step splits a row across as
+  many threads as its width, and all of them read that value. Written in the same kernel, the
+  missed-step math depends on scheduling
+- The CPU reference implementation was sparse from the start. When porting, **find out why
+  it has that shape before writing**
 
 ```wgsl
 loop {
@@ -120,139 +105,94 @@ if (k < miss && P.wd != 0.0) {
 }
 ```
 
-**Write the last update step in a kernel separate from step.** Step splits one row across as many
-threads as its width, and all of them read that row's last update step. Writing it in the same
-kernel lets the remaining threads read what a thread that finished first wrote, and **the missed
-steps computed then depend on scheduling.**
-
-The reference implementation for training on the CPU has been sparse like this from the start.
-When moving to the GPU, **check why the reference implementation has the shape it has** before
-writing.
-
-Measured with the same binary and the same data, switching only step's path: 6 million examples
-in 8 symmetries, one shard, one epoch.
-
-| Step path | 1 epoch | Throughput |
-| --- | ---: | ---: |
-| Dense | 41.3 s | 1.16M positions/s |
-| **Sparse** | **29.8 s** | **1.61M positions/s** |
-
-This table was measured on KUROOBI before writing the last update step was split out of step into
-its own kernel.
-
 <FigBars
-  caption="Time for one epoch (6 million examples × 8 symmetries)"
+  caption="Time for one epoch (6 million examples × 8 symmetries, 1 shard)"
   rows={[
-    ['Dense `step`', 41.3],
-    ['Sparse `step`', 29.8],
+    { label: 'Dense `step`', values: 41.3, text: '41.3 s (1.16M positions/s)' },
+    { label: 'Sparse `step`', values: 29.8, text: '29.8 s (1.61M positions/s)' },
   ]}
   unit=" s"
   digits={1}
 />
 
-That is **1.39×**. Val moved by only 0.006, the same as the difference between two runs of the same
-setup. On the production training data of the time, one epoch went from 2.88 hours to 2.07 hours.
+**1.39×.** Val moved by 0.006, the same as between two runs. On the production training
+data, one epoch went from 2.88 → 2.07 hours.
 
 ## Move whatever touches every row out of the sparse update
 
-Right after the sparse update went in, **batches on one period still took 26.8 ms**. An ordinary
-batch took 3.9 ms, so 7×.
+Lookahead (folding into "slow weights" every 6 steps with factor 0.5) lived inside the step
+kernel, so **on its period the whole table went back to the dense path**. Split the fold out
+into its own sweep.
 
-The cause was that Lookahead's fold (a method that every few steps folds the weights into slowly
-moving "slow weights"; KUROOBI does it every 6 steps with a factor of 0.5) **lived inside the step
-kernel**. The fold has to touch every row, so on that period the whole table went back to the
-dense path.
+<FigBars
+  caption="Time per batch"
+  unit=" ms"
+  digits={1}
+  rows={[
+    ['Ordinary batch', 3.9],
+    ['Lookahead period (inside step)', 26.8],
+    ['Lookahead period (split out)', 9.1],
+  ]}
+/>
 
-**Splitting the fold out into its own sweep** keeps step sparse on every batch. **26.8 ms →
-9.1 ms.**
-
-This value was measured on KUROOBI before batch reordering and gradient packing went in.
-
-The fold itself also matches the reference implementation. The reference folds each row in place
-**without catching up its missed steps** (a row pays its missed decay the next time it is
-touched). Catching up every row first and then folding drifts 3e-4 from the reference across the
-fold.
-
-**Do not put periodic work that touches everything into the sparse per-batch kernel.** It looks
-cheap on average, but the batches on that period stand out and eat up the gain from going sparse.
+The fold follows the reference implementation: it folds a row in place **without settling its
+missed steps** (the decay is paid when the row is next touched). Settling first drifts 3e-4
+from the reference.
 
 ## Reorder the batch
 
-One batch reads the feature table's 82K rows **2.1 million times**, 25 times per row on average.
-**If examples that read the same row are near each other, the row stays in cache.**
-
-KUROOBI sorts the examples by "game stage → index of the first 3 patterns" before sending them to
-the GPU. That saved **0.45 ms**.
-
-This value was measured on KUROOBI before gradient packing and two-segment processing of the narrow
-table went in.
-
-**The gradient does not change whatever order the examples are in within a batch**, because it is
-summed over the whole batch. The sorting fits into the CPU's idle time. In this setup the GPU is
-busy 90% of the epoch, so the CPU has room.
+- One batch reads the feature table's 82K rows **2.1 million times** (25 per row on average).
+  Examples that read the same row land in cache if they sit close together
+- Sort examples by "stage of the position → index of the first 3 patterns" before sending.
+  **0.45 ms saved**
+- Order within a batch does not change the gradient (it is summed). The sort fits in CPU idle
+  time (the GPU runs 90% of the epoch)
 
 ## Carry gradients at half width
 
-Gathering gradients per row (row_grad) reads one block of gradient for each "example × feature"
-pair: 2.1 million reads per batch. **Even assuming every read hits the cache, only 2.06 ms of the
-4.97 ms goes away.** Most of it is memory wait, and the only fix is to read less.
+Row_grad reads a gradient once per "example × feature" pair (2.1 million per batch). **Even if
+every read hit cache, only 2.06 ms of 4.97 ms would go away**, so the volume read has to shrink.
 
-So the feature table's gradients are carried **as two half-precision values packed into one
-word**. The feature table's 256 values are split into a first and a second half, and the values at
-the same position are multiplied together. The forward kernel already holds those two (`h` and
-`h + 128`) in the same thread, so **packing takes one instruction and zero barriers**.
+**Pack the feature table's gradients as two half floats per word.** The forward kernel holds
+the pair, `h` and `h + 128`, in the same thread: **one instruction, zero barriers**.
 
 ```wgsl
 rec[rb + R_DRAW + h] = bitcast<f32>(pack2x16float(vec2<f32>(d0, d1)));
 ```
 
-- Feature table gather **4.98 → 3.68 ms**, bias gather **0.40 → 0.33 ms**
+| Table | The pair lives in | Result |
+| --- | --- | --- |
+| Feature table | The same thread | Gather **4.98 → 3.68 ms**, biases **0.40 → 0.33 ms** |
+| Phase table | Different threads | Barrier to pair them 2.49 ms > reads saved 1.1 ms. **Not used** |
+
 - **Sums stay in f32**, so half precision never reaches step
 - Val is within one epoch's noise (before 6.5990–6.6016, after 6.6012)
 
-**It is not used for the phase table.** There the two values to pair are in different threads, and
-**the barrier to pair them cost 2.49 ms, more than the 1.1 ms saved in reads.** The same
-optimization flips from gain to loss depending on how the data is laid out.
-
-These values compare before and after each change, on KUROOBI before the set of kernels took its
-current form.
-
 ## Process narrow tables two segments at a time
 
-The phase table is half the feature table's width (128). Assigning a 256-thread workgroup to one
-row as is **leaves half the threads idle every time.**
+The phase table is 128 wide. A 256-thread workgroup on one row **leaves half idle**, so
+process **2 segments (2 rows) at once**. **2.95 → 2.09 ms.**
 
-So one workgroup processes **two segments (two rows) at once**. **2.95 → 2.09 ms.**
+| Choice | Alternative | Difference |
+| --- | --- | --- |
+| Sum per subgroup (`subgroupAdd`) | A naive tree in shared memory | The tree is 0.57 ms slower |
+| Width and segment count as compile-time constants | Read from a uniform | The uniform is 0.30 ms slower, even on paths that skip the branch |
 
-This assumes a subgroup is narrower than a segment and never spans two segments. That holds, so a
-per-subgroup sum (`subgroupAdd`) works as is. **Summing with a plain tree in shared memory instead
-was 0.57 ms slower.**
-
-The width and number of segments are **passed as compile-time constants** (compiled once per
-width). Reading them from a uniform **made even paths that never take that branch 0.30 ms
-slower.**
-
-These values compare before and after each change, on KUROOBI before the set of kernels took its
-current form.
-
-The same kernel is used for networks with different layer widths (such as the endgame network). A
-256-thread workgroup **carries as many segments as divide evenly by the width**, and only tables
-narrower than 64, where a subgroup may span segments, are summed with a tree.
+- `subgroupAdd` assumes a subgroup is narrower than a segment and never spans two
+- Networks of other widths (the endgame one and others) **load as many segments as the width
+  divides evenly into**. Only tables under 64 wide, where a subgroup can span segments, sum
+  with the tree
 
 ## How the kernel breakdown changed
 
-| Kernel (ms) | Initial | After reordering | After packing |
+| Kernel (ms) | Initial | After reordering | After packing and two segments |
 | --- | ---: | ---: | ---: |
 | Forward + backward | 12.99 | 12.87 | 12.87 |
 | Feature table gather | 5.25 | 4.97 | **3.68** |
 | Phase table gather | 3.05 | 2.99 | **2.09** |
 | Bias gather | 0.40 | 0.40 | **0.33** |
 
-This table was measured on KUROOBI before the set of kernels took its current form.
-
 ## What did not help
-
-**Things measured to have no effect.**
 
 | Tried | Result |
 | --- | --- |
@@ -262,132 +202,106 @@ This table was measured on KUROOBI before the set of kernels took its current fo
 | Build the list of touched rows by sorting | 0.77 → **1.09 s**. Estimated from the ratio of counts, but the work per item differed |
 | Turn off Lookahead | 40.3 → **46.4 s**, and val got worse (6.5951 → 6.7784) |
 
-This table was measured on KUROOBI before the set of kernels took its current form.
-
-Gather is slow because of **memory, not instruction issue**. Even assuming every read hits the
-cache, 5.1 ms of the 8.6 ms remains. Shrinking it means reading less or training fewer symmetries.
+Gather is limited by **memory**. Even if every read hit cache, 5.1 ms of 8.6 ms would remain.
+Only reading less, or training fewer symmetries, shrinks it.
 
 ## Kernel time is not a substitute for wall-clock time
 
-In the per-kernel breakdown, **one step kernel once took 52% of the kernel total**. Stopping it
-entirely (turning off Lookahead) **did not move the epoch's wall-clock time.**
+**Stopping a step kernel that took 52% of total kernel time outright (turning off Lookahead)
+did not move epoch wall-clock time.** Each pass is buried in submission and waiting.
+**Decide by epoch time.**
 
-This share was measured on KUROOBI before the set of kernels took its current form.
-
-Each GPU pass is buried in submission and waiting, and a share in the breakdown does not mean
-"fix this and it shrinks by this share". **Decide by the epoch's time.**
-
-Measuring also changes the shape. KUROOBI normally runs all kernels in a single compute pass, and
-only when timing is on does it split each kernel into its own pass once every 32 batches to take
-timestamps. **Measured batches are a little heavier than unmeasured ones**, which is another reason
-the breakdown is only a reference.
+When profiling, every 32nd batch splits into one pass per kernel to take timestamps (normally
+one compute pass). **Profiled batches are a little heavier**, another reason the breakdown is
+only a reference.
 
 ## Stopping and resuming
 
-The longer a training run, the more likely it stops midway. On the GPU, **the optimizer's state
-lives on the device**, which makes resuming harder. Built naively, it becomes "bring back only the
-weights", and the checkpoint gets zero moments.
+**The optimizer state lives on the device, so a naive version brings back only the weights and
+writes zero moments into the checkpoint.**
 
-What to bring back from the device and restore on resume:
+| Bring back and restore | If lost |
+| --- | --- |
+| Weights | — |
+| Adam's m and v (the 2 sparse tables and the dense vector) | The first epoch after resuming is +0.8 worse on val (whatever the learning rate, feature table 128 wide). Another run lost 1.62 and took 19 epochs to recover |
+| **Last update step per row** | **Every row looks as if it moved just before, and no one pays the decay for the missed steps.** Matters more than the moments |
+| Lookahead's slow weights | — |
+| Step count and position in the Lookahead period | — |
 
-- The weights
-- Adam's moments m and v (the two sparse tables and the dense vector)
-- **The last update step of each row**
-- Lookahead's slow weights
-- The step count, and the position in the Lookahead period
-
-**Each row's last update step matters more than the moments.** Lose it and the resumed run assumes
-"every row moved on the previous step", and **nobody pays the decay for the missed steps**.
-
-The check is that **resuming from the middle of the same run gives a next epoch that matches on
-every item**.
+**The check: resume mid-way through the same run, and the next epoch matches on every item.**
 
 ```
 full     epoch 2: train 10.5214  val 6.6022  mae 1.9455  bias -0.8141
 resumed  epoch 2: train 10.5214  val 6.6022  mae 1.9455  bias -0.8141
 ```
 
-Here **it is easy to compare against the wrong thing**. With a learning rate that **depends on the
-total length**, such as cosine, "a run set to stop after 1 epoch" and "2 epochs straight through"
-cannot be compared. The former is **a different training run** that lowers the learning rate all the
-way within 1 epoch. Always compare against **a checkpoint taken from the middle of the same run**.
+- **Compare against a checkpoint from the middle of the same run.** With a learning rate that
+  depends on the total length, like cosine, "a run set to stop after 1 epoch" decays its rate
+  fully and is a different training
+- **Set the schedule's total length again from the range the resumed run actually covers**
 
-For the same reason, an implementation that fixes the schedule's total length at the first epoch of
-the first run goes wrong on resume. KUROOBI **recomputes the total length over the range the resumed
-run actually covers**. In that run's first epoch it counts the steps per epoch, and the total is the
-steps already done plus steps per epoch × the number of epochs this run will train.
-
-Carrying over only the weights and starting the optimizer from zero, on a network with a feature
-table width of 128, **made val +0.8 worse in the first epoch after resuming, whatever the learning
-rate**. In another run it got 1.62 worse and took 19 epochs to recover. That is the value of
-carrying the moments.
-
-The values in this paragraph were measured on KUROOBI before the set of kernels took its current
-form.
+<FigFlow
+  caption="The schedule length of a resumed run"
+  steps={[
+    { n: 'Count the steps per epoch in its first epoch' },
+    { n: 'Steps done + steps per epoch × epochs in this run', role: 'main' },
+  ]}
+/>
 
 ## When the premise changes, so does the bottleneck
 
-After the GPU side got faster, the breakdown for passing 6 million examples in one symmetry changed
-to this.
+After the GPU got faster, the breakdown for passing 6 million examples × 1 symmetry
+(3.36 s total):
 
-| | s |
-| --- | ---: |
-| Waiting for the GPU | 1.05 |
-| CPU preprocessing | 1.79 (CSR building 1.50 of it) |
-| Submission | 0.52 |
-| **Total** | **3.36** |
+<FigBars
+  caption="Breakdown for 6 million examples × 1 symmetry"
+  unit=" s"
+  digits={2}
+  rows={[
+    ['Waiting for the GPU', 1.05],
+    ['CPU preprocessing', 1.79],
+    ['of which CSR building', 1.50],
+    ['Submission', 0.52],
+  ]}
+/>
 
-This table was measured on KUROOBI before the set of kernels took its current form.
-
-**CPU preprocessing is 53%, 83% of that is building the CSR, and only that part has low
-parallelism.** Feature computation is split across the given number of threads, but the CSR is one
-thread per table, building the two tables side by side.
-
-Before the GPU got faster, measurement had concluded that "speeding up the CPU side is no use".
-**The GPU getting faster changed the premise, and with it the conclusion.** Keeping deferred
-optimizations together with their reasons lets you pick them up again when the premise moves.
+**CPU preprocessing is 53%, and over 80% of that is CSR building.** Feature computation
+spreads over the requested number of threads, but CSR is one thread per table, building the 2
+tables in parallel. Before the GPU got faster, "speeding up the CPU side is pointless" was
+true. **Keep a skipped optimization with its reason, and you can pick it up when the premise
+moves.**
 
 ## Do not run the tests in parallel
 
-Running the GPU tests in parallel **breaks each other's state.** Creating several trainers on one
-device lets each one trample the other's tables. **The symptom looks just like "a bug where I last
-edited"**, so a lock runs them one at a time.
+**Several trainers on one device step on each other's tables, with symptoms just like "a bug
+where I last edited".** Run them one at a time behind a lock. There are 6 GPU tests:
 
-KUROOBI has five GPU tests.
+- One batch reaches the same values as the CPU reference implementation
+- **A row absent for one batch catches up to the same values as the reference** (sparse
+  updates break on rows that sat out)
+- They match across a Lookahead fold
+- Handing mid-Lookahead state between CPU and GPU still reaches the same values as training
+  on the CPU alone
+- Weights with the readout shared by all stages folded in give the same loss when evaluated
+  on the CPU
+- A trainer rebuilt from mid-run state makes the same updates as the original
 
-- **One batch reaches the same values as the CPU reference implementation**
-- **A row that missed one batch catches up to the same values as the reference**
-- **They still match across a Lookahead fold**
-- **Weights with the readout shared by all stages folded in give the same loss when evaluated on
-  the CPU**
-- **A trainer rebuilt from a mid-run state makes the same update as the original**
+## Guidelines for building one
 
-So that CI without a GPU passes, all of them are tests that do not run by default. Sparse updates
-break easily on "rows that were resting", so **a test that creates absences explicitly** is needed.
-
-## Guidelines
-
-- **Update sparse tables sparsely.** Walk only the touched rows and pay for missed steps together
-  the next time a row is touched. A dense update loses on volume even with bandwidth to spare
-- **Write the rows' last update step in a separate kernel after step finishes.** Other threads of
-  the same row are still reading it
-- **Do not put periodic work that touches everything into the per-batch kernel.** Only the batches
-  on that period stand out, eating up the gain from going sparse
-- **Make old and new switchable in the same binary before measuring.** Comparing separate builds
-  mixes in the machine's drift
-- **Decide by the epoch's wall-clock time.** Shares in the kernel breakdown are no substitute
-- **Always pair a speed change with a loss control.** Use the difference between two runs of the
-  same setup as the threshold
-- **The same optimization flips from gain to loss with the data layout.** Half-precision packing
-  that helped one table goes into the red on the other because of the barrier cost
-- **Moments alone are not enough to resume.** With sparse updates, carry each row's last update
-  step too
-- **Check a resume from the middle of the same run.** Comparing separately made checkpoints
-  mistakes differences in the learning-rate schedule for mismatches
-- **The bottleneck moves.** When the premise changes, measure deferred optimizations again
+- **Update sparse tables sparsely.** Pay missed steps when a row is next touched. A dense
+  update loses on volume even with bandwidth to spare
+- **Write each row's last update step after step, in a separate kernel**
+- **Do not put work that periodically touches everything inside the per-batch kernel**
+- **Make old and new switchable in the same executable before measuring.** Decide by epoch
+  wall-clock time
+- **Give every speed change a loss control.** Use the difference between two runs of the same
+  setup as the bar
+- **The same optimization can win or lose depending on data layout**
+- **To resume, carry the last update step per row too.** Check from the middle of the same run
+- **The bottleneck moves.** Measure skipped optimizations again when the premise changes
 
 ## Related
 
 - [NNUE](/en/notes/nnue/) — the shape of the network being trained
 - [Training the evaluation function](/en/notes/training/) — training data and how training proceeds
-- [Running in the browser (wasm)](/en/notes/wasm/) — the narrower network and SIMD
+- [Running in the browser (wasm)](/en/notes/wasm/) — a narrower network and SIMD

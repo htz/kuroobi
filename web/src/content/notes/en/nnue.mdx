@@ -1,42 +1,36 @@
 ---
 title: NNUE
-summary: An evaluation function that cuts the board into pattern indices and reads the table rows looked up from those indices with a small neural network. Following KUROOBI's implementation, this note covers incremental index updates, the layers, why the sums are built at the leaves, integers and SIMD, the eval cache, and how far precision can be lowered.
+summary: An evaluation function that reads the table rows looked up from pattern indices with a small neural network. Following KUROOBI's implementation, this note covers the layers, incremental updates, integers and SIMD, the eval cache, and how far precision can be lowered.
 date: 2026-12-02
 tags: [eval]
 ---
 
 import { FigBars } from '../../../components/notes/FigBars';
+import { FigLines } from '../../../components/notes/FigAxis';
 import { FigMasks } from '../../../components/notes/FigBoard';
 import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigLanes } from '../../../components/notes/FigLanes';
 
-The basic Othello evaluation function cuts the board into fixed shapes (patterns) and looks
-up a value for each shape's arrangement of discs. **NNUE keeps the way those indices are made
-and updated incrementally, and replaces what receives the looked-up values with a small
-neural network.**
-
-KUROOBI evaluates everything with NNUE: games, analysis, and selective pruning in the solve.
-For ordering in the solve it uses a smaller endgame network that reads the same indices. This
-note covers why it is a network, what the layers are, how it is made fast, and how far
-precision can be lowered. Training the weights is in [Training the evaluation function](/en/notes/training/).
-
-## Measurement conditions
-
-Measurements are on Apple Silicon Macs (M1 and M1 Max). Thread counts and search depths are
-given with each table. Accuracy is the mean squared error (MSE, in discs²) on validation
-positions not used in training.
+**NNUE keeps the pattern eval's indices and incremental updates, and reads the looked-up values
+with a small network.** The solve uses a much smaller endgame network. Training is in
+[Training the evaluation function](/en/notes/training/). Measurements are on M1 and M1 Max;
+accuracy is the MSE (discs²) on validation positions.
 
 ## Why linear is not enough
 
-A linear eval that just adds up per-pattern values has a convex training loss, and **stops
-improving at some value** however long it trains. Addition alone **cannot express interactions
-between features**. A relation such as an edge shape being worth something different once a
-corner is taken does not fit into a sum of per-shape values.
+**Addition alone cannot express interactions between features.** "An edge shape is worth
+something else once a corner is taken" does not fit in a sum, and a linear eval stops improving
+at some value. Even the smallest network makes a difference.
 
-A network helped even in the smallest form, width 64 with one ReLU layer. On the same 103
-million positions, the validation MSE was **33.83 discs²** against the linear eval's 39.09 discs².
-
-This comparison was measured on KUROOBI back when it used a linear eval. KUROOBI no longer
-uses a linear eval.
+<FigBars
+  caption="Validation MSE (the same 103 million positions, lower is better)"
+  unit=" discs²"
+  digits={2}
+  rows={[
+    ['Linear', 39.09],
+    ['NNUE (width 64, 1 layer)', 33.83],
+  ]}
+/>
 
 The current form adds **a product, mobility, and small per-stage layers** to that.
 
@@ -52,7 +46,7 @@ The current form adds **a product, mobility, and small per-stage layers** to tha
     ] },
     { n: '256' },
     { n: 'L1', sub: '257 → 16', role: 'main', from: { n: 'mobility of the side to move' } },
-    { n: 'L2', sub: '32 → 64', role: 'main', label: 'squared and plain: 32' },
+    { n: 'L2', sub: '32 → 64', role: 'main', label: 'squared and plain, clipped to 0–1: 32' },
     { n: 'Output', sub: '320 → 1', role: 'main', label: 'clip to 0–1, square', from: { n: '256', role: 'ref', label: 'as is', dashed: true } },
     { n: 'Eval', sub: 'disc difference', role: 'ok' },
   ]}
@@ -60,8 +54,8 @@ The current form adds **a product, mobility, and small per-stage layers** to tha
 
 ## Input patterns
 
-Each square in a shape is one of three, "black, white, empty", which makes a **base-3 index**,
-and that index is one feature. A shape of n squares has 3ⁿ indices.
+Each square of a shape is black, white or empty, making a **base-3 index**; one index is one
+feature (3ⁿ for n squares).
 
 <FigMasks
   caption="The NNUE input patterns (9 shapes, 32 with their orientations)"
@@ -90,97 +84,77 @@ and that index is one feature. A shape of n squares has 3ⁿ indices.
 | Near-center 3×3 | 9 | 4 | 19,683 |
 | Diagonal 7 | 7 | 4 | 2,187 |
 
-The shapes have 7–9 squares, and every position always yields **exactly 32 features**. There
-are 297,432 rows in all. The network learns how shapes combine, so the shapes themselves need
-not be fine.
+- Every position yields **exactly 32** features, from 297,432 rows in all
+- The network learns how shapes combine, so the shapes need not be fine
+- **Each orientation has its own table.** Sharing one among symmetric orientations raises the error
 
-KUROOBI keeps **a separate table per orientation**. Sharing one table among symmetric
-orientations makes the error larger. At epoch 16 of 40, the validation MSE was 18.44 shared
-and 16.52 with separate tables.
+<FigBars
+  caption="Sharing orientation tables or not (validation MSE at epoch 16 of 40, lower is better)"
+  unit=" discs²"
+  digits={2}
+  rows={[
+    ['Shared by symmetry', 18.44],
+    ['One per orientation', 16.52],
+  ]}
+/>
 
-In exchange, the evals of the 8 rotations and reflections of a board do not agree. **Symmetry
-comes from the training data, not the structure.** Each game-record position is used for
-training in its 8 forms ([Training the evaluation function](/en/notes/training/#board-symmetry)).
+In exchange, the evals of a board's 8 rotations and reflections do not agree. **Symmetry comes
+from the training data** ([Training the evaluation function](/en/notes/training/#board-symmetry)).
 
-## Updating indices incrementally
+## Incremental indices, sums at the leaves
 
-Recounting the 32 indices on every eval would take much of the search's time by itself. The
-indices are **updated incrementally on every move.**
+**Only the 2-byte indices are updated on the way; the sum of table rows (the accumulator) is
+built at the leaf.**
 
-Indices are **kept in black and white colours, independent of the side to move** (black 0,
-white 1, empty 2). Updates then need not care about the side to move. Only when an index from
-white's view is needed is a table looked up that swaps the 0 and 1 digits.
+<FigFlow
+  caption="Updating on each move, evaluating at the leaf"
+  legend={[['table look-up', 'approx'], ['output', 'ok']]}
+  steps={[
+    { n: "Parent's indices", sub: '2 B × 80 (32 used)' },
+    { n: "Child's indices", sub: 'no undo', label: 'copy' },
+    { n: 'Square played, squares flipped', sub: 'index += diff × 3^digit', label: 'one multiply-add per square' },
+    { n: 'Leaf', dec: true },
+    { n: 'Sum 32 rows', role: 'approx', label: 'when evaluating' },
+    { n: 'Eval', role: 'ok' },
+  ]}
+/>
 
-An update adds
+- **Indices are kept in colors, independent of the side to move** (black 0, white 1, empty 2). White's indices come from a table that swaps the 0 and 1 digits
+- **A per-square table adds a column for every mask at once.** It holds the square's digit in each mask as a power of 3 (0 if absent), so one square is one vector multiply-add. Indices stay in registers and are written back at the end
+- The difference can be negative, but the result stays within `0 to 3ⁿ−1`, so wrapping addition is exact
+- **Children are made from a copy of the parent.** Copying 160 bytes takes fewer instructions than flipping discs back, with no dependency chain
 
-```
-index += difference × 3^(square's digit)
-```
+**Fixing the sum on every move** touches about 50 cache lines: both views, old and new rows, overlapping masks.
 
-to every mask, for the square played and the squares flipped.
-
-- **Instead of a per-mask list, a column as wide as the indices is added from a per-square
-  table.** The table holds, as a power of 3, "which digit of the mask this square is", and 0
-  for masks that do not contain the square. Updating one square becomes one vector
-  multiply-add
-- The difference can be negative, but the result always lands in `0 to 3ⁿ−1`, so wrapping
-  integer addition is exact
-- Indices stay in vector registers while being added, and are written back once at the end
-- **A child's indices are made by editing a copy of its parent's, with no undo.** Indices are
-  80 values of 2 bytes (160 bytes); copying takes fewer instructions than flipping discs back,
-  and there is no dependency chain from an undo
+<FigBars
+  caption="Time of an 8-ply full-width search, linear eval = 1 (measured on an older version with width 16 and 64 masks)"
+  unit="×"
+  digits={2}
+  rows={[
+    ['Update the sum every move', 1.46],
+    ['Rebuild the sum at the leaves', 1.12],
+  ]}
+/>
 
 ## The layers
 
-| Layer | Input → output | Weight sets |
-| --- | --- | --- |
-| Feature table | sum of 32 rows, 256 → 128 | 1 for all stages |
-| Phase table | sum of 32 rows, 128 → 128 | 6 (10 stages each) |
-| L1 | 257 → 16 | 1 per stage |
-| L2 | 32 → 64 | 1 per stage |
-| Output | 320 → 1 | 1 per stage |
+**Stage = discs placed = 60 − empties.** L1 onward has 60 sets, and one eval uses one.
 
-**The stage is the number of discs placed = 60 − empties.** L1 onward has 60 sets (0–59), and
-one eval uses one set.
+| Layer | Input → output | Weight sets | Role |
+| --- | --- | --- | --- |
+| Feature table | sum of 32 rows, 256 → 128 | 1 for all stages | Clipped to 0–1; entry `i` times entry `i + 128` |
+| Phase table | sum of 32 rows, 128 → 128 | 6 (10 stages each) | Clipped to 0–1, squared |
+| L1 | 257 → 16 | per stage | One extra input, mobility `min(7n, 255) / 255` |
+| L2 | 32 → 64 | per stage | Takes L1's 16 as 32: clipped, and squared then clipped |
+| Output | 320 → 1 | per stage | Takes L2's 64 and, directly, the 256 before L1 |
 
-- **The feature table multiplies its first and last halves.** The 256 sums are clipped to 0–1,
-  and entry `i` is multiplied with entry `i + 128` to give 128. Products of features let it hold
-  relations that sums alone cannot make
-- **The phase table's rows depend on the stage.** The same index looks up the row in that
-  stage's set. The sum is clipped to 0–1 and squared
-- **L1 is used two ways.** Its 16 outputs, clipped to 0–1 and squared, give 32 values for L2
-- **Mobility is added to L1's input.** With `n` the number of moves of the side to move, it is
-  one value, `min(7n, 255) / 255`
-- **The output also connects directly to the 256 values before L1.** The phase and feature
-  table components reach the disc difference without passing through the small L1
-
-## Building the table sums at the leaves
-
-**The accumulator (the sum of table rows) is not kept during the search.** Only the 2-byte
-indices are updated incrementally on the way, and the 32 rows are summed at the position being
-evaluated.
-
-Fixing the wide sum on every move touches about 50 separate cache lines per move: both
-black's and white's view, old and new rows, overlapping masks. Rebuilding at the leaves reads
-and writes less memory.
-
-The two ways compared in an 8-ply full-width search:
-
-| Method | Time relative to the linear eval |
-| --- | --- |
-| Update the sum incrementally every move | 1.46 times |
-| Rebuild the sum at the leaves | **1.12 times** |
-
-This table was measured on KUROOBI when the network had width 16 and 64 masks, against the
-linear eval of that time. KUROOBI no longer uses a linear eval.
+- **The product gives products of features, which sums cannot make**
+- **The output connects straight to the 256**, so the table components reach the disc difference without passing through the small L1
 
 ## Quantization and SIMD
 
-Computing up to the per-stage layers in f32 took 1,980 ns per eval (M1 Max). In integers it is
-380 ns on positions whose rows are in cache, and about 1,500 ns cycling through 1,500 positions.
-
-These values were measured on KUROOBI before the speed-ups in later sections (row prefetch, the
-eval cache, scoring siblings in pairs).
+One eval takes **1,980 ns** in f32 and **380 ns** in integers (rows in cache; about 1,500 ns
+cycling through 1,500 positions). M1 Max, before the speed-ups below.
 
 ### Integer formats
 
@@ -193,178 +167,149 @@ eval cache, scoring siblings in pairs).
 | Output layer weights | i16 | 1.0 = 4,096 |
 | Output sum | i32 | 1 disc = 2^14 |
 
-**The scales are chosen so that products fit in one byte.** Row sums are clipped at 510, so
-multiplying two and dividing by 1,024 gives at most 254. The training side's f32 activations
-are also multiplied by 255/256 to match.
-
-**Inputs are stored as `x − 128`.** This lets the signed dot-product instructions be used as
-they are; the shift is folded into the bias as `128 × sum of weights`. The value does not
-change.
-
-Table sums are kept in i16. With 1.0 at 512, they are exact as long as the sum stays within ±64.
-
-Quantized values are not exactly the same as f32. **L1 and L2 weights come in steps of 1/64, so
-smaller weights round to 0.** Training clips the weights to the range that fits in i8 (±127/64).
+- **Scales are chosen so products fit in one byte.** Row sums are clipped at 510, and two multiplied and divided by 1,024 give at most 254. Training's activations are also multiplied by 255/256
+- **Inputs are stored as `x − 128`** to use the signed dot-product instructions. The shift goes into the bias as `128 × sum of weights`
+- Table sums are i16, exact while the sum stays within ±64
+- **L1 and L2 weights come in steps of 1/64**, so smaller weights round to 0. Training clips weights to ±127/64
 
 ### Kernels
 
-Integer kernels that compute the same as f32 are written per instruction set.
-
-- **NEON** — Table rows are added 8 lanes at a time in independent registers. L1 and L2 use the
-  signed dot-product instruction (`sdot`)
-- **AVX2** — 16 lanes at a time. L1 and L2 weights are repacked two inputs at a time and added
-  with `madd`
-- **wasm SIMD** — Uses weights packed the same way as AVX2 (see [Running in the browser](/en/notes/wasm/#writing-simd))
-- **Others** — Scalar
+| Instruction set | Table rows | L1 and L2 |
+| --- | --- | --- |
+| NEON | 8 lanes at a time, independent registers | signed dot product `sdot` |
+| AVX2 | 16 lanes at a time | weights repacked two inputs at a time, `madd` |
+| wasm SIMD | packed as for AVX2 ([Running in the browser (wasm)](/en/notes/wasm/#writing-simd)) | same |
+| Others | scalar | scalar |
 
 ### Duplicating the table for white to move
 
-Indices are kept **in black and white colours**, so evaluating with white to move means, for
-each mask, looking up the index with black and white swapped before looking up the row.
-**Two levels of dependent loads.**
+**With white to move, swapping the index and then looking up the row makes two levels of
+dependent loads.** A second, pre-swapped table makes it one. i16 is half of f32, so **two copies
+take the space of one f32 copy**.
 
-A second, pre-swapped copy of the table keeps it to one level for either side to move. The
-table is i16, half of f32, so **two copies take the same space as one f32 copy**. Here
-quantization made another optimization possible.
+<FigLanes
+  caption="Reaching the row with white to move"
+  lanes={[
+    { head: 'One table', note: '2 levels', steps: [
+      { n: 'Index' },
+      { n: 'Digit-swap table', role: 'bad' },
+      { n: 'Row' },
+    ] },
+    { head: 'A table for white too', note: '1 level', strong: true, steps: [
+      { n: 'Index' },
+      { n: "Row of white's table", role: 'ok' },
+    ] },
+  ]}
+/>
 
 ### Eval cache
 
-Within one search, the same board is evaluated many times. **In the midgame search about a
-quarter of evals (26.6% at 17 plies, 25.7% at 19 plies)** were of boards already evaluated in
-that search. Iterative deepening, re-searches and ordering keep coming back to the same
-positions.
-
-The value depends only on the board and the weights, so a hit is exactly the computed value.
+**In the midgame search, about a quarter of evals are of boards already evaluated** (26.6% at
+17 plies, 25.7% at 19 plies). Iterative deepening, re-searches and ordering return to the same
+positions. The value depends only on the board and the weights, so a hit equals the computed value.
 
 | Item | Current form |
 | --- | --- |
 | Size | 2^16 slots × 32 bytes = 2 MB, shared by all threads |
-| Locking | None. The key is stored mixed with the value; a slot read mid-write does not match its key and misses |
-| Prefetch | The slot is fetched ahead as soon as the child board is made |
-| Weights | Rebuilding the integer weights rebuilds the table too |
+| Locking | None. The key is stored mixed with the value; a slot read mid-write fails its key and misses |
+| Prefetch | The slot is fetched as soon as the child board is made |
+| Weights | Rebuilding the integer weights rebuilds the table |
 
-**A bigger table is not always better.** When the table does not fit in L2 cache, every miss
-pays an L2 miss. Times for the game search (1 thread) by size:
+**Bigger is not better.** A table that does not fit in L2 pays an L2 miss on every miss.
 
-| Slots | 2^14 | 2^15 | **2^16** | 2^17 | 2^18 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Time | 2.17 s | 2.11 s | **2.11 s** | 2.13 s | 2.16 s |
+<FigLines
+  caption="Eval cache size and game search time (1 thread)"
+  x={['2^14', '2^15', '2^16', '2^17', '2^18']}
+  series={[{ name: 'Time', values: [2.17, 2.11, 2.11, 2.13, 2.16] }]}
+  ticks={[2.08, 2.12, 2.16, 2.2]}
+  digits={2}
+  xLabel="Slots"
+  yLabel="Seconds"
+/>
 
 ### Scoring siblings in pairs
 
-**Children of the same parent share the side to move and the stage.** They look up the same
-tables and weights; only the masks touched by the move differ. Two children share 17.9 of their
-32 rows on average.
-
-Two are evaluated together, the shared rows added once and the weights from L1 onward read
-once. **The values are bit-identical to computing them separately.**
+**Children of one parent share the side to move and the stage, and 17.9 of their 32 rows on
+average.** Two are evaluated together, reading the shared rows and the weights from L1 on once.
+The values are bit-identical to computing them separately.
 
 | Where | How |
 | --- | --- |
 | Ordering | All children are scored, so in pairs |
-| One ply above the leaves | The first child cuts 70% of the time, so it is scored alone and the rest in pairs |
+| One ply above the leaves | The first child cuts 70% of the time, so it goes alone and the rest in pairs |
 
-In KUROOBI, pair scoring is NEON only, and the fixed-depth search and the analysis search use
-it. Other instruction sets compute one at a time. The game search scores children one at a time.
+It is NEON only, used by the fixed-depth and analysis searches. The game search scores one at a time.
 
 ## How far precision can be lowered
 
-The accumulator in f32, i32 and i16, side by side:
-
-| Precision | Validation MSE | Time relative to the linear eval |
+| Accumulator | Validation MSE | Time (linear = 1) |
 | --- | ---: | ---: |
 | f32 | 41.026 | 5.7 times |
 | i32 | 41.033 | 5.4 times |
-| i16 | 41.072 | **1.5 times** |
+| **i16** | 41.072 | **1.5 times** |
 
-This table was measured on KUROOBI when the network had width 16 and a single readout layer,
-against the linear eval of that time. KUROOBI no longer uses a linear eval.
+Measured on an older version with width 16. **i16 loses about 0.1%, and the tables are i16
+today.** **Rows in i8 were not adopted:** leaves got faster, but the MSE worsened from 36.148 to
+36.632, and that speed cannot be won back in strength.
 
-**i16 loses about 0.1%**, and the time drops a lot. The current tables are i16 too.
-
-**Table rows in i8 were not adopted.** Leaf time went down, but in a separate measurement of
-the width-16 form the validation MSE worsened from 36.148 to 36.632. Speed bought by lowering
-precision cannot be won back in strength.
-
-**Integer values do not match f32 exactly.** The checks are split into four.
+**Integer values do not match f32 exactly, so the checks are split.**
 
 | Check | Compares |
 | --- | --- |
 | Vector vs scalar | Bit-identical values at every position of a game |
 | Pairs vs one at a time | Bit-identical values for every pair of children |
 | Incremental vs rebuilt | The same indices through a whole game |
-| Integer vs f32 | With trained weights, relative difference under 0.1 |
+| Integer vs f32 | With trained weights, relative difference under 0.1 (measured 0.088) |
 
-The relative difference is the difference divided by the absolute f32 value (4 if under 4
-discs). Only the last check allows error; with the trained weights it was 0.088. **Treating
-quantization error as a mismatch makes a check that always fails.** A broken path, from
-overflow for instance, falls far outside this tolerance.
+The relative difference is the difference over the absolute f32 value (at least 4). **Counting
+quantization error as a mismatch makes a check that always fails.** A path broken by overflow
+falls far outside the tolerance.
 
 ## Fitting into the search
 
-Three searches call the eval.
-
 | Search | Eval used |
 | --- | --- |
-| Games | NNUE. The value is the disc difference rounded to an integer and kept within ±64 |
-| Fixed depth and analysis | NNUE. The value is a continuous disc difference |
-| Endgame solve | Ordering at 30 or fewer empties uses the endgame network, above that NNUE. Pruning in the selective search is decided by a shallow search with the endgame network at 20 or fewer empties and NNUE at 21 or more |
+| Games | NNUE, rounded to an integer disc difference within ±64 |
+| Fixed depth, analysis | NNUE, a continuous disc difference |
+| Solve ordering | Endgame network at 30 or fewer empties, NNUE above |
+| Solve selective pruning | Shallow search with the endgame network at 20 or fewer, NNUE at 21 or more |
 
-- **After loading weights, build the integer tables before evaluating.** The integer tables
-  and the eval cache are built there. Evaluating without them looks up empty tables and crashes
-- **A weights file starts with its format and dimensions.** Widths, row counts and layer sizes
-  are listed, and loading stops if they do not match. Changing the shape means retraining
-- **ProbCut's σ and the per-position coefficient α go into the weights file.** Both describe
-  "how far a shallow search with this evaluation function is off", so they mean nothing unless
-  they move together with the weights. With weights that lack σ, ProbCut stops. **KUROOBI's
-  trainer saves with σ removed**, so freshly trained weights get σ measured and written in before
-  they play. Comparing strength with weights lacking σ measures having ProbCut or not, not the
-  difference in eval
-  (see [Selective search](/en/notes/probcut/) and [Midgame search](/en/notes/midgame-search/))
+- **After loading weights, build the integer tables and the eval cache before evaluating.** Without them it looks up empty tables and crashes
+- **A weights file starts with its format and dimensions**, and loading stops if they do not match
+- **ProbCut's σ and coefficient α go into the weights file.** Both describe "how far a shallow search with this eval is off". Without σ, ProbCut stops, and a comparison measures having ProbCut or not ([Selective search (ProbCut, MPC)](/en/notes/probcut/), [Making the midgame search stronger](/en/notes/midgame-search/))
 
 ### The endgame network
 
-Ordering in the solve uses **a much smaller network**.
+**It is NNUE's phase table and the output layer reading it, trained on their own.** It reads 30
+or fewer empties, for ordering, selective pruning at 20 or fewer, and the first estimate
+([Exact endgame solving](/en/notes/endgame-solve/)).
 
 <FigFlow
   caption="The endgame network"
   legend={[['table look-up', 'approx'], ['dense layer', 'main'], ['output', 'ok']]}
   steps={[
-    { n: '32 indices' },
-    { n: 'Row table', sub: 'width 128, 3 sets (10 stages each)', role: 'approx' },
-    { n: 'clip to 0–1, square', label: 'sum 32 rows' },
+    { n: '32 indices', sub: "black's and white's view side by side, updated together" },
+    { n: 'Row table', sub: 'width 128, i8, 3 sets (10 stages each)', role: 'approx', label: "read the mover's half" },
+    { n: 'clip to 0–1, square', label: 'sum 32 rows in i16' },
     { n: '128 weights per stage', sub: 'dot product', role: 'main' },
-    { n: 'Disc difference', role: 'ok' },
+    { n: "Mover's final disc difference", sub: 'in 1/256 disc', role: 'ok' },
   ]}
 />
 
-It reads positions at 30 or fewer empties. It uses the same 32 masks as NNUE, with the indices
-from black's view and from white's view side by side, updated together. The reader just picks
-one half, so no digit swapping is needed. An eval is just one row sum and one dot product. Rows
-are i8, and their sum fits in i16. The value is the final disc difference for the side to move,
-in steps of 1/256 disc.
-
-It is the NNUE's phase table and the output layer that reads it, trained on their own. In the
-solve it is used for ordering, and also for pruning in the selective search and for the first
-estimate (see [Endgame solve](/en/notes/endgame-solve/)).
-
 ## What helped, in order
 
-Changes that made it faster without changing values. Time per node searching positions at 29
-and 22 empties (M1).
+Time per node for changes that kept values the same (positions at 29 and 22 empties, M1;
+measured before the midgame transposition table took its current form).
 
 | Change | 1 thread (18 plies) | 8 threads (20 plies) |
 | --- | --- | --- |
 | Prefetch the lower half of the rows too | 423.7 → 408.4 ns | 90.5 → 85.3 ns |
-| Prefetch in 128-byte steps, and split L1's sum into 4 | 408.7 → 372.2 ns | 93.1 → 81.0 ns |
+| Prefetch in 128-byte steps, split L1's sum into 4 | 408.7 → 372.2 ns | 93.1 → 81.0 ns |
 | Eval cache | 368.5 → 351.3 ns | 84.2 → 74.7 ns |
 | Score siblings in pairs | 349.2 → 332.8 ns | 69.5 → 66.8 ns |
 
-This table and figure were measured on KUROOBI before the midgame transposition table took its
-current form.
-
 <FigBars
-  caption="Time per node of the midgame search on 1 thread, adding the changes from the top down (lower is better)"
+  caption="Time per node on 1 thread, adding the changes from the top down (lower is better)"
   unit=" ns"
   digits={1}
   rows={[
@@ -376,36 +321,26 @@ current form.
   ]}
 />
 
-- **Prefetch steps follow the cache line.** M1's is 128 bytes; with 64-byte steps half the
-  instructions fetch a line already on its way
-- **L1 is not one long dependency chain.** Each output gets 4 partial sums added at the end.
-  Integer addition does not depend on order, so not a single bit of the value changes
-- **Removing the cache's lock pays off at 8 threads.** Every write fought the other cores for
-  the line (76.6 → 70.9 ns at 21 plies)
+- **Prefetch steps follow the cache line.** M1's is 128 bytes; with 64-byte steps half the instructions fetch a line already on its way
+- **L1 is split into 4 partial sums.** Integer addition does not depend on order, so the value does not change
+- **Removing the cache's lock pays off at 8 threads.** Every write fought over the line (76.6 → 70.9 ns at 21 plies)
 
 ## Guidelines for building one
 
-- **Keep the pattern eval's index making and incremental updates.** What changes is how the
-  indices are received; choose the set of shapes for the network
-- **Keep indices in colours and make children from a copy of the parent.** Updates ignore the
-  side to move, and no undo is needed
-- **Build the sums at the leaves.** Rebuild at the evaluated position rather than fixing a wide
-  accumulator every move
-- **Add a product.** Multiplying the first and last halves is enough to hold relations sums
-  cannot express
-- **Choose scales from the value ranges of the later layers.** Set them so products fit in one
-  byte and sums in i16 and i32
-- **Check correctness with "vector == scalar" and "incremental == rebuilt".** Only
-  quantization error gets a tolerance
-- **Cache evals of the same board, and score siblings together.** Faster without changing values
-- **There is room to duplicate tables per view.** Once quantization halves the size, two copies
-  cost the same as the original
-- **Keep ProbCut's σ with the weights.** Remeasure it when the weights change
+- **Keep the pattern eval's indices and incremental updates.** Choose the shapes for the network
+- **Keep indices in colors, and make children from a copy of the parent**
+- **Build the sums at the leaves**
+- **Add a product**
+- **Choose scales from the value ranges of the later layers**
+- **Check with "vector == scalar" and "incremental == rebuilt".** Only quantization error gets a tolerance
+- **Cache evals of the same board, and score siblings together**
+- **Spend the space quantization frees on per-view copies of the tables**
+- **Keep ProbCut's σ with the weights, and remeasure it when they change**
 
 ## Related
 
 - [Training the evaluation function](/en/notes/training/) — data, optimization and validation
 - [Faster training on the GPU](/en/notes/gpu-training/) — updating sparse tables
 - [Running in the browser (wasm)](/en/notes/wasm/) — a narrower NNUE and wasm SIMD
-- [Selective search](/en/notes/probcut/) — σ and α
-- [Endgame solve](/en/notes/endgame-solve/) — where the endgame network is used
+- [Selective search (ProbCut, MPC)](/en/notes/probcut/) — σ and α
+- [Exact endgame solving](/en/notes/endgame-solve/) — where the endgame network is used

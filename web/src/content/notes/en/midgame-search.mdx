@@ -1,18 +1,17 @@
 ---
 title: Making the midgame search stronger
-summary: Three additions that pay off once a midgame search has iterative deepening, alpha-beta, a transposition table and ProbCut. Following KUROOBI's implementation and measurements, this note covers ProbCut inside the reduced searches, pruning margins set per line and per position, and stopping early on settled moves while extending the ones still in doubt.
+summary: Three additions that pay off once a midgame search has iterative deepening, alpha-beta, a transposition table and ProbCut. ProbCut inside the reduced searches, ProbCut margins set per line and per position, and stopping early on settled moves while extending the ones still in doubt.
 date: 2026-12-02
 tags: [search]
 ---
 
 import { FigFlow } from '../../../components/notes/FigFlow';
-import { FigBars } from '../../../components/notes/FigBars';
+import { FigBars, FigRange } from '../../../components/notes/FigBars';
+import { FigColumns } from '../../../components/notes/FigAxis';
 
-Once you build a Reversi engine, the endgame gets settled by exact solving. Strength beyond
-that point depends on **how deep, and how wisely, it reads the midgame it cannot solve**.
-
-This note starts from a standard midgame search of **iterative deepening + alpha-beta +
-transposition table + ProbCut**, and presents three additions that pay off next.
+The endgame is settled by exact solving. Strength beyond that depends on **how deep, and how
+wisely, the search reads the midgame it cannot solve**. On top of **iterative deepening +
+alpha-beta + transposition table + ProbCut**, add three things that pay off next.
 
 | # | Addition | What improves | Measured effect |
 | --- | --- | --- | --- |
@@ -20,31 +19,25 @@ transposition table + ProbCut**, and presents three additions that pay off next.
 | 2 | Vary the ProbCut margin per line and per position | Where the pruning goes | Depth 32.8, **+1.64 discs/game** in games |
 | 3 | Stop early on settled moves, extend the ones in doubt | What the time is spent on | All 185 moves stopped early were the same move as the search without stopping |
 
-This table was measured on KUROOBI before parallel search, move ordering and the eval
-weights took their current form.
-
-None of the three touches the skeleton of the search. They change only "where to settle
-for a shallow read" and "which moves get the time".
+The skeleton of the search stays as it is. Only "where to settle for a shallow read" and
+"which moves get the time" change.
 
 ## Measurement conditions
 
-All measurements are on an Apple Silicon Mac with 8 threads, using the NNUE eval. Absolute
-values depend on the machine, but the ratios should carry over.
+- Apple Silicon Mac, NNUE eval, 8 threads unless stated otherwise. Go by the ratios
+- Numbers are before/after at the point each addition went in
+- KUROOBI has two midgame searches
 
-KUROOBI has two midgame searches.
-
-- **The midgame search used for fixed levels and analysis** — the numbers for additions 1
-  and 2 were measured with them in this search. The depth reached in 10 s is on positions
-  with 44–46 empties, and games are played with 1 minute on the clock, in pairs with
-  colors swapped
-- **The search used in games with a clock** — the game numbers for addition 3 were measured
-  in this search
+| Search | What was measured |
+| --- | --- |
+| Midgame search for fixed levels and analysis | Additions 1 and 2 (depth reached in 10 s on 44–46 empties; games with 1 minute on the clock, in pairs with colors swapped) |
+| Search for games with a clock | Games for addition 3 |
 
 ## The overall shape
 
 <FigFlow
   caption="The flow of thinking about one move, and where the three additions apply"
-  legend={[['Part the additions change', 'main']]}
+  legend={[['Part an addition works on', 'main']]}
   steps={[
     { n: 'Iterative deepening', sub: 'depth 1, 2, 3, …', role: 'main', to: { n: 'Longer on the moves that need it', label: 'Addition 3', dashed: true } },
     { n: 'alpha-beta + transposition table' },
@@ -53,23 +46,17 @@ KUROOBI has two midgame searches.
   ]}
 />
 
-The parts this builds on each have their own note.
-
 | Part | Note |
 | --- | --- |
 | ProbCut basics and how to measure σ | [Selective search (ProbCut, MPC)](/en/notes/probcut/) |
-| Move ordering | [Move ordering](/en/notes/move-ordering/) |
+| Move ordering | [Search and move ordering](/en/notes/move-ordering/) |
 | Transposition table | [Transposition table](/en/notes/transposition-table/) |
-| How the budget for one move is set | [Time control](/en/notes/time-control/) |
+| How the budget for one move is set | [Spending the clock](/en/notes/time-control/) |
 
 ## ProbCut in brief
 
-ProbCut is a method that **estimates the result of a deep search from the value of a
-shallow one and prunes on that estimate** (Buro, 1995). Multi-ProbCut (MPC) extends it to
-prune with several pairs of depths.
-
-On entering a node of depth `d`, before the main search, it searches at a reduced depth
-`d'`. If that value is far enough outside the window, the main search is skipped.
+**Estimate a deep search's result from a shallow search's value and prune** (Buro, 1995).
+Pruning with several depth pairs is Multi-ProbCut (MPC).
 
 ```
 v' = search(position, depth d', ...)      // reduced search
@@ -78,31 +65,23 @@ if v' <= alpha - t * sigma: return alpha  // a deep read would likely not reach 
 return search(position, depth d, ...)     // no clear verdict, so run the main search
 ```
 
-- `sigma` is the standard deviation of "the gap between the value at depth `d'` and the
-  value at depth `d`". It is measured beforehand
-- `t` is the caution. The larger it is, the less is pruned (KUROOBI uses 1.1)
-
-The reduced depth `d'` is about half of `d`.
+- `sigma`: standard deviation of the gap between values at depths `d'` and `d`. Measured
+  beforehand
+- `t`: caution. Larger prunes less (KUROOBI uses 1.1)
+- The reduced depth is about half, **keeping parity** (the eval's bias changes with the
+  parity of the side to move)
 
 ```
 d' = 2 * (d / 4) + (d & 1)     // integer division. d=22 → 10, d=10 → 4, d=4 → 2
 ```
 
-The key is **keeping the parity**. In Reversi the eval's bias changes with whose turn it
-is, so estimating an even-depth value from an odd-depth value increases the error.
-
-That is the standard form. From here we add two improvements that pay off.
-
 ## Addition 1 — let ProbCut work inside the reduced searches too
 
 ### What the standard form throws away
 
-Many implementations **turn ProbCut off inside the reduced searches**. The reduced search
-used to measure σ had no pruning, so using it under the same conditions is the safe choice.
-
-But this is expensive. A node at depth 22 runs a depth-10 search **with no pruning** to
-make its decision. The nodes inside it, in turn, read their full depth-10 share. Most of
-what ProbCut saves is spent on ProbCut's own decisions.
+**Most implementations turn ProbCut off inside the reduced searches** (σ was measured with
+reduced searches that did not prune). Then deciding at depth 22 reads all of depth 10, and the
+nodes in there read everything again. **Most of the savings go into the decisions.**
 
 <FigFlow
   caption="The reduced searches run for the decisions nest inside each other"
@@ -117,14 +96,13 @@ what ProbCut saves is spent on ProbCut's own decisions.
 
 ### Nesting it
 
-Enable ProbCut inside the reduced searches too. Put a cap on how deep the nesting goes
-(KUROOBI uses 3 levels).
+Turn ProbCut on inside the reduced searches too, with a cap on nesting (3 levels in KUROOBI).
 
 ```
-fn search(position, depth, alpha, beta, level):
-    if depth >= MIN_DEPTH and level < MAX_LEVEL:
+fn search(position, depth, alpha, beta, nest):
+    if depth >= MIN_DEPTH and nest < MAX_NEST:
         d' = reduced(depth)
-        v' = search(position, d', ..., level + 1)    // ← ProbCut works in here too
+        v' = search(position, d', ..., nest + 1)    // ← ProbCut works in here too
         ...
 ```
 
@@ -133,23 +111,13 @@ fn search(position, depth, alpha, beta, level):
 | Standard (off in reduced searches) | ×1.00 | 25.3 |
 | Nested | **×0.231** | **30.4** |
 
-This table was measured on KUROOBI before parallel search, move ordering and the eval
-weights took their current form.
-
-Nodes drop below a quarter, and the same 10 s reads 5 plies deeper. In 98.3% of 120
-positions it chose the same move as the standard form.
+5 plies deeper in the same 10 s, and the same move as the standard form in 98.3% of 120
+positions.
 
 ### Turn it off in reduced searches that reach the end of the game
 
-Put in as is, this **breaks the values in positions close to the endgame.** Compared with
-an exact solve at 30 empties, the error grew from 1.03 discs to 6.41 discs.
-
-The cause is that the deep search **reaches close to the end of the game**. Reading deep
-at 30 empties, the search gets to just before the board fills up. That is where a "settled
-value", the final disc difference, can be had. Pruning selectively even there makes a
-search that should be fetching settled values make do with estimates.
-
-The fix is one extra condition.
+**As is, values break near the endgame.** The deep search reaches close to the end, where the
+final disc difference is an exact value, and prunes there on an estimate. Add one condition.
 
 ```
 // If the main search reaches past 6 plies before the end, turn ProbCut off inside its reduced search
@@ -173,33 +141,25 @@ nested_ok = empties >= depth d + GAP      // GAP = 6
   ]}
 />
 
-This table and figure were measured on KUROOBI before parallel search, move ordering and
-the eval weights took their current form.
-
-Almost no depth is lost (30.4 → 30.1), and the error is smaller than the standard form's.
-In games against the standard form it scored **+1.55 discs/game** (376 games, t = 2.70).
+Almost no depth lost, a smaller error than the standard form, and **+1.55 discs/game** against
+it in games (376 games, t = 2.70).
 
 ### How to check it
 
-When you make selective pruning more aggressive, **do not count node counts as the
-result.** Prune too much and they always drop. Look at least at these two.
+**For selective pruning, node count is not the result.** Prune too much and it always drops.
 
 | What to check | How |
 | --- | --- |
 | Values are not broken | At empties you can solve exactly (around 30), compare the error vs. the exact value |
 | It got stronger | In games with the same clock, look at the mean disc difference and the t value |
 
-Skip the first and you will not notice a breakage like the 6.41 discs above. Nodes drop,
-depth goes up, and on the numbers alone it looks like a big success.
+Skip the first, and the 6.41-disc breakage looks like a success: fewer nodes, more depth.
 
 ## Addition 2 — vary the ProbCut margin per line and per position
 
-σ is usually kept as one formula in the number of empties and the depth. But even at the
-same empties and the same depth, **how often a shallow search is right varies from position
-to position.** Pruning every position with the same margin prunes too little where the
-shallow search is reliable and too much where it is not.
-
-Multiply the margin by two factors.
+**At the same empties and depth, how often a shallow search is right varies by position.** With
+one σ formula, positions where it is right are under-pruned and those where it is wrong are
+over-pruned. Multiply the margin by two factors.
 
 ```
 margin = t × σ(empties, depth, reduced depth) × α(position) × f(line)
@@ -207,11 +167,8 @@ margin = t × σ(empties, depth, reduced depth) × α(position) × f(line)
 
 ### The position factor α — looked up by mobility
 
-**When the side to move has few moves, the shallow search is often wrong.** One move
-shifts the balance a lot. Conversely, when both sides have many moves, the shallow value
-is usually right.
-
-So α becomes a table looked up by **the mobility of both sides**. The table has four axes.
+**When the side to move has few moves, a shallow search is often wrong** (one move swings the
+game). α is looked up in a table of 4 × 4 × 6 × 3 cells.
 
 | Axis | Buckets |
 | --- | --- |
@@ -220,31 +177,26 @@ So α becomes a table looked up by **the mobility of both sides**. The table has
 | Empties | 6 points: 22 / 28 / 34 / 40 / 46 / 52 |
 | Depth | 3 points: 10 / 14 / 18 |
 
-That is 4 × 4 × 6 × 3 cells in all; the α looked up is multiplied into `t × σ` to give
-the margin.
+<FigFlow
+  caption="Building the α table"
+  steps={[
+    { n: 'Collect positions from game records', sub: '2,000 each at 22, 28, 34, 40, 46, 52 empties' },
+    { n: 'Search at depths 10, 14, 18 and reduced depths 4, 6, 8' },
+    { n: 'RMS of the gap per empties–depth pair' },
+    { n: 'Per mobility bucket, root mean square of gap ÷ RMS', role: 'main' },
+    { n: 'In search, interpolate linearly over empties and depth' },
+  ]}
+/>
 
-It is built as follows.
-
-1. From game records, collect 2,000 positions each at 22, 28, 34, 40, 46 and 52 empties
-2. Search each position at depths 10, 14 and 18, and at their reduced depths (4, 6, 8)
-3. Take the difference between the deep and the shallow value, and compute its root mean
-   square (RMS) for each pair of empties and depth
-4. Within the same pair, compute the mean square of "difference ÷ RMS" for each mobility
-   bucket. Its square root is α
-
-Buckets with few samples are pulled toward 1. KUROOBI adds 12 pseudo-samples with a ratio
-of 1.
+Sparse buckets are pulled toward 1 with 12 pseudo-samples of ratio 1.
 
 ```
-α = sqrt( (Σ (diff / RMS)^2 + 12) / (samples + 12) )
+α = sqrt( (Σ (gap / RMS)^2 + 12) / (samples + 12) )
 ```
 
-During search, it is looked up with linear interpolation over empties and depth.
-
-The α in KUROOBI's current weights spans **0.72–2.18**. Positions that used to be pruned
-with the same σ differ threefold in their actual error.
-
-Examples of the RMS (discs) from step 3:
+The current weights carry α of **0.72–2.18**: positions pruned with the same σ differ 3× in
+their real error. Examples of the RMS (discs). **The fewer the empties, the more often shallow
+values miss.**
 
 | Depth ← reduced depth | 22 empties | 28 | 34 | 40 | 46 | 52 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -252,42 +204,29 @@ Examples of the RMS (discs) from step 3:
 | 14 ← 6 | 2.43 | 2.04 | 2.09 | 1.72 | 1.67 | 1.22 |
 | 18 ← 8 | 2.45 | 1.96 | 1.75 | 1.82 | 1.69 | 1.10 |
 
-This table was measured on KUROOBI before the eval weights were replaced with the current
-ones.
-
-**The fewer the empties, the more often the shallow value misses.** Each move weighs more as
-the endgame approaches.
-
-Two things to watch when measuring:
-
-- **Clear the transposition table for every search.** With a warm table the shallow search
-  returns deep values, and the error comes out too small
-- **Measure with the search you will actually use.** If you put in addition 1, measure with
-  nested ProbCut enabled. If the search you measure and the search you use differ, the
-  factors will not fit
+- **Clear the transposition table for every search.** A warm table lets the shallow search
+  return deep values, and the gap comes out too small
+- **Measure with the search you will use.** With addition 1 in, measure with nested ProbCut on
 
 ### The line factor f — prune harder the further off the main line
 
-The other factor is the position in the search tree.
-
-A line that follows only the moves ordered first is likely the main line, so prune it
-carefully. The more times it has left that, the narrower the margin and the harder the
-pruning.
+The more often **a move other than the first was chosen on the way from the root**, the
+narrower the margin and the harder the pruning. One more argument to the search function, +1
+for the second child on. The idea is chess's Late Move Reductions, done here with **the
+margin** instead of the depth.
 
 ```
 f = 1.05 / (1 + 0.05 × times off)
 ```
 
-| Times off | 0 (main line) | 1 | 3 | 5 | 10 |
-| --- | --- | --- | --- | --- | --- |
-| f | 1.05 | 1.00 | 0.91 | 0.84 | 0.70 |
-
-"Times off" is how many times, from the root to the node, a move other than the first was
-chosen. It takes one extra argument to the search function, incremented by 1 when calling
-the second and later children.
-
-The idea is the same as Late Move Reductions in chess. There, "moves ordered late are read
-shallower". Here the same is done not with the depth but with **the pruning margin**.
+<FigColumns
+  caption="The line factor f, by times off the main line"
+  x={[0, 1, 3, 5, 10]}
+  values={[1.05, 1.0, 0.91, 0.84, 0.7]}
+  digits={2}
+  xLabel="Times off"
+  yLabel="f"
+/>
 
 ### Results
 
@@ -308,95 +247,64 @@ shallower". Here the same is done not with the depth but with **the pruning marg
   ]}
 />
 
-This table and figure were measured on KUROOBI before parallel search, move ordering and
-the eval weights took their current form.
+7.5 plies deeper in the same 10 s; at depth 22 it picks the same move as the standard form
+93.3% of the time.
 
-The same 10 s now reads 7.5 plies deeper. At depth 22 it chooses the same move as the
-standard form 93.3% of the time.
+### In games with a clock, widen the margin pass by pass
 
-### In games with a clock, widen the margin step by step
-
-The form so far is used in the midgame search for fixed levels and analysis. KUROOBI's
-search for games with a clock uses the same σ, but sets the margin differently.
+The search for games with a clock uses the same σ, but sets the margin differently.
 
 | | Midgame search for fixed levels and analysis | Search for games with a clock |
 | --- | --- | --- |
 | Margin | t × σ × α × f (t = 1.1) | σ × 1.5 |
-| Depths that reach the end of the game | Off inside the reduced searches (addition 1) | Re-read the same depth widening 1.5σ → 2σ → 2.5σ → 3σ → 4σ, then solve exactly |
+| Depths that reach the end of the game | Off inside the reduced searches (addition 1) | Re-read the same depth in passes widening 1.5σ → 2σ → 2.5σ → 3σ → 4σ, then solve exactly |
 | Nesting cap | 3 levels | None |
 | Reduced search | Only when the static eval is far from the window, check that side with a null window | Widen the window by the margin on both sides and read once |
 | Reduced depth | `2 * (d / 4) + (d & 1)` | A table per depth (no pruning at depth 35 and above) |
 | Depth pruning starts at | 4 | 2 |
 
-The widening steps start once the depth reaches the end of the board. The more time there
-is, the less is pruned, and the last step is an exact solve with no pruning, so the switch
-from selective search to exact solving does not have to be decided by the number of
-empties.
+- The widening passes start once the depth reaches the end of the board. **The more time,
+  the less is pruned, until the last pass is an exact solve**, so the switch to solving need
+  not be decided by the number of empties
+- **When going parallel, do not split work inside the reduced searches.** Every node at depth
+  20–34 runs a reduced search of depth 8–10, so splitting there opens a flood of small splits
 
-When going parallel, **do not split work inside the reduced searches**. Every node at depth
-19 or more runs a reduced search of depth 8–10, so splitting there opens a flood of small
-splits. Reading 20 positions with 36–38 empties to the end of the game on 8 threads gave
-this difference (transposition table of 2^22 entries).
-
-| Inside the reduced searches | Time for 20 positions |
-| --- | --- |
-| Split | 135–191 s |
-| **Do not split** | **65–67 s** |
-
-This table was measured on KUROOBI before move ordering in the search for games with a
-clock took its current form.
+<FigRange
+  caption="Time to read 20 positions with 36–38 empties to the end (8 threads, transposition table of 2^22 entries)"
+  min={0}
+  max={200}
+  ticks={[0, 50, 100, 150, 200]}
+  rows={[
+    { label: 'Split inside reduced searches', from: 135, to: 191, text: '135–191 s' },
+    { label: 'Do not split', from: 65, to: 67, text: '65–67 s' },
+  ]}
+/>
 
 ### σ and α belong to the eval
 
-Both σ and α describe "how far a shallow read **with this eval** strays from a deep read".
-Change the eval and measure them again.
-
-KUROOBI keeps σ and α **inside the weights file**. They move together with the eval, so
-pruning a new eval with an old σ cannot happen.
+**σ and α both say how far shallow values stray "with this eval".** Change the eval and measure
+them again.
 
 | Where they are kept | What happens |
 | --- | --- |
 | Constants in the code | Swap the eval and they keep the old values. Nobody notices |
 | A separate file | One of the two gets replaced without the other |
-| **In the weights file** | They always move as a pair |
+| **In the weights file** (KUROOBI) | They always move as a pair |
 
-When loading weights that carry no σ, **turning ProbCut off** is safer than pruning with
-default values. Pruning with a σ that does not fit silently makes it weaker; turned off, it
-is only slower and the values stay correct.
+When the weights carry no σ, **turn ProbCut off** rather than prune with defaults. A σ that
+does not fit silently makes it weaker; turned off, it is only slower and the values stay
+correct.
 
 ## Addition 3 — stop early on settled moves, extend the ones in doubt
 
-### The weakness of a flat time split
-
-The starting point for one move's budget is the remaining time divided by the remaining
-moves. It is safe, but **it treats every move as equally heavy.**
-
-In real games, moves are not equally heavy.
-
-- Moves where the best move is clear and does not change however long it reads
-- Moves where two candidates are close and might swap with one more iteration
-
-Spending the whole budget on the former is a waste, and cutting the latter off at the
-budget is dangerous.
+**A flat split of remaining time ÷ remaining moves treats every move as equally heavy.**
+Spending the whole budget on a move that never changes is waste; cutting off a move where two
+candidates are close is dangerous.
 
 ### Deciding "settled"
 
-During iterative deepening, it can be decided once **the gap between the best move and the
-rest** is known. The question is how to get that gap cheaply.
-
-The sure way is to **check every other move with a null window**. KUROOBI's search for games
-with a clock decides as follows.
-
-1. When an iteration finishes, start deciding if the best move has not changed in either
-   of the last 2 iterations
-2. Read every move other than the best to the same depth, with a null window at "the best
-   move's value − 5 discs"
-3. If no move beats it, conclude that reading further will not change the move, and stop
-4. If it does not stop, read once per move with a null window at "the best move's value − 2
-   discs", and if a move beats that, extend the deadline
-
-It only runs one search with the root moves narrowed to "all but the best", so the
-mechanism stays small.
+**Check every move other than the best with a null window.** It takes one run of a search
+whose root moves are narrowed to "all but the best".
 
 <FigFlow
   caption="The decision to stop or extend when an iteration finishes"
@@ -405,7 +313,7 @@ mechanism stays small.
     { n: 'An iteration finished' },
     { n: 'Depth 20 or more, not reaching the end of the board?', dec: true, to: { n: 'Next iteration', label: 'no' } },
     {
-      n: 'Best move the same for the last 2 iterations, and no other move beats best − 5 discs?',
+      n: 'Best move held 2 iterations, none beats best − 5?',
       sub: 'checked with a null window',
       dec: true,
       label: 'yes',
@@ -418,10 +326,7 @@ mechanism stays small.
   ]}
 />
 
-The null-window check is cheap. The main search has already warmed the transposition
-table, and most moves are quickly shown to "fall short".
-
-There are two shortcuts that look tempting, and neither is recommended.
+The table is warm and most moves fail to reach at once, so the check is cheap.
 
 | Shortcut | Problem |
 | --- | --- |
@@ -430,11 +335,9 @@ There are two shortcuts that look tempting, and neither is recommended.
 
 ### Parameters, and why
 
-KUROOBI has two versions of this decision: in the search for games with a clock, and in the
-midgame search given only a deadline. The game search decides **with a large gap from
-shallow iterations**, the midgame search **with a small gap from deep iterations**. Instead
-of narrowing the root moves, the midgame search reads the moves other than the best one at
-a time with a null window.
+The midgame search given only a deadline has the same decision, reading each move but the
+best with a null window one at a time. **The game search decides early with a large gap; the
+midgame search decides deep with a small one.**
 
 | Parameter | Game search | Midgame search with a deadline |
 | --- | --- | --- |
@@ -443,57 +346,45 @@ a time with a null window.
 | Gap counted as settled | 5 discs | 2 discs |
 | Best move stable | Same for the last 2 iterations | Same as 1 or 2 iterations before |
 | When deciding starts | By depth alone | 10% of the budget |
-| Extension | Yes (next section) | No |
+| Extension | Yes (below) | No |
 
-The smallest depth for a 2-disc gap was set by measurement. Moves stopped at shallow
-iterations lost discs; moves stopped at deep iterations did not.
-
-| Depth stopped at | Discs lost |
-| --- | --- |
-| 19 | 2 |
-| 25 | 2 |
-| 28–39 | 0 |
-
-If deciding starts too late, the chance to decide never comes. In parallel search the
-time per iteration jumps a lot. Of 20 positions at 30 s, starting at 10% of the budget
-stopped on 9 positions, starting at 30% on 3, and the moves chosen were the same.
+- **The smallest depth of 28 for a 2-disc gap is measured.** Stopping at depth 19 and 25 lost
+  2 discs; at 28–39, 0
+- **Start deciding at 10% of the budget.** In parallel search an iteration's time jumps, and
+  starting late misses the chance. Over 20 positions at 30 s, 9 stopped when starting at 10%,
+  3 at 30% (same moves chosen)
 
 ### The best move swaps with parity
 
-Implement "is the best move the same as the previous iteration?" naively and some
-positions **never settle**. At even depths A is best, at odd depths B, and both are stable.
-In KUROOBI's measurements, one position swapped at every iteration from depth 24 to 29.
-
-This is not wavering; it is the parity bias. When deepening one ply at a time, **count it as
-"unchanged" if it matches the best move from 2 iterations before.**
+**Some positions have A best at even depths and B at odd depths, both stable** (one position
+swapped every iteration from depth 24 to 29). That is parity's bias, not doubt. When deepening
+one ply at a time, count "same as two iterations ago" as unchanged too.
 
 ```
 settled = (best == prev_best) or (best == prev_prev_best)
 ```
 
-A search that deepens 2 plies at a time keeps the parity the same at every iteration, so it
-does not need this special case. The game search is of this kind
-([Keeping the search depth's parity](/en/notes/even-depth/)).
+The game search, deepening two plies at a time, does not need this
+([Aligning the parity of search depth](/en/notes/even-depth/)).
 
 ### The extending side
 
-An extension is granted when the null-window check finds a move within 1 disc of the best.
-**Only at 38 or more empties, and only once per move.**
+Extend when a move within 1 disc of the best turns up. **Only at 38 or more empties, once per
+move.**
 
 ```
 extension  = 1.8 × remaining time / expected remaining moves   // one ordinary move's share
 new budget = min(budget + extension, remaining time × 0.5)      // never shorter than the original budget
 ```
 
-Separately, **past half the budget, a new iteration starts only right after an iteration in
-which the best move changed or the value dropped (fail low)**. After an iteration that
-ended unchanged, it plays even with budget left. An iteration cut off by the deadline is
-thrown away, and the move from the iteration before it is played.
+- **Past half the budget, start a new iteration only right after one where the best move
+  changed.** After an iteration that ends unchanged, play even with budget left
+- An iteration cut by the deadline is discarded; play the previous iteration's move
 
 ### Results
 
-The version with this decision and the version without played 30 pairs with colors swapped,
-from openings advanced 8 random moves, with 3 minutes on the clock and 8 threads.
+30 pairs from openings of 8 random moves with colors swapped, 3 minutes on the clock, 8
+threads.
 
 | | With the decision | Without |
 | --- | --- | --- |
@@ -501,22 +392,15 @@ from openings advanced 8 random moves, with 3 minutes on the clock and 8 threads
 | Total disc difference | +2 | — |
 | Time used per game | 155 s | 161 s |
 
-This table was measured on KUROOBI before parallelization and move ordering in the search
-for games with a clock took their current form.
-
-The 185 moves stopped early were **all the same move as the search without the decision**.
-203 moves were extended, and the move changed in 22 of them (16 of those became the same
-move as the search without the decision).
+- **All 185 moves stopped early were the same move as the search without the decision**
+- Of 203 extended moves, 22 changed move (16 of them to the move the search without the
+  decision chose)
 
 ### Do not write an aborted search to the transposition table
 
-This addition increases the number of times a search is **stopped midway**. A null-window
-check may be cut off by the deadline, and an extended iteration may not finish. So decide
-first how aborted nodes are handled.
-
-In an implementation that returns an abort as a sentinel value (say −∞), if the parent
-node writes "the best among the children it finished" to the transposition table, this
-happens.
+**This addition stops searches mid-way more often.** In an implementation that returns aborts
+as a sentinel (−∞ or the like), if the parent writes "the best of the children it finished",
+this happens, and in a game it survives into the next move.
 
 <FigFlow
   caption="What happens when the parent writes to the transposition table in an implementation that returns aborts as a sentinel"
@@ -529,56 +413,36 @@ happens.
   ]}
 />
 
-During a game the table is not cleared between moves, so this record survives into the
-search for the next move.
-
-There are three things to decide.
-
 | What to decide | Content |
 | --- | --- |
 | Tell the reasons for aborting apart | A node stopped because a sibling took a cutoff has a valid result for the part it finished. A node stopped by the deadline does not, so pass the sentinel straight up |
 | Do not write values equal to the sentinel | No node puts a value equal to the sentinel in the transposition table |
 | Do not write a root with narrowed moves | The value of a root that read only "all but the best" is not that position's value |
 
-For the first and second, representing an abort as a type rather than a sentinel means they
-cannot be forgotten. KUROOBI's game search returns an `Option` from the search function,
-with `None` for an abort. If a child returns `None`, the parent returns `None` at once, so
-it never gets as far as writing to the table.
+- **Express the abort as a type and it cannot be forgotten.** KUROOBI's game search returns
+  `Option`, with `None` for an abort; a child's `None` makes the parent return `None` at once
+- Once in, check that **a search without a deadline gives exactly the same node count**
+  (depth 22, 1 thread: 4,188,862 both before and after)
 
-Once it is in, check that **the node count of a search with no deadline does not change by
-even one** (in KUROOBI, 4,188,862 both before and after, at depth 22 on 1 thread). If it is
-unchanged, the normal search was not touched.
+## Guidelines for building one
 
-This node count was measured on KUROOBI before parallel search, move ordering and the eval
-weights took their current form.
-
-## Guidelines
-
-- **Let ProbCut work inside the reduced searches too.** Running the search for the decision
-  with no pruning throws away most of the savings
-- **But turn it off at depths that reach the end of the game.** Forget it and the values
-  are off by 6 discs
-- **Do not make do with one formula for the margin.** At the same empties and depth, the
-  actual error differs threefold by mobility. Lines off the main line can be pruned harder
-- **Carry σ and α along with the eval.** Swap the weights and measure them again
-- **Do not split time evenly.** Stop on settled moves and give the time saved to the moves
-  in doubt
-- **Say "settled" only after checking every move.** The transposition table or the second
-  move alone will miss things
-- **Do not count parity swaps as "wavering".** Compare with 2 iterations back, or deepen 2
-  plies at a time
-- **When you add a way to stop a search midway, review what is left in the transposition
-  table**
-- **Do not count node counts as the result.** Check the error against exact solves and the
-  disc difference in games
+- **Let ProbCut work inside the reduced searches too.** But turn it off at depths that reach
+  the end (forget and values drift 6 discs)
+- **Do not settle for one margin formula.** The real error differs 3× with mobility. Prune
+  lines off the main line harder
+- **Carry σ and α with the eval.** Measure them again when the weights change
+- **Do not split time evenly.** Stop settled moves and give the time saved to moves in doubt
+- **Call a move "settled" only after checking every move.** Do not count parity swaps as doubt
+- **After adding a way to stop the search mid-way, recheck what is left in the
+  transposition table**
+- **Node count is not the result.** Check the error vs. exact solves and the disc difference
+  in games
 
 ## Related
 
 - [Selective search (ProbCut, MPC)](/en/notes/probcut/) — how to measure σ
-- [Time control](/en/notes/time-control/) — the budget for one move, and the steps before
-  the solve
-- [Keeping the search depth's parity](/en/notes/even-depth/) — why it deepens 2 plies at a
-  time
-- [Move ordering](/en/notes/move-ordering/) — how the first move is chosen
+- [Spending the clock](/en/notes/time-control/) — the budget for one move, and the passes before the solve
+- [Aligning the parity of search depth](/en/notes/even-depth/) — why deepen two plies at a time
+- [Search and move ordering](/en/notes/move-ordering/) — how the first move is chosen
 - [Transposition table](/en/notes/transposition-table/) — what to write and what not to
-- [Parallel search](/en/notes/parallel-search/) — where work is split
+- [Parallel search](/en/notes/parallel-search/) — where to split work

@@ -48,7 +48,7 @@ export function FigColumns({ caption, x, values, ticks, yLabel, xLabel, labels, 
   const n = values.length;
   const peak = Math.max(...values);
   const show = labels ?? (n > 8 ? 'peak' : 'all');
-  // On a phone a column under ~36px cannot hold its value: only the highest keeps it, and every other x label goes.
+  // On a phone a column under ~36px cannot hold its value: past 7 columns only the highest keeps it there.
   const crowded = n > 7;
   const h = (v: number) => pct(((v - lo) / (hi - lo)) * 100);
   const gap = n > 10 ? 4 : 6;
@@ -61,7 +61,7 @@ export function FigColumns({ caption, x, values, ticks, yLabel, xLabel, labels, 
             const label = show === 'all' || (show === 'peak' && v === peak);
             return (
               <div key={i}>
-                <b style={{ height: h(v) }} />
+                <b style={{ height: h(Math.max(v, lo)) }} />
                 {label && <em className={cx(crowded && v !== peak && 'fg-wide')} style={{ bottom: h(v) }}>{fmt(v, { digits, unit })}</em>}
               </div>
             );
