@@ -242,20 +242,32 @@ export function Tag({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Pages (`href`) or, with `onSelect`, choices within one page; the look is the same. */
 export function Segmented({ label, items }: {
   label: string;
-  items: { label: string; href: string; on: boolean }[];
+  items: { label: string; on: boolean; href?: string; onSelect?: () => void }[];
 }) {
+  const look = (on: boolean): React.CSSProperties => ({
+    display: 'inline-flex', alignItems: 'center', minHeight: 44, boxSizing: 'border-box', whiteSpace: 'nowrap',
+    borderRadius: 7, font: `500 var(--t-small) ${FONT}`, border: 0, cursor: 'pointer',
+    background: on ? 'var(--card)' : 'transparent', color: on ? 'var(--text)' : 'var(--sub)',
+  });
+  const frame: React.CSSProperties = {
+    display: 'inline-flex', padding: 3, borderRadius: 10, background: 'var(--panel)', border: '1px solid var(--border)',
+  };
+  if (items.some((it) => it.onSelect)) {
+    return (
+      <div role="group" aria-label={label} style={frame}>
+        {items.map((it) => (
+          <button key={it.label} type="button" aria-pressed={it.on} onClick={it.onSelect} className="w-seg" style={look(it.on)}>{it.label}</button>
+        ))}
+      </div>
+    );
+  }
   return (
-    <nav aria-label={label} style={{
-      display: 'inline-flex', padding: 3, borderRadius: 10, background: 'var(--panel)', border: '1px solid var(--border)',
-    }}>
+    <nav aria-label={label} style={frame}>
       {items.map((it) => (
-        <a key={it.label} href={it.href} aria-current={it.on ? 'page' : undefined} className="w-plain w-seg" style={{
-          display: 'inline-flex', alignItems: 'center', minHeight: 44, boxSizing: 'border-box', whiteSpace: 'nowrap',
-          borderRadius: 7, font: `500 var(--t-small) ${FONT}`,
-          background: it.on ? 'var(--card)' : 'transparent', color: it.on ? 'var(--text)' : 'var(--sub)',
-        }}>{it.label}</a>
+        <a key={it.label} href={it.href} aria-current={it.on ? 'page' : undefined} className="w-plain w-seg" style={look(it.on)}>{it.label}</a>
       ))}
     </nav>
   );

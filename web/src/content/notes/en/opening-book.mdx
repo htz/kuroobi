@@ -8,6 +8,7 @@ tags: [book]
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
 import { FigLines } from '../../../components/notes/FigAxis';
+import { FigReplay } from '../../../components/notes/FigReplay';
 
 The book has two layers.
 
@@ -145,6 +146,72 @@ out with no list of banned moves and no threshold.**
     { n: 'End of game', val: '−4', role: 'bad' },
   ]}
 />
+
+<FigReplay client:visible lang="en" caption="KUROOBI against itself from 8 random opening moves (Black +6). After the write-back, the value of the move played and of the alternative (discs, from the mover’s side)" at={8} list lines={[
+  { label: 'Played', moves: 'c4e3f5c5c3g6e2c2b4a3c6d6e6c7b5a4c8d3d2f3f2f6b3d1g5f4a6g1e7a5a2h6b6f7h5g4f1e1h7d8d7b7h4b8g3g7h8g8b1h3h2g2f8e8a8a7h1a1c1b2', notes: {
+    1: { value: '−0.2', text: 'instead f5 −0.2' },
+    2: { value: '+0.2', text: 'instead c3 −0.6' },
+    3: { value: '−0.3', text: 'instead f6 −0.2' },
+    4: { value: '−1.5', text: 'instead e6 +0.3' },
+    5: { value: '+0.5', text: 'instead f4 +1.5' },
+    6: { value: '−2.5', text: 'instead b4 −0.5' },
+    7: { value: '−3.1', text: 'instead c6 +2.5' },
+    8: { value: '−4.9', role: 'bad', text: 'Losing move · instead d3 +3.1' },
+    9: { value: '+4.9', text: 'instead b3 +1.9' },
+    10: { value: '−7.3', text: 'instead d3 −4.9' },
+    11: { value: '+6.4', text: 'instead g5 +7.3' },
+    12: { value: '−7.8', text: 'instead d3 −6.4' },
+    13: { value: '+6.2', text: 'instead b5 +7.8' },
+    14: { value: '−6.2', text: 'instead d7 −7.6' },
+    15: { value: '+6.2', text: 'instead g5 +6.2' },
+    16: { value: '−6.2', text: 'instead d7 −6.2' },
+    17: { value: '+5.4', text: 'instead g5 +6.2' },
+    18: { value: '−5.4', text: 'instead d7 −7.6' },
+    19: { value: '+5.4', text: 'instead f4 +0.6' },
+    20: { value: '−5.4', text: 'instead f1 −8.1' },
+    21: { value: '+5.4', text: 'instead b3 +4.3' },
+    22: { value: '−5.4', text: 'instead d7 −6.2' },
+    23: { value: '+5.4', text: 'instead f4 +3.7' },
+    24: { value: '−5.7', text: 'instead b7 −5.4' },
+    25: { value: '+5.7', text: 'instead e1 +5.4' },
+    26: { value: '−6.2', text: 'instead d7 −5.7' },
+    27: { value: '+6.2', text: 'instead g4 +5.1' },
+    28: { value: '−6.2', text: 'instead h5 −7.5' },
+    29: { value: '+6.2', text: 'instead a5 +6.0' },
+    30: { value: '−6.6', text: 'instead h6 −6.2' },
+    31: { value: '+6.6', text: 'instead g3 +0.1' },
+    32: { value: '−6.6', text: 'instead g4 −7.0' },
+    33: { value: '+4.2', text: 'instead c1 +6.6' },
+    34: { value: '−4.2', text: 'instead d8 −5.3' },
+    35: { value: '+4.2', text: 'instead f1 +2.0' },
+    36: { value: '−6.0', text: 'instead b7 −4.2' },
+    37: { value: '+6.0', text: 'instead h4 +1.8' },
+    38: { value: '−6.0', text: 'instead h4 −16.4' },
+    39: { value: '+6.0', text: 'instead h4 −2.3' },
+    40: { value: '−6.0', text: 'instead b7 −6.2' },
+    41: { value: '+6.0', text: 'instead h4 −9.4' },
+    42: { value: '−6.0', text: 'instead b8 −12.0' },
+    43: { value: '+6.0', text: 'instead b1 +2.0' },
+    44: { value: '−6.0', text: 'instead g3 −8.0' },
+    45: { value: '+6.0', text: 'instead b1 +2.0' },
+    46: { value: '−6.0', text: 'instead h2 −14.0' },
+    47: { value: '+6.0', text: 'instead b1 +6.0' },
+    48: { value: '−6.0', text: 'instead h3 −14.0' },
+    49: { value: '+6.0', text: 'instead f8 +4.0' },
+    50: { value: '−6.0', text: 'instead h2 −8.0' },
+    51: { value: '+6.0', text: 'instead f8 +6.0' },
+    52: { value: '−6.0', text: 'instead a7 −14.0' },
+    53: { value: '+6.0', text: 'instead e8 +6.0' },
+    54: { value: '−6.0', text: 'instead a7 −16.0' },
+    55: { value: '+6.0', text: 'instead c1 −8.0' },
+    56: { value: '−6.0', text: 'instead c1 −34.0' },
+    57: { value: '+6.0', text: 'instead c1 −6.0' },
+    58: { value: '−6.0', text: 'instead c1 −10.0' },
+    59: { value: '+6.0', text: '' },
+    60: { value: '−6.0', text: '' }
+  } },
+  { label: 'Instead', moves: 'c4e3f5c5c3g6e2d3', notes: { 8: { value: '+3.1', role: 'ok', text: 'what the book plays instead' } } },
+]} />
 
 It runs automatically after every game. Each position passed gets evals for **the move played**
 and **the alternative** (the best of the other legal moves, at depth 18), and the final disc

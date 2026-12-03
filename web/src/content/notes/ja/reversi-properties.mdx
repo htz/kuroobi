@@ -8,6 +8,7 @@ tags: [board]
 import { FigBoard } from '../../../components/notes/FigBoard';
 import { FigBars, FigRange } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigReplay } from '../../../components/notes/FigReplay';
 
 チェスや将棋の技術だけでは届かない、**リバーシの盤とルールにしかない性質**を使う工夫を集めます。
 
@@ -82,6 +83,8 @@ FFO 1〜19 のノード数は 2.44M → 2.32M。**効くのは浅い問題だけ
 - 辺の外は保守的に近似する。縦・横・斜めの 4 本がすべて埋まった石を確定とし、4 方向それぞれで
   線が埋まっているか隣が確定石である石を足していく。**辺だけ厳密なら、切れる場面は十分に出る**
 - 使うのは窓の下側 (自分の値の上限が α 以下か) だけ。上側にも入れると判定の費用が勝つ
+
+<FigReplay client:visible lang="ja" caption="確定石を枠で囲む。囲まれた石は終局まで色が変わらない" moves="c4e3f5e6f6c5c3c6d3d2e2b3e1f4f3f2f1c2b1g4g3g5h6h5d6d7f7h3g6c7d8e8f8e7b4b6a6a5b5b7a4d1h4h7c1a3a8a7a2h2g7h8b8c8g8g2h1g1b2a1" at={49} marks={{ 46: 'd3', 47: 'a8d3', 48: 'a8d3', 49: 'a2a3a4a5a6a7a8d3', 50: 'a2a3a4a5a6a7a8d3', 51: 'a2a3a4a5a6a7a8e7d3', 52: 'a2a3a4a5a6a7a8e7d3h2h3h4h5h6h7h8', 53: 'a2a3a4a5a6a7a8b3b4b5b6b7b8d6e7d3f4h2h3h4h5h6h7h8', 54: 'a2a3a4a5a6a7a8b3b4b5b6b7b8d6e7f5c7c8d3d7f4h2h3h4h5h6h7h8', 55: 'a2a3a4a5a6a7a8b3b4b5b6b7b8d6d8e7e8f5f7f8g8c4c7c8d3d7e6f4h2h3h4h5h6h7h8', 56: 'a2a3a4a5a6a7a8b3b4b5b6b7b8d6d8e7e8f5f7f8g8c4c7c8d3d7e6f4h2h3h4h5h6h7h8', 57: 'a2a3a4a5a6a7a8b3b4b5b6b7b8d5d6d8e4e7e8f3f5f7f8g8h1c4c6c7c8d3d7e6f4h2h3h4h5h6h7h8', 58: 'a2a3a4a5a6a7a8b3b4b5b6b7b8d5d6d8e3e4e7e8f3f5f7f8g4g5g6g8h1c4c5c6c7c8d3d7e2e6f2f4g1g2g3h2h3h4h5h6h7h8', 59: 'a2a3a4a5a6a7a8b3b4b5b6b7b8c2d2d5d6d8e3e4e7e8f3f5f7f8g4g5g6g8h1c4c5c6c7c8d3d7e2e6f2f4g1g2g3h2h3h4h5h6h7h8', 60: 'a2a3a4a5a6a7a8b3b4b5b6b7b8c2d2d5d6d8e3e4e7e8f3f5f7f8g4g5g6g7g8h1a1b1b2c1c3c4c5c6c7c8d1d3d4d7e1e2e5e6f1f2f4f6g1g2g3h2h3h4h5h6h7h8' }} />
 
 ## 着手可能数
 

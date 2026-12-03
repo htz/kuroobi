@@ -8,10 +8,14 @@ tags: [search]
 import { FigBars } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
+import { FigLive } from '../../../components/notes/FigLive';
+import { FigReplay } from '../../../components/notes/FigReplay';
 
 **リバーシは同じ石の配置に多くの順序で辿り着くので、置換表が探索木の大きさを左右します。**
 計測は M1 Max で、主に FFO の問題集 (FFO40-49 など) を解くまでの時間とノード数です。終盤の
 主表は 2^25 エントリ (1.07 GB) にそろえ、問題ごとに計測の外で消します。
+
+<FigReplay client:visible lang="ja" caption="別の手順で、同じ局面に着く" label="c3 が先" moves="f5d6c3d3c4" compare={{ label: 'c4 が先', moves: 'f5d6c4d3c3' }} />
 
 ## 何を入れるか
 
@@ -54,6 +58,8 @@ struct TtEntry {
 - **タグ付きの値は、問いの半分にしか答えられません。** fail-low で上限だけ残した節点に、下限が要る窓で来ると読み直しです。両端を溜めれば、呼び手が使えるほうを渡せます
 - **`relax` (ProbCut の幅) も深さと同じく門にします。** 甘い枝刈りの値を慎重な探索に渡すと、ノードが減って**速く見えて、実は弱くなります。** 対局の探索の表も同じです
 - **`epoch` は世代です。** 表を消すときは世代を進めるだけで、世代の違うエントリは無いものとして扱います
+
+<FigLive client:visible lang="ja" demo="tt" caption="同じ局面を深さ 20 で読み直す。表が残ると 2 回目は速い" />
 
 ## 連想度 — 浅い局面が深い結果を追い出す
 

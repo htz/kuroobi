@@ -8,6 +8,7 @@ tags: [search]
 import { FigBars, FigRange } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLines } from '../../../components/notes/FigAxis';
+import { FigLive } from '../../../components/notes/FigLive';
 
 浅い探索から深い探索の値を推定し、**窓の外に出ると見込める枝を刈る**手法です。間違えることが
 あるかわりに深く読めます。**成否は、ほぼ σ (推定のばらつき) の扱いで決まります。**
@@ -225,6 +226,8 @@ p = clamp(プローブの深さ, 2, 10)
 - 空き 25 は 1.40 石で中盤探索 (1.45 石) とほぼ同じ。26 からはどの `t` も遅いので中盤探索
 - 値そのものが答えなので**両側で刈る**。最初の窓は 2 手読みの値の ±6
 - プローブは NNUE の浅い探索。根の空きが 25 以上なら空き 20 以上の節点で 6 手、その下で 2 手。根が 24 以下なら 3 手
+
+<FigLive client:visible lang="ja" demo="selective" caption="選択読み (t = 1.1) と読切を、この端末で比べる" />
 
 ## 読切の助走に使う
 

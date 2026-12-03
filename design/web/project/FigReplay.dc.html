@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の棋譜ビュアー</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<script src="ds/kuroobiweb/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.rp-col{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:16px}
+.rp-left{width:min(300px,100%);flex:none;display:flex;flex-direction:column;gap:12px}
+.rp-list{height:264px;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.rp-two{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.rp-two > div{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rp-head{font-size:var(--t-small);font-weight:700}
+.rp-seq{font-family:var(--ff-code);font-size:var(--t-small);color:var(--sub);overflow-wrap:anywhere}
+.rp-seq b{color:var(--text)}
+.rp-same{display:flex;justify-content:center}
+.rp-same span{display:inline-flex;align-items:center;min-height:28px;padding:0 12px;border-radius:999px;font-size:var(--t-meta);font-weight:500;color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--card));border:1px solid var(--ok)}
+.rp-tl{margin-top:24px}
+.rp-tl-cols{position:relative;height:96px;display:grid;grid-template-columns:repeat(60,1fr);align-items:end;gap:2px;border-bottom:1px solid var(--border)}
+.rp-tl-cols i{display:block;min-height:2px;border-radius:2px 2px 0 0;background:color-mix(in srgb,var(--sub) 45%,transparent)}
+.rp-tl-cols i.q{background:transparent}
+.rp-tl-cols i.past{background:var(--accent)}
+.rp-tl-cols i.now{background:var(--text)}
+.rp-tl-axis{display:grid;grid-template-columns:repeat(60,1fr);font-size:var(--t-meta);color:var(--sub);margin-top:6px}
+.rp-tl-axis span{white-space:nowrap}
+.rp-tl-head{display:flex;justify-content:space-between;font-size:var(--t-meta);color:var(--sub);margin-bottom:8px}
+.rp-note{font-size:var(--t-small);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rp-bad{color:var(--bad);font-weight:700}
+.rp-ok{color:var(--ok);font-weight:700}
+@media (max-width:560px){.rp-two{grid-template-columns:1fr}.rp-list{height:220px}}
+</style>
+</helmet>
+<div lang="{{lang}}" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<x-import component-from-global-scope="KuroobiWeb.BoardDefs"></x-import>
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+
+<sc-if value="{{isC}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div class="rp-two">
+<sc-for list="{{pair}}" as="p" hint-placeholder-count="2">
+<div>
+<span class="rp-head">{{p.head}}</span>
+<x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{p.cells}}" last="{{p.last}}" turn="{{p.turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
+<span class="rp-seq"><sc-for list="{{p.seq}}" as="m" hint-placeholder-count="5"><sc-if value="{{m.now}}" hint-placeholder-val="{{false}}"><b>{{m.t}}</b></sc-if><sc-if value="{{m.not}}" hint-placeholder-val="{{true}}">{{m.t}}</sc-if> </sc-for></span>
+</div>
+</sc-for>
+</div>
+<sc-if value="{{same}}" hint-placeholder-val="{{false}}">
+<div class="rp-same"><span>{{t.same}}</span></div>
+</sc-if>
+<div style="max-width: 360px; width: 100%; margin: 0 auto">
+<sc-if value="{{nav}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="KuroobiWeb.StepNav" lang="{{lang}}" at="{{at}}" total="{{total}}"></x-import></sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isS}}" hint-placeholder-val="{{false}}">
+<div style="width: min(360px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 12px">
+<x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{cells}}" last="{{last}}" marks="{{marks}}" turn="{{turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
+<sc-if value="{{nav}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="KuroobiWeb.StepNav" lang="{{lang}}" at="{{at}}" total="{{total}}"></x-import></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{isAB}}" hint-placeholder-val="{{true}}">
+<div class="fg-boardfig" style="align-items: flex-start">
+<div class="rp-left">
+<x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{cells}}" last="{{last}}" marks="{{marks}}" turn="{{turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
+<sc-if value="{{nav}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="KuroobiWeb.StepNav" lang="{{lang}}" at="{{at}}" total="{{total}}"></x-import></sc-if>
+</div>
+<div class="rp-col">
+<sc-if value="{{lines}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="KuroobiWeb.Segmented" label="{{t.line}}" items="{{lines}}"></x-import>
+</sc-if>
+<sc-if value="{{note}}" hint-placeholder-val="{{false}}">
+<div class="rp-note"><span class="pa-mono" style="font-size: var(--t-small); color: var(--text)">{{note.move}}</span><span class="{{note.cls}}">{{note.value}}</span><span style="color: var(--sub)">{{note.text}}</span></div>
+</sc-if>
+<sc-if value="{{showKv}}" hint-placeholder-val="{{false}}">
+<dl class="fg-kv" style="flex: none; align-content: start">
+<sc-for list="{{kv}}" as="r" hint-placeholder-count="3"><dt>{{r.k}}</dt><dd>{{r.v}}</dd></sc-for>
+</dl>
+</sc-if>
+<sc-if value="{{isA}}" hint-placeholder-val="{{true}}">
+<div class="rp-list">
+<x-import component-from-global-scope="KuroobiWeb.KifuTable" lang="{{lang}}" moves="{{moves}}" current="{{at}}" columns="none"></x-import>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isB}}" hint-placeholder-val="{{false}}">
+<div class="rp-tl">
+<div class="rp-tl-head"><span>{{t.used}}</span><span>{{maxLabel}}</span></div>
+<div class="rp-tl-cols"><sc-for list="{{tl}}" as="c" hint-placeholder-count="60"><i class="{{c.cls}}" style="{{c.style}}"></i></sc-for></div>
+<div class="rp-tl-axis"><sc-for list="{{axis}}" as="a" hint-placeholder-count="60"><span>{{a}}</span></sc-for></div>
+</div>
+</sc-if>
+
+</div>
+<figcaption><span class="fg-n"></span>{{caption}}</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"nav":{"editor":"boolean","default":true},"list":{"editor":"boolean","default":false},"bars":{"editor":"boolean","default":false},"use":{"editor":"enum","options":["game","book","clock","tt","stable"],"default":"game"},"at":{"editor":"number","default":20},"line":{"editor":"enum","options":["main","alt"],"default":"main"},"$preview":{"width":760,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const lang = this.props.lang ?? 'ja';
+    // Boards pass the toggles as attributes, so 'true' / 'false' arrive as text
+    const on = (x, d) => (x === undefined ? d : x === true || x === 'true');
+    const nav = on(this.props.nav, true), list = on(this.props.list, false), bars = on(this.props.bars, false);
+    const use = this.props.use ?? 'game';
+    const line = this.props.line ?? 'main';
+    const ja = lang === 'ja';
+    const t = ja ? {
+      line: '手順', main: '実戦', alt: '代替', same: '同じ局面', used: 'この手で使った時間', move: '手', left: '打った側の残り', spent: 'この手で使った時間', budget: '予算',
+      sec: (x) => x + ' 秒', loss: '敗着', alt2: '定石が選び直す手', tiger: 'c3 が先', rose: 'c4 が先', ply: (n) => n + ' 手目',
+      caps: { game: '1 局を手ごとに進める', book: 'ランダムに 8 手進めた開局から KUROOBI 同士で打った 1 局 (黒 +6)。書き戻した後の、指した手と代替の値 (打った側から見た石差)', clock: '持ち時間 60 秒ずつで打った 1 局。手ごとに使った時間と、打った側の残り', tt: '別の手順で、同じ局面に着く', stable: '確定石を枠で囲む。囲まれた石は終局まで色が変わらない' },
+    } : {
+      line: 'Line', main: 'Played', alt: 'Instead', same: 'Same position', used: 'Time this move used', move: 'Move', left: "Mover's time left", spent: 'Time this move used', budget: 'Budget',
+      sec: (x) => x + ' s', loss: 'Losing move', alt2: 'What the book plays instead', tiger: 'c3 first', rose: 'c4 first', ply: (n) => 'Move ' + n,
+      caps: { game: 'A game, move by move', book: 'KUROOBI against itself from 8 random opening moves (Black +6). After the write-back, the value of the move played and of the alternative (discs, from the mover\u2019s side)', clock: "One game with 60 seconds a side: the time each move used, and the mover's time left", tt: 'Two move orders, one position', stable: 'Stable discs outlined: an outlined disc keeps its colour to the end' },
+    };
+
+    const D = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+    const sqOf = (n) => 'abcdefgh'.indexOf(n[0]) * 8 + (+n[1] - 1);
+    const flips = (b, sq, me) => {
+      const f0 = Math.floor(sq / 8), r0 = sq % 8, out = [];
+      if (b[sq]) return out;
+      for (const [df, dr] of D) {
+        const run = []; let f = f0 + df, r = r0 + dr;
+        while (f >= 0 && f < 8 && r >= 0 && r < 8 && b[f * 8 + r] === 3 - me) { run.push(f * 8 + r); f += df; r += dr; }
+        if (run.length && f >= 0 && f < 8 && r >= 0 && r < 8 && b[f * 8 + r] === me) out.push(...run);
+      }
+      return out;
+    };
+    const canMove = (b, me) => b.some((_, i) => flips(b, i, me).length > 0);
+    // Every position of a record: [0] the start, [n] after move n
+    const replay = (rec) => {
+      const b = Array(64).fill(0); b[27] = b[36] = 2; b[28] = b[35] = 1;
+      let me = 1; const out = [{ cells: [...b], last: null, turn: 'b' }], moves = [];
+      for (const m of rec.match(/[a-h][1-8]/g)) {
+        if (!canMove(b, me)) me = 3 - me;
+        const sq = sqOf(m), fl = flips(b, sq, me);
+        b[sq] = me; fl.forEach((x) => { b[x] = me; });
+        moves.push({ n: moves.length + 1, move: m, color: me === 1 ? 'b' : 'w' });
+        me = 3 - me;
+        out.push({ cells: [...b], last: sq, turn: canMove(b, me) ? (me === 1 ? 'b' : 'w') : (me === 1 ? 'w' : 'b') });
+      }
+      return { pos: out, moves };
+    };
+
+    // KUROOBI against itself to move 24, then played out
+    const GAME = 'f5d6c4d3c3f4f6f3e6e7f7c5e3e2g3b4g5g6d8h5b5b3h4f2f1h3a3f8h6a6a5a4e8c8d2e1c1d1c2c6b6d7c7g4h2a2g1h1g2h7b2a1b1b8b7a8a7g8g7h8';
+    const yes = true;
+
+    // compare: a second record beside the first, on one StepNav
+    if (use === 'tt') {
+      const total = 5, at = Math.min(this.props.at ?? 5, total);
+      const pair = [[t.tiger, 'f5d6c3d3c4'], [t.rose, 'f5d6c4d3c3']].map(([head, rec]) => {
+        const r = replay(rec), p = r.pos[at];
+        return { head, cells: p.cells, last: p.last, turn: p.turn,
+          seq: r.moves.map((m, i) => ({ t: m.move, now: i === at - 1, not: i !== at - 1 && i < at })).filter((m, i) => i < at) };
+      });
+      return { lang, t, yes, isS: false, isC: true, isAB: false, isA: false, isB: false, nav, pair, at, total, same: at === total, caption: t.caps.tt };
+    }
+
+    // KUROOBI against itself on 60 s a side (tmp/replay/game1): its record, time per move, stable discs per ply
+    const CLOCK = 'c4e3f5e6f6c5c3c6d3d2e2b3e1f4f3f2f1c2b1g4g3g5h6h5d6d7f7h3g6c7d8e8f8e7b4b6a6a5b5b7a4d1h4h7c1a3a8a7a2h2g7h8b8c8g8g2h1g1b2a1';
+    const USED = [0.0, 0.0, 4.61, 6.96, 3.31, 2.12, 2.97, 6.78, 3.39, 0.04, 4.12, 5.84, 6.79, 1.88, 0.47, 4.09, 3.43, 3.49, 6.94, 6.89, 0.05, 1.5, 0.02, 3.31, 4.38, 3.4, 0.23, 3.51, 6.23, 3.07, 4.15, 1.92, 2.6, 0.01, 0.02, 1.1, 0.15, 0.08, 0.08, 0.02, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.0, 0.0, 0.0, 0.01, 0.01, 0.0], LEFT = [60.0, 60.0, 55.4, 53.0, 52.1, 50.9, 49.1, 44.1, 45.7, 44.1, 41.6, 38.3, 34.8, 36.4, 34.3, 32.3, 30.9, 28.8, 24.0, 21.9, 23.9, 20.4, 23.9, 17.1, 19.5, 13.7, 19.3, 10.2, 13.1, 7.1, 8.9, 5.2, 6.3, 5.2, 6.3, 4.1, 6.1, 4.0, 6.1, 4.0, 6.1, 4.0, 6.0, 4.0, 6.0, 4.0, 6.0, 4.0, 6.0, 4.0, 6.0, 3.9, 6.0, 3.9, 6.0, 3.9, 6.0, 3.9, 6.0, 3.9];
+    const STABLE = {"46": "d3", "47": "a8d3", "48": "a8d3", "49": "a2a3a4a5a6a7a8d3", "50": "a2a3a4a5a6a7a8d3", "51": "a2a3a4a5a6a7a8e7d3", "52": "a2a3a4a5a6a7a8e7d3h2h3h4h5h6h7h8", "53": "a2a3a4a5a6a7a8b3b4b5b6b7b8d6e7d3f4h2h3h4h5h6h7h8", "54": "a2a3a4a5a6a7a8b3b4b5b6b7b8d6e7f5c7c8d3d7f4h2h3h4h5h6h7h8", "55": "a2a3a4a5a6a7a8b3b4b5b6b7b8d6d8e7e8f5f7f8g8c4c7c8d3d7e6f4h2h3h4h5h6h7h8", "56": "a2a3a4a5a6a7a8b3b4b5b6b7b8d6d8e7e8f5f7f8g8c4c7c8d3d7e6f4h2h3h4h5h6h7h8", "57": "a2a3a4a5a6a7a8b3b4b5b6b7b8d5d6d8e4e7e8f3f5f7f8g8h1c4c6c7c8d3d7e6f4h2h3h4h5h6h7h8", "58": "a2a3a4a5a6a7a8b3b4b5b6b7b8d5d6d8e3e4e7e8f3f5f7f8g4g5g6g8h1c4c5c6c7c8d3d7e2e6f2f4g1g2g3h2h3h4h5h6h7h8", "59": "a2a3a4a5a6a7a8b3b4b5b6b7b8c2d2d5d6d8e3e4e7e8f3f5f7f8g4g5g6g8h1c4c5c6c7c8d3d7e2e6f2f4g1g2g3h2h3h4h5h6h7h8", "60": "a2a3a4a5a6a7a8b3b4b5b6b7b8c2d2d5d6d8e3e4e7e8f3f5f7f8g4g5g6g7g8h1a1b1b2c1c3c4c5c6c7c8d1d3d4d7e1e2e5e6f1f2f4f6g1g2g3h2h3h4h5h6h7h8"};
+    let rec = use === 'clock' || use === 'stable' ? CLOCK : GAME, note = null, lines = null, kv = [];
+    let at = this.props.at ?? 20;
+    if (use === 'book') {
+      // KUROOBI against itself from 8 random moves (tmp/replay/game2); after the write-back, move 8 (c2) is where the loss stops
+      const BOOK = 'c4e3f5c5c3g6e2c2b4a3c6d6e6c7b5a4c8d3d2f3f2f6b3d1g5f4a6g1e7a5a2h6b6f7h5g4f1e1h7d8d7b7h4b8g3g7h8g8b1h3h2g2f8e8a8a7h1a1c1b2';
+      at = this.props.at ?? 8;
+      rec = line === 'alt' ? BOOK.slice(0, 14) + 'd3' : BOOK;
+      lines = [{ label: t.main, href: '#', on: line === 'main' }, { label: t.alt, href: '#', on: line === 'alt' }];
+      note = at !== 8 ? null : line === 'main'
+        ? { move: '8. c2', value: '−4.9', cls: 'rp-bad', text: t.loss + ' · ' + (lang === 'ja' ? '代替' : 'instead') + ' d3 +3.1' }
+        : { move: '8. d3', value: '+3.1', cls: 'rp-ok', text: t.alt2 };
+    }
+    const r = replay(rec);
+    const total = r.moves.length;
+    at = Math.min(at, total);
+    const p = r.pos[at];
+
+    // The clock: Black's moves on 60 s, each given the budget the formula sets (and using it)
+    let tl = [], axis = [], maxLabel = '';
+    if (use === 'clock') {
+      const top = Math.max(...USED);
+      maxLabel = t.sec(top.toFixed(2));
+      tl = USED.map((u, i) => ({ cls: i === at - 1 ? 'now' : i < at - 1 ? 'past' : '', style: 'height: ' + (u / top * 100).toFixed(1) + '%' }));
+      axis = USED.map((_, i) => ((i + 1) % 10 === 0 || i === 0 ? String(i + 1) : ''));
+      kv = [[t.spent, at ? t.sec(USED[at - 1].toFixed(2)) : '—'], [t.left, at ? t.sec(LEFT[at - 1].toFixed(1)) : '—']];
+    }
+    const marks = ((use === 'stable' && STABLE[at]) || '').match(/[a-h][1-8]/g)?.map(sqOf) ?? [];
+
+    return {
+      // Nothing beside the board: it sits centred; anything beside it puts the board on the left
+      lang, t, yes, nav, isS: !list && !kv.length && !lines, isC: false, isAB: !!(list || kv.length || lines), isA: list, isB: bars && use === 'clock',
+      cells: p.cells, last: p.last, marks, turn: p.turn, at, total, moves: r.moves,
+      lines, note, kv: kv.map(([k, x]) => ({ k, v: x })), showKv: kv.length > 0,
+      tl, axis, maxLabel,
+      caption: t.caps[use],
+    };
+  }
+}
+</script>
+</body>
+</html>

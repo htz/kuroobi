@@ -8,11 +8,15 @@ tags: [search]
 import { FigBars } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
+import { FigLive } from '../../../components/notes/FigLive';
+import { FigReplay } from '../../../components/notes/FigReplay';
 
 **Reversi reaches the same arrangement of discs by many move orders, so the transposition table
 decides the size of the search tree.** Measurements are on an M1 Max, mostly the time and nodes
 to solve the FFO problem sets (FFO40-49 and so on). The endgame main table is set to 2^25 entries
 (1.07 GB) and cleared outside the measurement for each problem.
+
+<FigReplay client:visible lang="en" caption="Two move orders reach one position" label="c3 first" moves="f5d6c3d3c4" compare={{ label: 'c4 first', moves: 'f5d6c4d3c3' }} />
 
 ## What goes in
 
@@ -55,6 +59,8 @@ struct TtEntry {
 - **A tagged value answers only half the question.** A node that failed low and kept only an upper bound must be searched again by a window that needs a lower bound. With both ends kept, the table hands over whichever the caller can use
 - **`relax` (the ProbCut width) is a gate just like depth.** Handing loose pruning's value to a cautious search cuts nodes, so it **looks faster but is actually weaker.** The game search's table does the same
 - **`epoch` is the generation.** Clearing the table just advances it; entries from another generation count as absent
+
+<FigLive client:visible lang="en" demo="tt" caption="The same position read again at depth 20: with the table kept, the second run is fast" />
 
 ## Associativity — shallow positions evict deep results
 

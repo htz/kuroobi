@@ -90,11 +90,18 @@ self.onmessage = async (e: MessageEvent<Request>) => {
   }
   const { black, white } = bits(req.cells);
   ai.setPosition(black, white, req.turn === 1);
+  const t0 = performance.now();
   if (req.kind === 'choose') {
-    const t0 = performance.now();
     const c = ai.chooseLevel(req.level.depth, req.level.solve);
+    post({ id: req.id, kind: 'choose', choice: { ...c, budget: 0, ms: performance.now() - t0 } });
+  }
+  else if (req.kind === 'clock') {
+    const c = ai.choose(req.ms);
     post({ id: req.id, kind: 'choose', choice: { ...c, ms: performance.now() - t0 } });
   }
   else if (req.kind === 'evaluate') post({ id: req.id, kind: 'evaluate', value: ai.evaluate(req.level.depth, req.level.solve) });
-  else post({ id: req.id, kind: 'analyze', moves: ai.analyze(req.depth) });
+  else {
+    const moves = ai.analyze(req.depth);
+    post({ id: req.id, kind: 'analyze', moves, nodes: ai.lastNodes(), ms: performance.now() - t0 });
+  }
 };

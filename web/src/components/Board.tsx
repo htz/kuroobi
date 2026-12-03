@@ -81,12 +81,14 @@ const evalText = (score: number) => {
 const cx = (i: number) => PAD + i * CELL + CELL / 2;
 const fr = (sq: number): [number, number] => [Math.floor(sq / 8), sq % 8];
 
-export function Board({ lang, cells, legal = [], evals, last, turn = 'b', coords, grain = true, flip = false, disabled, onPlay }: {
+export function Board({ lang, cells, legal = [], evals, last, marks, turn = 'b', coords, grain = true, flip = false, disabled, onPlay }: {
   lang: Lang;
   cells: readonly Cell[];
   legal?: number[];
   evals?: Record<number, EvalInfo>;
   last?: number | null;
+  /** Squares outlined in `accent`, as a figure's `hi`. */
+  marks?: readonly number[];
   turn?: 'b' | 'w';
   coords: boolean;
   grain?: boolean;
@@ -151,6 +153,12 @@ export function Board({ lang, cells, legal = [], evals, last, turn = 'b', coords
         </g>
       ))}
 
+      {marks?.map((sq) => {
+        const [x, y] = at(sq);
+        const w = 2.5 * unit;
+        return <rect key={'m' + sq} x={x - CELL / 2 + w / 2 + 1} y={y - CELL / 2 + w / 2 + 1} width={CELL - w - 2} height={CELL - w - 2}
+                     fill="none" stroke="var(--accent)" strokeWidth={w} />;
+      })}
       {cells.map((v, sq) => {
         const [x, y] = at(sq);
         if (v !== 0) {

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の動く図</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<script src="ds/kuroobiweb/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div lang="{{lang}}" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<x-import component-from-global-scope="KuroobiWeb.BoardDefs"></x-import>
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-boardfig" style="align-items: flex-start">
+<div style="width: min(300px, 100%); flex: none">
+<x-import component-from-global-scope="KuroobiWeb.Board" lang="{{lang}}" cells="{{cells}}" evals="{{boardEvals}}" legal="{{legal}}" turn="{{turn}}" coords="{{yes}}" disabled="{{yes}}"></x-import>
+<sc-if value="{{showLegend}}" hint-placeholder-val="{{false}}">
+<div style="margin-top: 8px"><x-import component-from-global-scope="KuroobiWeb.EvalLegend" lang="{{lang}}"></x-import></div>
+</sc-if>
+</div>
+
+<div style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<sc-if value="{{pickPos}}" hint-placeholder-val="{{true}}">
+<x-import component-from-global-scope="KuroobiWeb.Select" label="{{t.position}}" value="40" options="{{positions}}" disabled="{{busy}}"></x-import>
+</sc-if>
+<sc-if value="{{pickClock}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="KuroobiWeb.Select" label="{{t.clock}}" value="10" options="{{clocks}}" disabled="{{busy}}"></x-import>
+</sc-if>
+
+<div class="pa-buttons" style="{{btnCols}}">
+<sc-for list="{{buttons}}" as="b" hint-placeholder-count="1">
+<x-import component-from-global-scope="KuroobiWeb.Button" kind="{{b.kind}}" disabled="{{b.off}}">{{b.label}}</x-import>
+</sc-for>
+</div>
+
+<sc-if value="{{isIdle}}" hint-placeholder-val="{{true}}">
+<span class="pa-meta">{{t.size}}</span>
+</sc-if>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<x-import component-from-global-scope="KuroobiWeb.Busy">{{t.loading}}</x-import>
+<x-import component-from-global-scope="KuroobiWeb.Progress" value="0.49" label="{{t.loading}}"></x-import>
+<span class="pa-mono">12.9 / 26.4 MB</span>
+</div>
+</sc-if>
+
+<sc-if value="{{isFailed}}" hint-placeholder-val="{{false}}">
+<div class="pa-failed">
+<span class="pa-strong">{{t.failed}}</span>
+<x-import component-from-global-scope="KuroobiWeb.Button" style="{{pushRight}}">{{t.reload}}</x-import>
+</div>
+</sc-if>
+
+<sc-if value="{{isRunning}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="KuroobiWeb.Busy">{{t.reading}}</x-import>
+</sc-if>
+
+<sc-if value="{{showKv}}" hint-placeholder-val="{{false}}">
+<dl class="fg-kv" style="flex: none; align-content: start">
+<sc-for list="{{kv}}" as="r" hint-placeholder-count="4"><dt>{{r.k}}</dt><dd>{{r.v}}</dd></sc-for>
+</dl>
+</sc-if>
+
+</div>
+</div>
+<div style="{{belowStyle}}">
+<sc-if value="{{showTable}}" hint-placeholder-val="{{false}}">
+<div class="na-table" style="margin: 0">
+<table>
+<thead><tr><sc-for list="{{table.head}}" as="h" hint-placeholder-count="4"><th style="{{h.style}}">{{h.text}}</th></sc-for></tr></thead>
+<tbody>
+<sc-for list="{{table.rows}}" as="r" hint-placeholder-count="2">
+<tr><sc-for list="{{r}}" as="c" hint-placeholder-count="4"><td style="{{c.style}}">{{c.text}}</td></sc-for></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+
+<sc-if value="{{showBars}}" hint-placeholder-val="{{false}}">
+<div>
+<sc-if value="{{bars.legend}}" hint-placeholder-val="{{false}}">
+<div class="fg-legend"><span><i class="fg-key fg-key-quiet"></i>{{bars.legend.a}}</span><span><i class="fg-key"></i>{{bars.legend.b}}</span></div>
+</sc-if>
+<div class="fg-bars">
+<sc-for list="{{bars.rows}}" as="r" hint-placeholder-count="2">
+<div class="fg-bar-label">{{r.label}}</div>
+<div class="{{r.track}}"><sc-for list="{{r.bars}}" as="b" hint-placeholder-count="1"><i class="{{b.cls}}" style="{{b.style}}"></i></sc-for></div>
+<div class="{{r.valCls}}"><sc-for list="{{r.bars}}" as="b" hint-placeholder-count="1"><span class="{{b.valCls}}">{{b.text}}</span></sc-for></div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+</div>
+</div>
+<figcaption><span class="fg-n"></span>{{caption}}</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["ja","en"],"default":"ja"},"demo":{"editor":"enum","options":["solve","selective","tt","clock"],"default":"solve"},"state":{"editor":"enum","options":["idle","loading","running","done","failed"],"default":"idle"},"$preview":{"width":760,"height":620}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const lang = this.props.lang ?? 'ja';
+    const demo = this.props.demo ?? 'solve';
+    const state = this.props.state ?? 'idle';
+    const ja = lang === 'ja';
+    const t = ja ? {
+      position: '局面', clock: '持ち時間', size: '初回 26.4 MB', loading: '評価関数を読み込んでいます', failed: '評価関数を読み込めませんでした', reload: 'ページを再読み込み',
+      reading: '読んでいます', stop: '止める', solve: '読み切る', selective: '選択読み', exact: '読切', read: '読む', clear: '表を消す', choose: '手を選ぶ',
+      value: '石差', best: '最善', nodes: 'ノード数', time: '時間', nps: 'NPS', how: '読み方', conf: '確率', run: '回', move: '手', depth: '深さ', budget: '予算', used: '使った時間',
+      sec: (x) => x + ' 秒', nth: (n) => n + ' 回目', cleared: (n) => n + ' 回目 (消した後)', legend: '読切',
+      caps: { solve: 'この端末で読み切る。盤の数字は各手の厳密な石差', selective: '選択読み (t = 1.1) と読切を、この端末で比べる', tt: '同じ局面を深さ 20 で読み直す。表が残ると 2 回目は速い', clock: '持ち時間ごとの、1 手の予算と実際に使った時間' },
+    } : {
+      position: 'Position', clock: 'Time left', size: '26.4 MB the first time', loading: 'Loading the evaluation', failed: 'Could not load the evaluation', reload: 'Reload the page',
+      reading: 'Reading', stop: 'Stop', solve: 'Solve', selective: 'Selective', exact: 'Exact', read: 'Read', clear: 'Clear the table', choose: 'Choose a move',
+      value: 'Disc diff', best: 'Best', nodes: 'Nodes', time: 'Time', nps: 'NPS', how: 'Solve', conf: 'Confidence', run: 'Run', move: 'Move', depth: 'Depth', budget: 'Budget', used: 'Used',
+      sec: (x) => x + ' s', nth: (n) => 'Run ' + n, cleared: (n) => 'Run ' + n + ' (cleared)', legend: 'Solved',
+      caps: { solve: "Solved on this device: each move's exact disc difference on the board", selective: 'Selective (t = 1.1) against the exact solve, on this device', tt: 'The same position read again at depth 20: with the table kept, the second run is fast', clock: 'Per time left, the move’s budget and the time it actually used' },
+    };
+
+    // FFO #40, Black to move, 20 empties; its moves' exact values from problems/fforum-40-59.obf
+    const OBF = 'O--OOOOX-OOOOOOXOOXXOOOXOOXOOOXXOOOOOOXX---OOOOX----O--X--------';
+    const exact = [['a2', 38], ['c7', 36], ['d8', 34], ['c1', 30], ['b1', 30], ['g7', 28], ['d7', 28], ['c6', 28], ['f7', 26], ['a6', 24]];
+    const cells = Array(64).fill(0);
+    for (let i = 0; i < 64; i++) cells[(i % 8) * 8 + Math.floor(i / 8)] = OBF[i] === 'X' ? 1 : OBF[i] === 'O' ? 2 : 0;
+    const sqOf = (n) => 'abcdefgh'.indexOf(n[0]) * 8 + (+n[1] - 1);
+    // A middle game near even: 24 moves of KUROOBI against itself
+    const mid = Array(64).fill(0);
+    mid[27] = mid[36] = 2; mid[28] = mid[35] = 1;
+    const D = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+    let me = 1;
+    for (const m of 'f5d6c4d3c3f4f6f3e6e7f7c5e3e2g3b4g5g6d8h5b5b3h4f2'.match(/../g)) {
+      const sq = sqOf(m), f0 = Math.floor(sq / 8), r0 = sq % 8, out = [];
+      for (const [df, dr] of D) {
+        const runs = []; let f = f0 + df, r = r0 + dr;
+        while (f >= 0 && f < 8 && r >= 0 && r < 8 && mid[f * 8 + r] === 3 - me) { runs.push(f * 8 + r); f += df; r += dr; }
+        if (runs.length && f >= 0 && f < 8 && r >= 0 && r < 8 && mid[f * 8 + r] === me) out.push(...runs);
+      }
+      if (!out.length) { me = 3 - me; continue; }
+      mid[sq] = me; out.forEach((x) => { mid[x] = me; }); me = 3 - me;
+    }
+
+    const done = state === 'done';
+    // The table and the clock read the middle game: the solver empties its table every solve
+    const midgame = demo === 'tt' || demo === 'clock';
+    const busy = state === 'loading' || state === 'running';
+    const cell = (text, right) => ({ text, style: right ? 'text-align: right; font-family: var(--ff-code)' : '' });
+    const head = (text, right) => ({ text, style: right ? 'text-align: right' : '' });
+    // A bar of `pct` of the track, quiet for the baseline
+    const bar = (pct, text, quiet) => ({ cls: 'fg-bar' + (quiet ? ' fg-quiet' : ''), style: 'left: 0; width: ' + pct + '%', text, valCls: quiet ? 'fg-quiet' : '' });
+        const two = (label, a, b) => ({ label, track: 'fg-bar-track fg-two', valCls: 'fg-bar-val fg-two', bars: [a, b] });
+
+    let buttons = [], kv = [], table = null, bars = null, boardEvals = {};
+    const run = (label, kind = 'primary') => ({ label: busy && kind === 'primary' && state === 'running' ? t.stop : label, kind: state === 'running' && kind === 'primary' ? 'secondary' : kind, off: state === 'loading' || state === 'failed' });
+
+    if (demo === 'solve') {
+      buttons = [run(t.solve)];
+      if (done) {
+        kv = [[t.value, '+38'], [t.best, 'a2'], [t.nodes, '25,404,603'], [t.time, t.sec('0.90')], [t.nps, '28.1M']];
+        boardEvals = Object.fromEntries(exact.map(([s, x], i) => [sqOf(s), { score: x, best: i === 0, src: 'solve' }]));
+      }
+    } else if (demo === 'selective') {
+      buttons = [run(t.selective), run(t.exact, 'secondary')];
+      if (done) table = {
+        head: [head(t.how), head(t.value, 1), head(t.conf, 1), head(t.nodes, 1), head(t.time, 1)],
+        rows: [[cell(t.selective), cell('+38', 1), cell('73%', 1), cell('125,199', 1), cell(t.sec('0.02'), 1)], [cell(t.exact), cell('+38', 1), cell('—', 1), cell('8,929,020', 1), cell(t.sec('0.29'), 1)]],
+      };
+    } else if (demo === 'tt') {
+      buttons = [run(t.read), run(t.clear, 'secondary')];
+      if (done) table = {
+        head: [head(t.run), head(t.nodes, 1), head(t.time, 1)],
+        rows: [[cell(t.nth(1)), cell('3,460,022', 1), cell(t.sec('0.90'), 1)], [cell(t.nth(2)), cell('1,408', 1), cell(t.sec('0.00'), 1)], [cell(t.cleared(3)), cell('3,460,022', 1), cell(t.sec('0.91'), 1)]],
+      };
+    } else {
+      buttons = [run(t.choose)];
+      if (done) bars = {
+        legend: { a: t.budget, b: t.used },
+        rows: [two(t.sec(60), bar(100, t.sec('13.92'), true), bar(100, t.sec('13.92'))), two(t.sec(10), bar(13.8, t.sec('1.92'), true), bar(13.8, t.sec('1.92'))), two(t.sec(3), bar(1.7, t.sec('0.24'), true), bar(1.3, t.sec('0.18')))],
+      };
+    }
+
+    return {
+      legal: Object.keys(boardEvals).map(Number), lang, t, cells: midgame ? mid : cells, turn: midgame && me === 2 ? 'w' : 'b', yes: true, boardEvals, busy,
+      positions: [['40', 'FFO #40 · ' + (ja ? '空き 20' : '20 empty')], ['41', 'FFO #41 · ' + (ja ? '空き 22' : '22 empty')], ['44', 'FFO #44 · ' + (ja ? '空き 22' : '22 empty')]],
+      clocks: [['60', t.sec(60)], ['10', t.sec(10)], ['3', t.sec(3)]],
+      pickPos: !midgame, showLegend: Object.keys(boardEvals).length > 0, pickClock: demo === 'clock',
+      buttons, btnCols: buttons.length === 1 ? 'grid-template-columns: 1fr' : '',
+      isIdle: state === 'idle', isLoading: state === 'loading', isFailed: state === 'failed', isRunning: state === 'running',
+      kv: kv.map(([k, x]) => ({ k, v: x })), showKv: kv.length > 0,
+      table: table ?? { head: [], rows: [] }, showTable: !!table,
+      bars: bars ?? { rows: [] }, showBars: !!bars,
+      belowStyle: table || bars ? 'margin-top: 24px' : 'display: none',
+      pushRight: { marginLeft: 'auto' },
+      caption: t.caps[demo],
+    };
+  }
+}
+</script>
+</body>
+</html>

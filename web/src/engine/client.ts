@@ -65,6 +65,18 @@ export class Engine {
     return (r as Extract<Reply, { kind: 'choose' }>).choice;
   }
 
+  /** The move KUROOBI plays with `ms` left on its clock, and the time the clock gave it. */
+  async clock(cells: Cell[], turn: Side, ms: number): Promise<Choice> {
+    const r = await this.ask({ kind: 'clock', cells, turn, ms });
+    return (r as Extract<Reply, { kind: 'choose' }>).choice;
+  }
+
+  /** Every move valued, with the positions it took and how long. */
+  async analyzeTimed(cells: Cell[], turn: Side, depth: number): Promise<{ moves: Valued[]; nodes: number; ms: number }> {
+    const r = (await this.ask({ kind: 'analyze', cells, turn, depth })) as Extract<Reply, { kind: 'analyze' }>;
+    return { moves: r.moves, nodes: r.nodes, ms: r.ms };
+  }
+
   async evaluate(cells: Cell[], turn: Side, level: Level): Promise<Value> {
     const r = await this.ask({ kind: 'evaluate', cells, turn, level });
     return (r as Extract<Reply, { kind: 'evaluate' }>).value;

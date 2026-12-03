@@ -113,6 +113,7 @@ export class KuroobiAI {
       exact: this.x.last_exact() !== 0,
       selective: confidence(this.x.last_selective()),
       nodes: this.x.last_nodes(),
+      budget: this.x.last_budget_ms(),
     };
   }
 
@@ -148,6 +149,11 @@ export class KuroobiAI {
       out.push({ move: this.x.analysis_move(i), score: this.x.analysis_score(i) });
     }
     return out;
+  }
+
+  /** The positions the last search or analysis took. */
+  lastNodes() {
+    return this.x.last_nodes();
   }
 
   stop() {

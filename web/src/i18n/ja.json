@@ -247,5 +247,31 @@
     "wrong": "不正解",
     "more": "他 {n}",
     "caption": "{set} #{no} · {e} マス空き · {side}番"
+  },
+  "live": {
+    "position": "局面",
+    "clock": "持ち時間",
+    "size": "初回 {mb} MB",
+    "reading": "読んでいます",
+    "solve": "読み切る",
+    "selective": "選択読み",
+    "exact": "読切",
+    "read": "読む",
+    "clear": "表を消す",
+    "choose": "手を選ぶ",
+    "value": "石差",
+    "best": "最善",
+    "how": "読み方",
+    "confidence": "確率",
+    "run": "回",
+    "budget": "予算",
+    "used": "使った時間",
+    "nth": "{n} 回目",
+    "cleared": "{n} 回目 (消した後)",
+    "empties": "{set} #{no} · 空き {e}"
+  },
+  "replay": {
+    "same": "同じ局面",
+    "lines": "手順"
   }
 }
