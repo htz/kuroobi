@@ -227,7 +227,7 @@ Settings is a screen of its own; changes apply at once.
   sizes (from the next launch). **Learning**: the **Import this board's
   games** switch (games finished in Play), the counts of stored and
   learned positions, and **Learning Log**.
-- **Display** — theme, language, decimals of evaluations, and the board:
+- **Display** — theme, language, and the board:
   coordinates, the grain of the tatami, the disc flip (None / Fast /
   Slow), orientation (Black at bottom / White at bottom / You at bottom,
   which applies to GGS games too) and the mat color.

@@ -11,7 +11,7 @@ const colorOf = (i: number): StoneColor => (i % 2 === 0 ? 'b' : 'w');
 function lossOf(i: number, value: number | undefined, prev: number | undefined): number | undefined {
   if (value === undefined || prev === undefined) return undefined;
   const loss = i % 2 === 0 ? prev - value : value - prev;
-  return loss >= 2 ? +loss.toFixed(1) : undefined;
+  return loss >= 2 ? Math.round(loss) : undefined;
 }
 
 export function movesOf(

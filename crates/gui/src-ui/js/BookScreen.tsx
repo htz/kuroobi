@@ -7,6 +7,7 @@ import { ScoreRow } from './components/data';
 import { BoardFit, Col, Empty, EmptyState, List, Section, TableHead } from './components/layout';
 import { Button } from './components/primitives';
 import { t, tErr } from './i18n';
+import { wholeEval } from './evalfmt';
 
 const keyOf = (line: number[]) => line.map(sqName).join('');
 
@@ -28,7 +29,7 @@ interface BookBrowse {
   reload: () => void;
 }
 
-const C_VALUE = { w: 44 };
+const C_VALUE = { w: 34 };
 const C_GAMES = { w: 58 };
 const treeCols = (): Col[] => [
   { head: t('book.col.line') },
@@ -152,7 +153,7 @@ function rowsOf(b: BookBrowse, key: string, depth: number, out: Row[]): void {
   }
 }
 
-export function BookDock({ b, decimals }: { b: BookBrowse; decimals: number }) {
+export function BookDock({ b }: { b: BookBrowse }) {
   const n = b.node;
 
   return (
@@ -165,7 +166,7 @@ export function BookDock({ b, decimals }: { b: BookBrowse; decimals: number }) {
         {n?.value != null && (
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-3)' }}>
             <b style={{ fontSize: 'var(--fs-1)', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-              {n.value > 0 ? '+' : ''}{n.value.toFixed(decimals)}
+              {wholeEval(n.value)}
             </b>
             <span style={{ fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>
               {n.depth != null ? t('book.position.disc_diff_depth', { n: n.depth })
@@ -201,7 +202,7 @@ export function BookDock({ b, decimals }: { b: BookBrowse; decimals: number }) {
                       }}>
                 <span style={{ flex: 1, fontWeight: 600 }}>{sqName(m.pos)}</span>
                 <span style={{ width: C_VALUE.w, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                  {m.value > 0 ? '+' : ''}{m.value.toFixed(decimals)}
+                  {wholeEval(m.value)}
                 </span>
                 <span style={{ width: C_GAMES.w, textAlign: 'right', fontSize: 'var(--fs-7)',
                                color: 'var(--sub)', fontVariantNumeric: 'tabular-nums' }}>
@@ -216,8 +217,8 @@ export function BookDock({ b, decimals }: { b: BookBrowse; decimals: number }) {
   );
 }
 
-export function BookTree({ b, decimals, onStudy }: {
-  b: BookBrowse; decimals: number;
+export function BookTree({ b, onStudy }: {
+  b: BookBrowse;
   onStudy: (kifu: string) => void;
 }) {
   const root = keyOf(b.line);
@@ -234,7 +235,7 @@ export function BookTree({ b, decimals, onStudy }: {
         {/* No rows yet may only mean the book has not answered for this position. */}
         {rows.length === 0 && <Empty>{b.node ? t('book.empty.end_of_line') : t('ggs.loading')}</Empty>}
         {rows.map((r) => (
-          <BookRow key={r.key} r={r} open={b.open.has(r.key)} decimals={decimals}
+          <BookRow key={r.key} r={r} open={b.open.has(r.key)}
                    onToggle={() => b.toggle(r.key)}
                    onGo={() => b.goto(r.key)} />
         ))}
@@ -250,8 +251,8 @@ export function BookTree({ b, decimals, onStudy }: {
   );
 }
 
-function BookRow({ r, open, onToggle, onGo, decimals }: {
-  r: Row; open: boolean; onToggle: () => void; onGo: () => void; decimals: number;
+function BookRow({ r, open, onToggle, onGo }: {
+  r: Row; open: boolean; onToggle: () => void; onGo: () => void;
 }) {
   const leaf = r.child && r.child.moves.length === 0;
   return (
@@ -288,7 +289,7 @@ function BookRow({ r, open, onToggle, onGo, decimals }: {
           {r.child?.learned ? t('book.src.learned') : ''}
         </span>
         <span style={{ width: C_VALUE.w, flex: 'none', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-          {r.value > 0 ? '+' : ''}{r.value.toFixed(decimals)}
+          {wholeEval(r.value)}
         </span>
         <span style={{ width: C_GAMES.w, flex: 'none', textAlign: 'right', fontSize: 'var(--fs-7)',
                        color: 'var(--sub)', fontVariantNumeric: 'tabular-nums' }}>

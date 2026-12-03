@@ -2036,13 +2036,21 @@ impl Bot {
             });
             let _ = writeln!(self.moves, "{rec}");
             self.spent.insert(sent.key, (sent.left, secs));
+            // In discs from our side, as the site shows it (only in bot matches) and the graph draws it.
+            let whole = mv
+                .value
+                .is_finite()
+                .then(|| mv.value.round().clamp(-64.0, 64.0));
             if let Some(h) = self.hist.get_mut(&sent.key) {
-                h.evals
-                    .push((61 - sent.empties as usize, mv.value, secs as f32));
+                h.evals.push((
+                    61 - sent.empties as usize,
+                    whole.unwrap_or(mv.value),
+                    secs as f32,
+                ));
             }
-            // In discs from our side; the site shows it only in bot matches.
-            let eval = (sent.human.is_none() && mv.pos.is_some() && mv.value.is_finite())
-                .then(|| mv.value.round().clamp(-64.0, 64.0) as i64);
+            let eval = whole
+                .filter(|_| sent.human.is_none() && mv.pos.is_some())
+                .map(|v| v as i64);
             self.send_move(
                 sent.match_id,
                 sent.key.1,

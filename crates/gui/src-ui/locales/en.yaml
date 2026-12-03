@@ -1260,8 +1260,6 @@ settings:
     stored: "Stored positions"
     title: "Learning"
     toggle: "Import this board's games"
-  numbers:
-    decimals: "Decimals"
   play:
     book_help: "Use book moves in GGS games"
     book_tolerance: "Book variety"

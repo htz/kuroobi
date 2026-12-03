@@ -49,7 +49,7 @@ export function PlayDock({
         </Section>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        <KifuTable moves={moves} current={g.view?.cursor} decimals={prefs.decimals}
+        <KifuTable moves={moves} current={g.view?.cursor}
                    onSelect={(n) => void g.jumpTo(n)} />
       </div>
       <div style={{

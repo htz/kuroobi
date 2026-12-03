@@ -45,8 +45,8 @@ class Component extends DCLogic {
     if (ui && ui.setLang) ui.setLang('ja');
     // A synchro sum where both sides report the same value on most moves (as in the FlipSight capture)
     const plies = 60, H = 132, W = 580, padL = 26, padR = 30, pad = 10, padB = 14;
-    const mine = [0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0.5, 0.5, 1, 1.5, 1.5, 1, 1, 1, 0.5, 0.5, 0.5, 1, 2, 2.5, 2.5, 3];
-    const opp  = [0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0.5, 1, 1, 1.5, 1, 1, 1, 0.5, 0.5, 0.5, 1, 2, 2, 2.5, 3];
+    const mine = [0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 1, 1, 1, 0, 0, 1, 1, 2, 3, 3, 3];
+    const opp  = [0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 1, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3];
     const first = 8;
     const pts = mine.map((v, i) => ({ x: first + i, mine: v, opp: opp[i] }));
     const blank = pts.map((p) => ({ x: p.x, mine: null, opp: null }));

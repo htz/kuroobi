@@ -17,6 +17,7 @@ import { flipped } from '../prefs';
 import { Strength, presetOf } from '../components/strength';
 import { LEVELS } from '../state';
 import { bookTolOptions } from '../bookTol';
+import { wholeEval } from '../evalfmt';
 
 type Ask = (a: { title: string; body: string; ok: string; danger?: boolean }) => Promise<boolean>;
 
@@ -620,7 +621,7 @@ function LegBoard({ leg, n, bot, them, themPhoto, themRate, meRate, side, prefs,
   const theirs = mine === 1 ? 2 : 1;
   const eval0 = leg.evals.length ? leg.evals[leg.evals.length - 1][1] : null;
   const theirEval = leg.opp_evals?.length ? leg.opp_evals[leg.opp_evals.length - 1][1] : null;
-  const evalText = (v: number | null) => (v != null ? t('play.eval', { v: (v > 0 ? '+' : '') + v.toFixed(1) }) : undefined);
+  const evalText = (v: number | null) => (v != null ? t('play.eval', { v: wholeEval(v) }) : undefined);
   const toMove = leg.turn === mine ? nm(bot) : them;
   const state = !leg.active ? t('fs.play.leg_over')
     : leg.thinking ? `${t('play.to_move', { name: toMove })} · ${t('ggs.play.thinking')}`

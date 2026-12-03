@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Button } from './primitives';
 import { Col, Divider, Empty, TableHead, TableRow, picked as pickedStyle } from './layout';
 import { t } from '../i18n';
+import { wholeEval } from '../evalfmt';
 
 export type StoneColor = 'b' | 'w';
 
@@ -24,26 +25,19 @@ const SRC_KEY: Record<string, string> = {
   selective: 'data.src.selective',
 };
 
-/** `+1.5`, `-2`, and a value that rounds to zero without a sign. */
-const signedFixed = (v: number, decimals: number) => {
-  const body = v.toFixed(decimals);
-  return Number(body) === 0 ? body.replace('-', '') : (v > 0 ? '+' : '') + body;
-};
-
 export const srcLabel = (src: string): string => (SRC_KEY[src] ? t(SRC_KEY[src]) : src);
 export const srcIsBook = (src: string): boolean => src === 'book' || src === 'book_learned';
 
 const moveCols = (): Col[] => [
   { head: '#', w: 22, right: true },
   { head: t('data.moves.header_move'), w: 58 },
-  { head: t('data.moves.header_eval'), w: 56, right: true, num: true },
+  { head: t('data.moves.header_eval'), w: 34, right: true, num: true },
   { head: t('data.moves.header_time'), w: 34, right: true, num: true },
   { head: t('data.moves.header_source'), right: true, clip: true },
 ];
 
-export function KifuTable({ moves, current, onSelect, decimals }: {
+export function KifuTable({ moves, current, onSelect }: {
   moves: Move[]; current?: number; onSelect?: (n: number) => void;
-  decimals: number;
 }) {
   const box = React.useRef<HTMLDivElement>(null);
   const row = React.useRef<HTMLButtonElement>(null);
@@ -82,7 +76,7 @@ export function KifuTable({ moves, current, onSelect, decimals }: {
               </span>
               <span style={{ display: 'flex', justifyContent: 'flex-end', gap: 5 }}>
                 {m.loss ? <span style={{ fontSize: 'var(--fs-7)', color: 'var(--bad)' }}>▼{m.loss}</span> : null}
-                <span>{m.score === undefined ? '' : signedFixed(m.score, decimals)}</span>
+                <span>{m.score === undefined ? '' : wholeEval(m.score)}</span>
               </span>
               {timed && <span style={{ color: 'var(--sub)', fontSize: 'var(--fs-6)' }}>{m.secs?.toFixed(1) ?? ''}</span>}
               <span style={{
@@ -112,7 +106,7 @@ export function StoneDot({ color, size = 9 }: { color: StoneColor; size?: number
 /** `selective`: a selective endgame solve's confidence in %, drawn as a ring between a solve and a search. */
 export type GraphPoint = { value: number; exact?: boolean; book?: boolean; selective?: number };
 
-export function EvalGraph({ points, plies, cursor, blunder, busy, extra, onJump, moveName, open, decimals = 1 }: {
+export function EvalGraph({ points, plies, cursor, blunder, busy, extra, onJump, moveName, open }: {
   points: (GraphPoint | undefined)[];
   plies?: number;
   cursor?: number;
@@ -122,7 +116,6 @@ export function EvalGraph({ points, plies, cursor, blunder, busy, extra, onJump,
   onJump: (n: number) => void;
   moveName: (n: number) => string | undefined;
   open?: boolean;
-  decimals?: number;
 }) {
   const [hover, setHover] = React.useState<number | null>(null);
   const [box, setBox] = React.useState({ w: 0, h: 0 });
@@ -214,7 +207,7 @@ export function EvalGraph({ points, plies, cursor, blunder, busy, extra, onJump,
           {hover !== null && drawn && <>
             {shownMove ? t('data.ply_move', { n: hover, move: shownMove }) : t('data.ply', { n: hover })}
             {' '}<b style={{ fontWeight: 600 }}>
-              {shown ? signedFixed(shown.value, decimals) : '—'}
+              {shown ? wholeEval(shown.value) : '—'}
             </b>
             {shown && (
               <span style={{ color: shown.book ? 'var(--gold)' : 'var(--sub)' }}>
@@ -817,7 +810,7 @@ export function EvalTrend({ points, plies, height = 96, title, split, aligned, n
   };
 
   const cur = at != null ? points[at] : null;
-  const fmt = (v: number | null) => (v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(1));
+  const fmt = (v: number | null) => (v == null ? '—' : wholeEval(v));
   const fmtSecs = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1)}${t('unit.s')}`);
 
   return (

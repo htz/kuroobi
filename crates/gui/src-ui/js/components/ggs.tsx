@@ -6,6 +6,7 @@ import { BotPhoto } from './data';
 import { t } from '../i18n';
 import { whenFull } from '../when';
 import logo from '../../assets/kuroobi.svg?raw';
+import { wholeEval } from '../evalfmt';
 import {
   colorChoices, boolOps, FORMULA_OPS, formulaVars, varOf, condToSrc, condLabel, groupChoices, groupLabel,
   numOk, poolChoices, isGroup, condValid, type Atom, type Cond, type FormulaOp, type Who,
@@ -183,13 +184,13 @@ export type Match = {
 
 const whenLine: React.CSSProperties = { fontSize: 'var(--fs-6)', color: 'var(--sub)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
 
-/** A game in progress's latest evaluation under its format: one decimal, its colour by sign. */
+/** A game in progress's latest evaluation under its format, coloured by sign. */
 function LiveEval({ v }: { v: number }) {
-  const r = Math.round(v * 10) / 10;
+  const s = wholeEval(v, '\u2212');
   return (
     <span style={{ fontSize: 'var(--fs-5)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
-                   color: r > 0 ? 'var(--ok)' : r < 0 ? 'var(--bad)' : 'var(--sub)' }}>
-      {r > 0 ? '+' + r.toFixed(1) : r < 0 ? '\u2212' + (-r).toFixed(1) : '0.0'}
+                   color: s[0] === '+' ? 'var(--ok)' : s === '0' ? 'var(--sub)' : 'var(--bad)' }}>
+      {s}
     </span>
   );
 }
