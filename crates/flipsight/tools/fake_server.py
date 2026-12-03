@@ -139,8 +139,7 @@ def play(m, li, mv, ev=None):
             return
         events.append(json.dumps({"type": "move", "view": "agent", "match_id": m["id"], "leg": li,
                                   "index": len(leg["history"]) - 1,
-                                  "moves": [coord(leg["history"][-1]["move"])],
-                                  "evals": [leg["history"][-1].get("eval")], "turn": leg["turn"],
+                                  "moves": [coord(leg["history"][-1]["move"])], "turn": leg["turn"],
                                   "revision": leg["revision"], "clocks_ms": leg["clocks_ms"],
                                   "turn_started_ms": leg["turn_started_ms"]}))
 
@@ -214,6 +213,12 @@ class H(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self):
+        if "action=state" in self.path and "match_id=" in self.path:
+            # The live room's read of one match: its whole state, evals included (no token).
+            mid = int(self.path.split("match_id=")[1].split("&")[0])
+            with lock:
+                one = [public(m) for m in matches.values() if m["id"] == mid]
+            return self.reply(200, {"ok": True, "matches": one})
         if "action=state" in self.path:
             print("ROSTER", flush=True)
             bots = [{"id": ME, "name": "local", "online": True, "games_now": 0, "rating": {"rating": 1500.0},

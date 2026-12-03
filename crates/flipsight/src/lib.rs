@@ -264,22 +264,28 @@ fn bots_of(list: &Value, base: &str) -> HashMap<i64, OtherBot> {
 
 /// What a bot that is not running shows of itself: from the site's list of bots when it has
 /// been read, else from the records it keeps (its last rating and the bots it has played).
+/// Our rating after the last record that has one, read from the end.
+fn last_line_rating(games: &str) -> Option<f64> {
+    games
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find_map(|r| r["me"]["rating_after"].as_f64())
+}
+
 pub fn offline_view(
     dir: &std::path::Path,
     base: &str,
     me: &OtherBot,
     roster: Option<&Value>,
 ) -> BotView {
-    let mut names = HashMap::new();
-    let mut rating = None;
-    for r in json_lines(&dir.join("games.jsonl")) {
-        learn_opponent(&mut names, &r, base);
-        rating = r["me"]["rating_after"].as_f64().or(rating);
-    }
-    if let Some(list) = roster {
-        names = bots_of(list, base);
-        rating = names.get(&me.id).and_then(|b| b.rating).or(rating);
-    }
+    // The other bots come from the site's list alone; reading every record for them held the
+    // screen back for seconds at launch. Our own rating, until the list has it, is the last record's.
+    let mut names = roster.map(|l| bots_of(l, base)).unwrap_or_default();
+    let rating = names.get(&me.id).and_then(|b| b.rating).or_else(|| {
+        let games = std::fs::read_to_string(dir.join("games.jsonl")).unwrap_or_default();
+        last_line_rating(&games)
+    });
     let listed = names.remove(&me.id);
     names.insert(
         me.id,
@@ -298,7 +304,9 @@ pub fn offline_view(
         rating,
         conn: "off".into(),
         bots,
-        finished: json_lines(&dir.join("results.jsonl")).len() as u64,
+        finished: std::fs::read_to_string(dir.join("results.jsonl"))
+            .map_or(0, |t| t.lines().filter(|l| !l.trim().is_empty()).count())
+            as u64,
         ..Default::default()
     }
 }
@@ -603,8 +611,26 @@ fn clock_text() -> String {
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// Says `msg` on stdout and in `flipsight/bot.log` (kept under 4 MB, the older half in `bot.log.1`):
+/// a bot run from the app has no stdout to read.
 fn log(msg: &str) {
-    println!("{} {msg}", clock_text());
+    let line = format!("{} {msg}", clock_text());
+    println!("{line}");
+    static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = ggs::env::config_dir().join("flipsight");
+    let path = dir.join("bot.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 4 << 20) {
+        let _ = std::fs::rename(&path, dir.join("bot.log.1"));
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
 }
 
 /// The site writes ratings as strings ("2463.4217") or numbers.
@@ -955,6 +981,10 @@ impl Bot {
         let mut busy = false;
         let (roster_tx, roster_rx) = mpsc::channel::<Result<Value, String>>();
         let mut roster_at: Option<Instant> = None;
+        // A move event carries no eval; the match's public state, read as the site's live room
+        // reads it, carries them all. One read at a time per match.
+        let (evals_tx, evals_rx) = mpsc::channel::<(i64, Result<Value, String>)>();
+        let mut reading: HashSet<i64> = HashSet::new();
         while !stop.load(Ordering::Relaxed) {
             let mut changed = false;
             let asked = std::mem::take(&mut self.ctl.lock().unwrap().roster_now);
@@ -996,6 +1026,22 @@ impl Bot {
                     }
                 }
                 next = wire.try_recv().ok();
+            }
+            for id in std::mem::take(&mut self.world.want_evals) {
+                if !reading.insert(id) {
+                    self.world.want_evals.insert(id);
+                    continue;
+                }
+                let (api, tx) = (Api::new(&self.o.base, String::new()), evals_tx.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send((id, api.public_match(id)));
+                });
+            }
+            while let Ok((id, r)) = evals_rx.try_recv() {
+                reading.remove(&id);
+                if let Ok(state) = r {
+                    changed |= self.world.take_evals(id, &state);
+                }
             }
             if self.world.resync {
                 // Opening a stream closes the one the token has, which may be waiting for a line.
@@ -1053,22 +1099,6 @@ impl Bot {
             let d = t - now_ms();
             self.world.offset = Some(self.world.offset.map_or(d, |o| o.max(d)));
         }
-        // What each kind of event carries, once a run: the site's move events are not documented.
-        let kind = ev["type"].as_str().unwrap_or("?");
-        if !matches!(kind, "hello" | "state" | "match")
-            && self.world.shapes.insert(kind.to_string())
-        {
-            let keys: Vec<&str> = ev
-                .as_object()
-                .map_or(Vec::new(), |o| o.keys().map(String::as_str).collect());
-            let first = ev["moves"].get(0).map_or(String::new(), |m| {
-                format!(
-                    ", a move {}",
-                    if m.is_object() { "object" } else { "string" }
-                )
-            });
-            log(&format!("event {kind}: {}{first}", keys.join(" ")));
-        }
         match ev["type"].as_str() {
             Some("hello") => {
                 log(&format!("stream connected, bot id {}", ev["bot_id"]));
@@ -1097,14 +1127,24 @@ impl Bot {
                 true
             }
             Some("match") => self.world.merge(&ev["match"]),
-            Some("move") => self.world.play(&ev).unwrap_or_else(|| {
-                log(&format!(
-                    "match {} leg {}: moves from {} not followed; reconnecting",
-                    ev["match_id"], ev["leg"], ev["index"]
-                ));
-                self.world.resync = true;
-                false
-            }),
+            Some("move") => match self.world.play(&ev) {
+                Some(played) => {
+                    if played {
+                        if let Some(id) = ev["match_id"].as_i64() {
+                            self.world.want_evals.insert(id);
+                        }
+                    }
+                    played
+                }
+                None => {
+                    log(&format!(
+                        "match {} leg {}: moves from {} not followed; reconnecting",
+                        ev["match_id"], ev["leg"], ev["index"]
+                    ));
+                    self.world.resync = true;
+                    false
+                }
+            },
             _ => false,
         }
     }
@@ -1198,8 +1238,8 @@ struct World {
     up: bool,
     /// A `move` event could not be followed: a new stream is wanted for a fresh state.
     resync: bool,
-    /// The kinds of event whose fields are logged already.
-    shapes: std::collections::BTreeSet<String>,
+    /// Matches whose moves came by move events since their evals were last read from the site.
+    want_evals: std::collections::BTreeSet<i64>,
 }
 
 impl World {
@@ -1229,6 +1269,36 @@ impl World {
         true
     }
 
+    /// The evals of a match's public state put on the moves held that lack one; the rest of it is
+    /// not taken, as the stream's view of the match is ours.
+    fn take_evals(&mut self, id: i64, state: &Value) -> bool {
+        let Some(legs) = state["legs"].as_array() else {
+            return false;
+        };
+        let Some(held) = self
+            .matches
+            .get_mut(&id)
+            .and_then(|m| m["state"]["legs"].as_array_mut())
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for (theirs, ours) in legs.iter().zip(held.iter_mut()) {
+            let (Some(from), Some(to)) =
+                (theirs["history"].as_array(), ours["history"].as_array_mut())
+            else {
+                continue;
+            };
+            for (a, b) in from.iter().zip(to.iter_mut()) {
+                if a["move"] == b["move"] && b["eval"].is_null() && a["eval"].is_number() {
+                    b["eval"] = a["eval"].clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Plays a `move` event's moves on the leg it names, which then takes the event's turn,
     /// revision and clocks. `None` when they cannot be followed from the moves held.
     fn play(&mut self, ev: &Value) -> Option<bool> {
@@ -1252,16 +1322,9 @@ impl World {
         let mut b = board_of(&l)?;
         let mut color = l.turn;
         let mut played = Vec::new();
-        for (j, m) in moves.iter().enumerate().skip(held - index) {
-            // The mover's eval, beside the move (`evals`) or with it (`{move, eval}`).
-            let (sq, eval) = match m {
-                Value::Object(o) => (
-                    o.get("move")?.as_str()?,
-                    o.get("eval").and_then(Value::as_f64),
-                ),
-                _ => (m.as_str()?, ev["evals"].get(j).and_then(Value::as_f64)),
-            };
-            let mv = match sq {
+        // A move event carries no eval: the match's public state fills them in (`take_evals`).
+        for m in &moves[held - index..] {
+            let mv = match m.as_str()? {
                 "pass" => {
                     b.pass();
                     -1
@@ -1272,10 +1335,7 @@ impl World {
                     index_of(p)
                 }
             };
-            played.push(match eval {
-                Some(e) => json!({"color": color, "move": mv, "eval": e}),
-                None => json!({"color": color, "move": mv}),
-            });
+            played.push(json!({"color": color, "move": mv}));
             color = 3 - color;
         }
         let cells = cells_of_board(&b);
@@ -2348,7 +2408,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_event_keeps_the_movers_eval_for_the_graph() {
+    fn the_public_state_fills_the_evals_move_events_leave_out() {
         let mut board = vec![0u8; 64];
         (board[27], board[28], board[35], board[36]) = (2, 1, 1, 2);
         let leg = json!({"board": board, "turn": 1, "revision": 0, "status": "active",
@@ -2358,20 +2418,25 @@ mod tests {
             &json!({"id": 9, "bot_a": 1, "bot_b": 2, "status": "running",
                         "state": {"legs": [leg]}}),
         );
-        let ev = |index: usize, moves: Value, evals: Value, turn: u8| {
-            json!({"type": "move", "match_id": 9, "leg": 0, "index": index, "moves": moves,
-                   "evals": evals, "turn": turn, "revision": index + 1,
-                   "clocks_ms": [59000, 60000], "turn_started_ms": 7})
+        for (i, (sq, turn)) in [("f5", 2), ("f6", 1), ("e6", 2)].into_iter().enumerate() {
+            let ev = json!({"type": "move", "match_id": 9, "leg": 0, "index": i, "moves": [sq],
+                            "turn": turn, "revision": i + 1, "clocks_ms": [59000, 60000],
+                            "turn_started_ms": 7});
+            assert_eq!(w.play(&ev), Some(true));
+        }
+        let evals = |w: &World| {
+            let l: Leg = serde_json::from_value(w.matches[&9]["state"]["legs"][0].clone()).unwrap();
+            l.history.iter().map(|p| p.eval).collect::<Vec<_>>()
         };
-        assert_eq!(w.play(&ev(0, json!(["f5"]), json!([3.0]), 2)), Some(true));
-        let with = json!([{"move": "f6", "eval": -2.0}]);
-        assert_eq!(w.play(&ev(1, with, Value::Null, 1)), Some(true));
-        assert_eq!(w.play(&ev(2, json!(["e6"]), Value::Null, 2)), Some(true));
-        let l: Leg = serde_json::from_value(w.matches[&9]["state"]["legs"][0].clone()).unwrap();
-        assert_eq!(
-            l.history.iter().map(|p| p.eval).collect::<Vec<_>>(),
-            [Some(3.0), Some(-2.0), None]
-        );
+        assert_eq!(evals(&w), [None, None, None]);
+        let at = |sq: &str| index_of(Position::from_kifu(sq).unwrap());
+        let public = json!({"legs": [{"history": [
+            {"color": 1, "move": at("f5"), "eval": 3.0}, {"color": 2, "move": at("f6")},
+            {"color": 1, "move": at("e6"), "eval": -4.0}]}]});
+        assert!(w.take_evals(9, &public));
+        assert_eq!(evals(&w), [Some(3.0), None, Some(-4.0)]);
+        let other = json!({"legs": [{"history": [{"color": 1, "move": at("d3"), "eval": 1.0}]}]});
+        assert!(!w.take_evals(9, &other), "a different move takes nothing");
     }
 
     #[test]
