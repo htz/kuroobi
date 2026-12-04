@@ -1,0 +1,124 @@
+---
+title: Search basics
+summary: The groundwork of the search that reads some moves ahead to pick a move. Minimax and negamax, alpha-beta, move ordering, iterative deepening with the transposition table's move, and the null window, with node counts measured on the same positions.
+date: 2026-12-04
+tags: [search]
+---
+
+import { FigBars } from '../../../components/notes/FigBars';
+import { FigFlow } from '../../../components/notes/FigFlow';
+
+The search **reads the tree of my move, your move, my move… and carries back to the root the value both
+sides reach when each plays its best**. The other search notes start where this one ends.
+
+## Measurement conditions
+
+**20 positions with 40 empties**, taken from held-out game data, read to a fixed depth. Leaves are valued by
+KUROOBI's [NNUE](/en/notes/nnue/), rounded to whole discs. What is compared is **the number of positions
+visited (nodes)**, not time. Every method gives the same 20 values as plain minimax.
+
+## Minimax and negamax
+
+On your own move you pick the move with the highest value, on the opponent's the lowest. That is
+**minimax**. Keeping every value **from the side to move's point of view** turns it into one function that
+"negates the child's value and takes the maximum" (**negamax**).
+
+<FigFlow
+  caption="One negamax node"
+  steps={[
+    { n: 'Game over?', dec: true, to: { n: 'Return the final disc difference', role: 'ok', label: 'yes' } },
+    { n: 'Depth 0?', dec: true, label: 'no', to: { n: 'Return the evaluation', role: 'ok', label: 'yes' } },
+    { n: 'Any legal move?', dec: true, label: 'no', to: { n: "Pass: read the opponent's turn at the same depth and negate", label: 'none' } },
+    { n: 'For each move, −(child value); return the maximum', label: 'yes' },
+  ]}
+/>
+
+- **Values are disc differences from the side to move.** The evaluation and the final score face the same way
+- **Test for the end of the game before the depth**, so a finished position at depth 0 is not scored by the
+  evaluation function
+- **A pass reads again without lowering the depth** ([Getting the rules right](/en/notes/rules/))
+
+Minimax reads every move, so its node count grows as the branching factor to the power of the depth.
+
+## Alpha-beta
+
+**Alpha-beta** is minimax that hands each child the range of values already known (the window) and **does
+not read branches shown to have no effect on the result**. It returns the same value as minimax.
+
+| Window | Meaning |
+| --- | --- |
+| α | What the side to move has already secured with another move; no move at or below it will be chosen |
+| β | What the opponent can force elsewhere; at or above it, the opponent avoids this position |
+| value ≥ β | Return without reading the remaining moves (a cut) |
+
+**How much is cut depends on the order the moves are read in.** Reading the best move first brings the node
+count down to roughly the square root of minimax's. A bad order leaves it close to minimax.
+
+## Move ordering
+
+Start the ordering from keys that are cheap to compute. The simplest that pays is **reading first the moves
+that leave the opponent the fewest legal moves**: in Reversi, a move that narrows the opponent's choices is
+often a good one ([Using properties unique to Reversi](/en/notes/reversi-properties/)).
+
+## Iterative deepening and the table's move
+
+**Iterative deepening** searches to depth 1, 2, 3… in turn. The best move of the shallower search is kept in
+the transposition table, and **the next depth reads it first**. The shallow searches cost extra nodes, but
+the better ordering pays for more than that, and a search stopped early still has the previous depth's
+answer.
+
+## The null window
+
+After the first move, each other move is only checked for **"is it better than the first?" with a window of
+width 1 (a null window)**, and read again with the full window only if it is (PVS). The better the ordering,
+the fewer the re-reads.
+
+## Results
+
+Nodes per position. The iterative deepening rows include the shallower depths.
+
+| Method | Depth 4 | Depth 6 | Depth 8 | Depth 10 |
+| --- | ---: | ---: | ---: | ---: |
+| Minimax | 28,715 | 5,040,758 | — | — |
+| Alpha-beta (square order) | 2,112 | 44,581 | 965,413 | — |
+| + fewest opponent moves first | 1,118 | 17,243 | 243,833 | 2,966,197 |
+| + iterative deepening and the table's move | 813 | 7,832 | 75,095 | 610,248 |
+| + null window (PVS) | 812 | 7,786 | 72,271 | 594,210 |
+
+<FigBars
+  caption="Nodes at depth 8 (alpha-beta in square order = 100)"
+  rows={[
+    ['Alpha-beta (square order)', 100],
+    ['+ fewest opponent moves first', 25.3],
+    ['+ iterative deepening and the table’s move', 7.8],
+    ['+ null window (PVS)', 7.5],
+  ]}
+  digits={1}
+/>
+
+- **Alpha-beta alone takes depth 6 to 1/113 of minimax's nodes**, with the same values
+- **The two ordering steps cut another 13×** (depth 8), and the gap widens with depth
+- **Iterative deepening wins despite the extra shallow searches**: the first move read is right more often
+- **The null window takes off only 1–4% of the nodes in this form**
+
+## Where to go next
+
+- **Keep bounds on values in the transposition table.** Reusing values as well as moves avoids reading the
+  same position again ([Transposition table](/en/notes/transposition-table/))
+- **Improve the ordering** with the evaluation or a shallow search as the key ([Search and move ordering](/en/notes/move-ordering/))
+- **Inexact pruning**: estimate a deep search's value from a shallow one and prune ([Selective search (ProbCut, MPC)](/en/notes/probcut/))
+- **Solve the endgame**: reading everything left fixes the value exactly ([Exact endgame solving](/en/notes/endgame-solve/))
+
+## Guidelines for building one
+
+- **Write negamax, with every value from the side to move's point of view**
+- **Once alpha-beta is in, check its values match minimax.** Faster with different values is a bug
+- **Judge ordering by node count.** Time shifts with how busy the machine is
+- **Put iterative deepening in from the start.** Ordering and running out of time both rest on it
+
+## Related
+
+- [A Reversi engine at a glance](/en/notes/engine-overview/)
+- [Search and move ordering](/en/notes/move-ordering/) — what the midgame and the endgame order by
+- [Transposition table](/en/notes/transposition-table/) — reusing a position's result
+- [Making the midgame search stronger](/en/notes/midgame-search/) — what comes after this

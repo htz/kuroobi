@@ -1,0 +1,113 @@
+---
+title: Getting the rules right
+summary: Writing legal moves, flips, passes, the end of the game and the final disc count without mistakes, as the engine's foundation. Also the position counts perft gives, and the two conventions for counting them.
+date: 2026-12-04
+tags: [board]
+---
+
+import { FigBoard } from '../../../components/notes/FigBoard';
+import { FigFlow } from '../../../components/notes/FigFlow';
+
+The search and the evaluation both stand on the rules. Get one thing wrong here and the search goes on
+reading **the wrong positions correctly**. Speed is left to [Bitboards and move generation](/en/notes/bitboard/);
+this note is only about being right.
+
+## The board and the start
+
+<FigBoard
+  caption="The start position and Black's legal moves (outlined squares). Files are a–h and ranks 1–8; a record lists moves two characters each, as in f5d6c3…"
+  black={['e4', 'd5']}
+  white={['d4', 'e5']}
+  hi={['d3', 'c4', 'f5', 'e6']}
+  kv={[
+    ['First to move', 'Black'],
+    ["Black's legal moves", 'd3, c4, f5, e6'],
+    ['The four', 'the same position by symmetry'],
+  ]}
+/>
+
+## Legal moves and flips
+
+**In each of the 8 directions from the square played, if one or more of the opponent's discs run on and end
+at one of yours**, every opponent disc in between flips. A square that flips nothing in any direction cannot
+be played.
+
+| Easy to get wrong | Right |
+| --- | --- |
+| Stopping after one direction | Check all 8 and collect every flip before flipping |
+| Wrapping around the edge | Nothing lies past the edge; with bit operations, mask off the bits a shift carries to the far side |
+| Flipping on from flipped discs | No chain: only the discs in a straight line from the disc played flip |
+| Skipping an empty square | With an empty square in between, that direction flips nothing |
+
+**A legal move and "a square that flips something" are the same thing.** KUROOBI's tests play games out and
+check, on every empty square, that being among the legal moves and flipping at least one disc agree.
+
+## Passes and the end of the game
+
+<FigFlow
+  caption="Moving the turn on"
+  steps={[
+    { n: 'Does the side to move have a legal move?', dec: true, to: { n: 'Play one and hand over the turn', role: 'ok', label: 'yes' } },
+    { n: 'Does the opponent have one?', dec: true, label: 'no', to: { n: 'Pass (no disc moves, only the turn)', label: 'yes' } },
+    { n: 'Game over', sub: 'even with empties left', role: 'bad', label: 'no' },
+  ]}
+/>
+
+- **A pass is not a choice.** With a legal move, you must play
+- **When neither side can play, the game is over, even with empties left.** A full board is just the
+  special case of this
+- A search usually reads a passed position again **at the same depth** on the opponent's turn. Forget to
+  detect two passes in a row and it recurses forever
+
+## Counting the final result
+
+| How it ended | Plain disc difference | Empties to the winner (KUROOBI) |
+| --- | --- | --- |
+| Full board (e.g. 34 to 30) | +4 | +4 |
+| Over with 2 empties (e.g. 33 to 29) | +4 | +6 |
+| Wipeout (e.g. 13 to 0, 51 empties) | +13 | +64 |
+| Draw (e.g. 31 to 31, 2 empties) | 0 | 0 |
+
+**Which one you use matters less than using one throughout the engine.** KUROOBI uses "empties go to the
+winner", as the FFO problem sets do, in the solve, the midgame search and the training data alike
+([Using properties unique to Reversi](/en/notes/reversi-properties/)).
+
+## Checking with perft
+
+**Perft** counts the positions reached from the start up to depth d. It checks move generation and passes
+together, and every correct implementation gets the same values.
+
+| Depth | A pass counts as a ply | Passes not counted | Games over |
+| --- | ---: | ---: | ---: |
+| 1 | 4 | 4 | 0 |
+| 2 | 12 | 12 | 0 |
+| 3 | 56 | 56 | 0 |
+| 4 | 244 | 244 | 0 |
+| 5 | 1,396 | 1,396 | 0 |
+| 6 | 8,200 | 8,200 | 0 |
+| 7 | 55,092 | 55,092 | 0 |
+| 8 | 390,216 | 390,216 | 0 |
+| 9 | 3,005,288 | 3,005,320 | 0 |
+| 10 | 24,571,284 | 24,571,420 | 228 |
+| 11 | 212,258,800 | 212,260,880 | 584 |
+
+**The values in common use count a pass as a ply.** No pass happens up to depth 8, so the two agree there
+and part at depth 9. The shortest game is 9 moves, so depth 10 is the first to reach "games over with depth
+still left". A finished game counts as 1 there and stops.
+
+KUROOBI's tests check up to depth 8 every run.
+
+## Guidelines for building one
+
+- **Pass perft first.** Do not start the search until the known values match
+- **Compare with a pass counted as a ply.** The values in common use do, and otherwise depth 9 disagrees
+- **If legal moves and flips are written separately, check on every square that they agree**
+- **Count the final result one way.** If the solve, the midgame search and the training data differ, values
+  disagree where one hands over to the next
+
+## Related
+
+- [Bitboards and move generation](/en/notes/bitboard/) — the same rules, computed fast
+- [Using properties unique to Reversi](/en/notes/reversi-properties/) — counting the end and wipeouts
+- [Search basics](/en/notes/search-basics/) — passes and the end of the game inside the search
+- [A Reversi engine at a glance](/en/notes/engine-overview/)
