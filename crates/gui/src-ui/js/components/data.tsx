@@ -383,31 +383,35 @@ export function PlayerRow({ color, name, rate, meta, clock, active, photo }: {
   clock?: string; active?: boolean;
 }) {
   return (
-    // One line at every width: the note, then the name give way (ellipsis); the clock never does.
+    // The frame holds who plays; the clock and the note under it stay whole. The rating wraps out of
+    // sight whole first, then the name ends in an ellipsis.
     <div style={{
-      display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', height: 'var(--h-field)', minWidth: 0,
+      display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', height: 'var(--h-row2)', minWidth: 0,
       fontSize: 'var(--fs-5)', lineHeight: 1.2, whiteSpace: 'nowrap',
     }}>
       <span style={{ ...turnBox(!!active), flex: '0 1 auto', minWidth: 0 }}>
         <span style={{ flex: 'none', display: 'flex' }}><StoneDot color={color} size={14} /></span>
         {photo !== undefined && <BotPhoto src={photo} name={name} size={22} />}
-        <b className="k-sel" style={{ fontSize: 'var(--fs-4)', fontWeight: 600, flex: '0 1 auto', minWidth: '3em', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</b>
-        {rate !== undefined && (
-          <span style={{ flex: 'none', color: 'var(--sub)', fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>
-            {rate.toFixed(1)}
-          </span>
-        )}
+        <span style={{ flex: '0 1 auto', minWidth: '2em', display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 'var(--sp-2)', height: '1.3em', overflow: 'hidden' }}>
+          <b className="k-sel" style={{ fontSize: 'var(--fs-4)', fontWeight: 600, flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</b>
+          {rate !== undefined && (
+            <span style={{ flex: 'none', color: 'var(--sub)', fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>
+              {rate.toFixed(1)}
+            </span>
+          )}
+        </span>
       </span>
-      <span style={{ flex: 1, minWidth: 'var(--sp-2)' }} />
-      {/* The note gives way before the name does. */}
-      {meta && <span style={{ color: 'var(--sub)', fontSize: 'var(--fs-6)', flex: '0 1000 auto', minWidth: '2.5em', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</span>}
-      {clock && <span style={{
-        flex: 'none', display: 'inline-flex', alignItems: 'center', height: 'var(--h-chip)',
-        fontSize: 'var(--fs-4)', fontWeight: 600, fontVariantNumeric: 'tabular-nums',
-        padding: '0 var(--sp-3)', borderRadius: 'var(--r-pill)',
-        background: 'var(--card)', color: 'var(--text)',
-        border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-      }}>{clock}</span>}
+      <span style={{ flex: 1, minWidth: 'var(--sp-1)' }} />
+      <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+        {clock && <span style={{
+          flex: 'none', display: 'inline-flex', alignItems: 'center', height: 'var(--h-chip)',
+          fontSize: 'var(--fs-4)', fontWeight: 600, fontVariantNumeric: 'tabular-nums',
+          padding: '0 var(--sp-3)', borderRadius: 'var(--r-pill)',
+          background: 'var(--card)', color: 'var(--text)',
+          border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
+        }}>{clock}</span>}
+        {meta && <span style={{ color: 'var(--sub)', fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>{meta}</span>}
+      </span>
     </div>
   );
 }

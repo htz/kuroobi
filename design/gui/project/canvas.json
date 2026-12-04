@@ -1324,6 +1324,15 @@
    "w": 1280,
    "x": 4080,
    "y": 2760
+  },
+  "FsPlayRowOptions.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "page": "flipsight",
+   "title": "FlipSight · Player rows on narrow boards (options)",
+   "w": 1280,
+   "x": 8160,
+   "y": 920
   }
  },
  "createdOnFiles": {
@@ -1806,6 +1815,7 @@
   "FsConnectTokenOther.dc.html",
   "FsPlayRevoked.dc.html",
   "FsPlayLoading.dc.html",
+  "FsPlayRowOptions.dc.html",
   "FsConnectLevel.dc.html",
   "FsConnectDraining.dc.html",
   "FsBotPhoto.dc.html",

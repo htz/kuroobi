@@ -17,7 +17,7 @@ import { flipped } from '../prefs';
 import { Strength, presetOf } from '../components/strength';
 import { LEVELS } from '../state';
 import { bookTolOptions } from '../bookTol';
-import { wholeEval } from '../evalfmt';
+import { sentEval, wholeEval } from '../evalfmt';
 
 type Ask = (a: { title: string; body: string; ok: string; danger?: boolean }) => Promise<boolean>;
 
@@ -633,7 +633,7 @@ function Boards({ legs, prefs, ...who }: Sides & { legs: FsLeg[]; prefs: Prefs }
   const livePts = trendOf(legs);
   const winH = useWindowHeight();
   const per = legs.length > 1 ? (width - 1) / 2 - 24 : width - 24;
-  const side = Math.max(160, Math.floor(Math.min(per, winH - 380)));
+  const side = Math.max(160, Math.floor(Math.min(per, winH - 396)));
   const now = useNow(true, 250);
   const [seen] = useState(() => ({ at: Date.now() }));
   void seen;
@@ -669,7 +669,7 @@ function LegBoard({ leg, n, bot, them, themPhoto, themRate, meRate, side, prefs,
   const theirs = mine === 1 ? 2 : 1;
   const eval0 = leg.evals.length ? leg.evals[leg.evals.length - 1][1] : null;
   const theirEval = leg.opp_evals?.length ? leg.opp_evals[leg.opp_evals.length - 1][1] : null;
-  const evalText = (v: number | null) => (v != null ? t('play.eval', { v: wholeEval(v) }) : undefined);
+  const evalText = (v: number | null, fmt = wholeEval) => (v != null ? t('play.eval', { v: fmt(v) }) : undefined);
   const toMove = leg.turn === mine ? nm(bot) : them;
   const state = !leg.active ? t('fs.play.leg_over')
     : leg.thinking ? `${t('play.to_move', { name: toMove })} · ${t('ggs.play.thinking')}`
@@ -683,7 +683,7 @@ function LegBoard({ leg, n, bot, them, themPhoto, themRate, meRate, side, prefs,
         <span style={{ marginLeft: 'auto' }}>{leg.discs[0] ?? 0} – {leg.discs[1] ?? 0} · {t('ggs.play.moves', { n: leg.ply })}</span>
       </div>
       <PlayerRow color={color(theirs)} name={them} rate={themRate ?? undefined} photo={themPhoto ?? null}
-                 meta={evalText(theirEval)}
+                 meta={evalText(theirEval, sentEval)}
                  clock={clock(theirs)} active={leg.active && leg.turn === theirs} />
       <div style={{ width: side, height: side }}>
         <Board cells={boardCells(leg.cells)} last={leg.last != null ? boardIndex(leg.last) : null} disabled
