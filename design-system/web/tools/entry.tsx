@@ -7,3 +7,4 @@ export { FigBars, FigRange } from '../../../web/src/components/notes/FigBars';
 export { FigBoard, FigMasks } from '../../../web/src/components/notes/FigBoard';
 export { FigFlow } from '../../../web/src/components/notes/FigFlow';
 export { FigLanes, FigSequence } from '../../../web/src/components/notes/FigLanes';
+export { FigTree } from '../../../web/src/components/notes/FigTree';

@@ -547,6 +547,38 @@ a.hd-icon { color: var(--sub); }
 .fg-mask i.fg-m2 { background: var(--accent); }
 @media (max-width: 560px) { .fg-masks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; } }
 
+/* FigTree: a game tree settled one position per step; the level names at the left, above the tree on a phone. */
+.fg-tree { display: flex; gap: 16px; }
+.fg-tree-levels { position: relative; flex: 0 0 132px; }
+.fg-tree-levels div { position: absolute; left: 0; height: 46px; display: flex; flex-direction: column; justify-content: center; font-size: var(--t-meta); line-height: 1.4; color: var(--sub); }
+.fg-tree-levels b, .fg-tree-rows b { font-weight: 500; color: var(--text); }
+.fg .fg-tree-rows { display: none; list-style: none; margin: 0 0 16px; padding: 0; font-size: var(--t-meta); line-height: 1.6; color: var(--sub); }
+.fg .fg-tree-rows li { margin: 0; }
+.fg-tree-rows span { display: inline-block; min-width: 4em; }
+.fg-tree-area { position: relative; flex: 1; min-width: 0; }
+.fg-tree-area svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fg-tree-area line { stroke: color-mix(in srgb, var(--sub) 45%, transparent); stroke-width: 1.5px; }
+.fg-tree-area line.fg-tree-taken { stroke: var(--text); stroke-width: 2px; }
+.fg-tree-area line.fg-tree-lit { stroke: var(--accent); stroke-width: 2.5px; }
+.fg-tree-node { position: absolute; width: 64px; height: 46px; margin-left: -32px; padding: 0; display: flex; align-items: center; justify-content: center; }
+.fg-tree-leaf { width: 52px; margin-left: -26px; }
+.fg-tree-open { border-style: dashed; border-color: var(--sub); background: var(--bg); }
+.fg-tree-q { font-family: var(--ff-code); font-size: var(--t-body); color: var(--sub); }
+.fg-tree-neg { position: absolute; z-index: 2; transform: translate(-50%, -50%); padding: 0 5px; border-radius: 6px; background: var(--bg); font-family: var(--ff-code); font-size: var(--t-meta); line-height: 1.5; color: var(--sub); }
+.fg-tree-neg.fg-tree-cur { color: var(--accent); font-weight: 500; }
+.fg .fg-tree-note { min-height: 1.9em; margin: 24px 0 8px; font-size: var(--t-small); line-height: 1.6; color: var(--sub); text-align: center; }
+.fg-tree-note b { font-family: var(--ff-code); color: var(--accent); }
+.fg-tree-nav { max-width: 300px; margin: 0 auto; }
+.fg-key-tree-lit, .fg-key-tree-taken { width: 22px; height: 0; border-top: 2.5px solid var(--accent); }
+.fg-key-tree-taken { border-top: 2px solid var(--text); }
+.fg-key-tree-neg { font-style: normal; font-family: var(--ff-code); color: var(--text); }
+@media (max-width: 560px) {
+  .fg-tree-levels { display: none; }
+  .fg .fg-tree-rows { display: block; }
+  .fg-tree-node { width: 56px; margin-left: -28px; }
+  .fg-tree-leaf { width: 46px; margin-left: -23px; }
+}
+
 /* The 404 page (404.astro, NotFound.dc.html): the same words in both languages, either one's reader finds theirs. */
 .nf { padding-top: var(--s-section); padding-bottom: var(--s-section); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 48px 64px; }
 .nf-block { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
