@@ -32,21 +32,23 @@ and the solve's values are on the same scale, so the caller need not care where 
 
 <FigRange
   caption="The parts at work by number of empties (KUROOBI's defaults; the solve's empties change with the level, and on a clock the clock decides)"
-  min={0}
-  max={60}
-  ticks={[0, 10, 20, 30, 40, 50, 60]}
+  min={60}
+  max={0}
+  ticks={[60, 50, 40, 30, 20, 10, 0]}
   rows={[
-    { label: 'Opening book', from: 29, to: 60, text: '29–60 empties' },
-    { label: 'Midgame search', from: 19, to: 60, text: '19–60 empties' },
-    { label: 'Selective solve', from: 19, to: 22, quiet: true, text: 'levels at depth 14 and up' },
-    { label: 'Exact solve', from: 0, to: 18, text: '0–18 empties' },
-    { label: 'Endgame network', from: 0, to: 30, quiet: true, text: "the solve's ordering" },
+    { label: 'Opening book', from: 60, to: 29, text: '60–29 empties' },
+    { label: 'Midgame search', from: 60, to: 19, text: '60–19 empties' },
+    { label: 'Selective solve', from: 22, to: 19, quiet: true, text: 'levels at depth 14 and up' },
+    { label: 'Exact solve', from: 18, to: 0, text: '18–0 empties' },
   ]}
 />
 
 - **The opening is the book.** It looks up moves studied deeply beforehand, so it takes almost no time
 - **The midgame is search and evaluation.** It reads some moves ahead and scores the positions at the tips
   with the evaluation function
+- **Just before the solve comes the selective solve.** At levels of depth 14 and up, KUROOBI reads to the
+  end of the game 4 moves earlier than the solve. It prunes unlikely moves by probability, so it is fast,
+  but its value is not guaranteed exact ([Selective search (ProbCut, MPC)](/en/notes/probcut/))
 - **The endgame is the solve.** Reading everything that remains gives the final disc difference exactly,
   with no evaluation function
 

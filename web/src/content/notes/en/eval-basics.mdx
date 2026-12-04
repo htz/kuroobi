@@ -57,25 +57,25 @@ The same feature works differently as the game goes on; disc difference above ev
 weights are kept **per move number** (stages). KUROOBI has 61 stages, one per move from 0 to 60.
 
 <FigBars
-  caption="Error on held-out positions (RMSE in discs, lower is better). The four features: disc difference, mobility difference, corner difference, and the difference in empties next to the opponent's discs"
+  caption="Error of each evaluation function on held-out positions (RMSE of the eval against the true disc difference, in discs, lower is better). Disc difference only and mobility difference only have weights per move number. The four features: disc difference, mobility difference, corner difference, and the difference in empties next to the opponent's discs"
   rows={[
-    ['No prediction (the mean)', 11.76],
-    ['Disc difference (per stage)', 10.94],
-    ['Mobility difference (per stage)', 10.45],
-    ['Four features (one set for all stages)', 9.77],
-    ['Four features (per stage)', 7.76],
-    ['NNUE (KUROOBI)', 3.08],
+    ['Always 0', 13.82],
+    ['Disc difference only', 10.94],
+    ['Mobility difference only', 10.45],
+    ['Four features, one set of weights for all moves', 9.77],
+    ['Four features, weights per move number', 7.76],
+    ["KUROOBI's NNUE", 3.08],
   ]}
   digits={2}
   unit=" discs"
 />
 
-| Method | Opening (moves 2–22) | Midgame (23–32) | Late midgame (33–49) | Endgame (50–59) |
+| Evaluation function | Opening (moves 2–22) | Midgame (23–32) | Late midgame (33–49) | Endgame (50–59) |
 | --- | ---: | ---: | ---: | ---: |
-| No prediction | 11.31 | 11.45 | 11.87 | 12.57 |
-| Four features (one set for all stages) | 8.81 | 9.15 | 9.83 | 11.55 |
-| Four features (per stage) | 7.47 | 7.17 | 8.21 | 7.99 |
-| NNUE (KUROOBI) | 2.13 | 2.75 | 3.80 | 3.29 |
+| Always 0 | 13.57 | 13.56 | 14.09 | 13.99 |
+| Four features, one set of weights for all moves | 8.81 | 9.15 | 9.83 | 11.55 |
+| Four features, weights per move number | 7.47 | 7.17 | 8.21 | 7.99 |
+| KUROOBI's NNUE | 2.13 | 2.75 | 3.80 | 3.29 |
 
 **Splitting by stage alone takes the same four features from 9.77 to 7.76 discs.** The gap is widest in the
 endgame: one set of weights for every stage cannot show how disc count works there.
