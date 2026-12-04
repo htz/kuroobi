@@ -142,6 +142,12 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </div>
 </sc-if>
 
+<!-- No match live and the finished ones not read yet: no "waiting" until it is known there is nothing to list -->
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--sp-5); text-align: center">
+<span style="font-size: var(--fs-4); font-weight: 600">読み込んでいます…</span>
+</div>
+</sc-if>
 <!-- No match: what the bot is doing until the next one starts (waiting for challenges, or a challenge of its own out) -->
 <sc-if value="{{isEmpty}}" hint-placeholder-val="{{false}}">
 <div style="flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--sp-5)">
@@ -177,7 +183,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </x-import>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"select","options":["live","finished","empty","challenging","revoked"],"default":"live"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"select","options":["live","finished","empty","challenging","revoked","loading"],"default":"live"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const ui = window.KuroobiUI;
@@ -293,7 +299,7 @@ class Component extends DCLogic {
         { item: { id: 'fs-connect', label: '自分のボット', icon: 'login', dot: revoked ? 'bad' : undefined }, on: false },
       ],
       fsCount: revoked ? '1 / 2 体' : '2 / 2 体',
-      hasGames: !empty, isEmpty: empty, isFinished: done, hasLive: state === 'live',
+      hasGames: !empty && state !== 'loading', isEmpty: empty, isLoading: state === 'loading', isFinished: done, hasLive: state === 'live',
       empty: emptyText[state] ?? emptyText.empty,
       resultHead: pa + ' の勝ち +22',
       resultSub: '1 局目 +16 · 2 局目 +6 · レーティング ' + ra.toFixed(1) + ' → 2463.4',

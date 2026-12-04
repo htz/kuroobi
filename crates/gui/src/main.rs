@@ -488,12 +488,12 @@ async fn engine_ready(app: State<'_, App>) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn state(app: State<App>) -> GameView {
     view(&app.game.lock().unwrap())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn new_game(app: State<App>) -> GameView {
     let mut game = app.game.lock().unwrap();
     *game = Reversi::new();
@@ -503,7 +503,7 @@ fn new_game(app: State<App>) -> GameView {
     view(&game)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn play(app: State<App>, sq: u8) -> Result<GameView, String> {
     let mut game = app.game.lock().unwrap();
     let pos = Position::from_index(sq as u32).ok_or("err.bad_square")?;
@@ -517,7 +517,7 @@ fn play(app: State<App>, sq: u8) -> Result<GameView, String> {
     Ok(view(&game))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn undo(app: State<App>) -> Result<GameView, String> {
     let mut game = app.game.lock().unwrap();
     loop {
@@ -531,7 +531,7 @@ fn undo(app: State<App>) -> Result<GameView, String> {
     Ok(view(&game))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn goto(app: State<App>, n: usize) -> Result<GameView, String> {
     let mut game = app.game.lock().unwrap();
     if n > game.line().len() {
@@ -542,7 +542,7 @@ fn goto(app: State<App>, n: usize) -> Result<GameView, String> {
     Ok(view(&game))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_search(app: State<App>) -> Result<(), String> {
     if let Some(h) = app.stop.lock().unwrap().as_ref() {
         h.stop();
@@ -582,37 +582,37 @@ async fn set_book_tolerance(app: State<'_, App>, discs: f32) -> Result<(), Strin
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn autoplay() -> String {
     std::env::var("KUROOBI_AUTOPLAY").unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn theme_override() -> String {
     std::env::var("KUROOBI_THEME").unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn lang_override() -> String {
     std::env::var("KUROOBI_LANG").unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn system_lang() -> String {
     sys_locale::get_locale().unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn has_book() -> bool {
     resources().book_path().exists()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_learn(app: State<App>, on: bool) {
     *app.learn_on.lock().unwrap() = on;
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn learn_log() -> Vec<LearnEntry> {
     let Ok(text) = std::fs::read_to_string(learn_log_path()) else {
         return Vec::new();
@@ -685,7 +685,7 @@ fn learn_log_remove(at: u64, kifu: &str) {
     let _ = std::fs::write(&path, kept.join("\n") + "\n");
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn learn_game(app: State<App>, my_color: String) -> Result<(), String> {
     if !*app.learn_on.lock().unwrap() {
         return Ok(());
@@ -734,7 +734,7 @@ struct ThreadsView {
     auto: u32,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_threads() -> ThreadsView {
     ThreadsView {
         set: resources().threads.map(|n| n as u32),
@@ -767,12 +767,12 @@ fn hash_view() -> HashView {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn hash_sizes() -> HashView {
     hash_view()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_hash_sizes(app: State<'_, App>, mid: u32, end: u32) -> Result<HashView, String> {
     let (lo, hi) = (
         kuroobi::resources::HASH_BITS_MIN,
@@ -824,7 +824,7 @@ struct ActivityView {
     mem_total: u64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn activity_status(app: State<App>) -> ActivityView {
     let cpu = {
         let now = (std::time::Instant::now(), process_cpu_time());
@@ -867,7 +867,7 @@ fn activity_status(app: State<App>) -> ActivityView {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn resource_status() -> Vec<(String, String, bool, u64, String)> {
     resources()
         .detailed()
@@ -947,7 +947,7 @@ struct ClockView {
     lost: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clocks(app: State<App>) -> ClockView {
     let c = app.clocks.lock().unwrap();
     let mut black = c.black;
@@ -970,7 +970,7 @@ fn clocks(app: State<App>) -> ClockView {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_clock(app: State<App>, secs: u64) -> ClockView {
     let ply = app.game.lock().unwrap().move_count();
     let mut c = app.clocks.lock().unwrap();
@@ -981,7 +981,7 @@ fn set_clock(app: State<App>, secs: u64) -> ClockView {
 }
 
 /// Runs the clock while the local game is being played, and holds it otherwise.
-#[tauri::command]
+#[tauri::command(async)]
 fn run_clock(app: State<App>, on: bool) -> ClockView {
     let to_move = app.game.lock().unwrap().board.player();
     app.clocks.lock().unwrap().run(on, to_move);
@@ -1041,7 +1041,7 @@ async fn think(app: State<'_, App>) -> Result<ThinkView, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn apply_move(app: State<App>, sq: Option<u8>) -> Result<GameView, String> {
     let mut game = app.game.lock().unwrap();
     let (mover, from) = (game.board.player(), game.move_count());
@@ -1148,7 +1148,7 @@ async fn eval_at(app: State<'_, App>, n: usize, depth: u32) -> Result<EvalPoint,
 /// The record in one of the export formats: `moves`, `ggf`, `board_moves` (the starting board on one
 /// line, the moves on the next) or `board` (the board shown now). The whole line is written, moves
 /// ahead of the shown position included.
-#[tauri::command]
+#[tauri::command(async)]
 fn export_kifu(
     app: State<App>,
     format: String,
@@ -1516,13 +1516,13 @@ async fn read_kifu_file(handle: tauri::AppHandle) -> Result<Option<KifuFile>, St
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_kifu_text(app: State<App>, text: String) -> Result<GameView, String> {
     load_kifu_into(&app, &text)
 }
 
 /// A position made in the board editor: no moves yet, and a side with no move passes at once.
-#[tauri::command]
+#[tauri::command(async)]
 fn load_board(app: State<App>, board: String) -> Result<GameView, String> {
     let loaded = board_game(&board)?;
     if let Some(e) = app.engine.lock().unwrap().as_mut() {
@@ -1616,7 +1616,7 @@ struct KifuPreview {
     frames: Vec<KifuFrame>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_kifu(text: String) -> Result<KifuPreview, String> {
     let (mut game, format) = read_record(&text).ok_or("err.record_parse_failed")?;
     let line = game.line();
@@ -1712,7 +1712,7 @@ fn ggs_send(app: &State<App>, cmd: ggs::Cmd) -> Result<(), String> {
     ggs_tx(app)?.send(cmd).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_connect(
     app: State<App>,
     login: String,
@@ -1733,12 +1733,12 @@ fn ggs_connect(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_accounts() -> Vec<ggs::SavedAccount> {
     ggs::saved_accounts()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_connect_saved(app: State<App>, server: String, login: String) -> Result<(), String> {
     let pw = ggs::account_password(&server, &login)
         .ok_or_else(|| "err.saved_password_missing".to_string())?;
@@ -1749,7 +1749,7 @@ fn ggs_connect_saved(app: State<App>, server: String, login: String) -> Result<(
 }
 
 /// Logs out and back in as a saved account; unlike a logout, auto-login stays on.
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_switch_account(app: State<App>, server: String, login: String) -> Result<(), String> {
     let pw = ggs::account_password(&server, &login)
         .ok_or_else(|| "err.saved_password_missing".to_string())?;
@@ -1757,42 +1757,42 @@ fn ggs_switch_account(app: State<App>, server: String, login: String) -> Result<
     ggs_send(&app, ggs::Cmd::Connect { login, pw, server })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_forget_account(server: String, login: String) {
     ggs::forget_account(&server, &login);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_servers() -> Vec<ggs::SavedServer> {
     ggs::saved_servers()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_save_server(old: String, name: String, addr: String, public: bool) -> Result<(), String> {
     ggs::save_server(&old, &name, &addr, public)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_forget_server(addr: String) {
     ggs::forget_server(&addr);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_auto_account() -> Option<(String, String)> {
     ggs::auto_key()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_auto_account(server: String, login: String) {
     ggs::set_auto(&server, &login);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_backend_strings(strings: std::collections::HashMap<String, String>) {
     i18n::set(strings);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn js_log(msg: String) {
     append_line(
         std::path::Path::new("/tmp/kuroobi_js.log"),
@@ -1800,18 +1800,18 @@ fn js_log(msg: String) {
     );
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_disconnect(app: State<App>) -> Result<(), String> {
     ggs::clear_auto();
     ggs_send(&app, ggs::Cmd::Disconnect)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_raw(app: State<App>, cmd: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Raw(cmd))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_ask(
     app: State<App>,
     gtype: String,
@@ -1832,7 +1832,7 @@ fn ggs_ask(
 
 /// Why the opponent's decline formula turns this request away, laid out; `None` when it does not
 /// (or that cannot be told yet).
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_unfit(
     app: State<App>,
     gtype: String,
@@ -1845,42 +1845,42 @@ fn ggs_unfit(
     ggs::unfit_view(&s, &gtype, &time, &opponent, rated)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_accept(app: State<App>, id: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Accept(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_decline(app: State<App>, id: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Decline(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_finger(app: State<App>, name: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Finger(name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_who(app: State<App>) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Who)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_top(app: State<App>, gtype: String, n: u32) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Top { gtype, n })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_rank(app: State<App>, gtype: String, name: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Rank { gtype, name })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_close_match(app: State<App>, id: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::CloseMatch(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_watch(app: State<App>, id: String, on: bool) -> Result<(), String> {
     let cmd = if on {
         ggs::Cmd::Watch(id)
@@ -1890,7 +1890,7 @@ fn ggs_watch(app: State<App>, id: String, on: bool) -> Result<(), String> {
     ggs_send(&app, cmd)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_ack(app: State<App>) -> Result<(), String> {
     let snap = ggs_snap_arc(&app).ok_or("err.ggs_not_connected")?;
     let mut s = snap.lock().unwrap();
@@ -1899,12 +1899,12 @@ fn ggs_ack(app: State<App>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_look(app: State<App>, id: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::Look(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_chat(app: State<App>, target: String, text: String) -> Result<(), String> {
     if target.trim().is_empty() || text.trim().is_empty() {
         return Err("err.chat_target_and_text_required".into());
@@ -1918,7 +1918,7 @@ fn ggs_chat(app: State<App>, target: String, text: String) -> Result<(), String>
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_match_cmd(app: State<App>, id: String, verb: String, arg: String) -> Result<(), String> {
     const ALLOWED: [&str; 5] = ["undo", "abort", "break", "resign", "tell"];
     if !ALLOWED.contains(&verb.as_str()) {
@@ -1927,7 +1927,7 @@ fn ggs_match_cmd(app: State<App>, id: String, verb: String, arg: String) -> Resu
     ggs_send(&app, ggs::Cmd::MatchCmd { id, verb, arg })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_formula(app: State<App>, kind: String, expr: String) -> Result<(), String> {
     if kind != "aform" && kind != "dform" {
         return Err(format!("err.bad_formula_kind|kind={kind}"));
@@ -1935,7 +1935,7 @@ fn ggs_set_formula(app: State<App>, kind: String, expr: String) -> Result<(), St
     ggs_send(&app, ggs::Cmd::SetFormula { kind, expr })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_list(app: State<App>, list: String, name: String, on: bool) -> Result<(), String> {
     if !["notify", "track", "ignore"].contains(&list.as_str()) {
         return Err(format!("err.bad_list|list={list}"));
@@ -1946,12 +1946,12 @@ fn ggs_set_list(app: State<App>, list: String, name: String, on: bool) -> Result
     ggs_send(&app, ggs::Cmd::SetList { list, name, on })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_notices_seen(app: State<App>, seq: u64) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::NoticesSeen(seq))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_info(app: State<App>, text: String) -> Result<(), String> {
     if text.contains(['\n', '\r']) || text.len() > 1024 {
         return Err("err.info_invalid".into());
@@ -1959,7 +1959,7 @@ fn ggs_set_info(app: State<App>, text: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetInfo(text.trim().to_string()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_change_password(app: State<App>, old: String, new: String, id: u64) -> Result<(), String> {
     let bad = |p: &str| p.is_empty() || p.chars().any(char::is_whitespace);
     if bad(&old) || bad(&new) {
@@ -1968,52 +1968,52 @@ fn ggs_change_password(app: State<App>, old: String, new: String, id: u64) -> Re
     ggs_send(&app, ggs::Cmd::ChangePassword { old, new, id })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_list_stored(app: State<App>) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::ListStored)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_list_matches(app: State<App>) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::ListMatches)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_resume_stored(app: State<App>, id: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::ResumeStored(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_history(app: State<App>, name: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::History(name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_chat_seen(app: State<App>, at: u64) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::ChatSeen(at))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_auto_play(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetAutoPlay(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_open(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetOpen(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_open_requests(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetOpenRequests(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_watch_analysis(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetWatchAnalysis(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_td_join(
     app: State<App>,
     on: bool,
@@ -2040,12 +2040,12 @@ fn ggs_set_td_join(
     ggs_send(&app, ggs::Cmd::SetTdJoin(j))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_ponder(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetPonder(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_log_channel(app: State<App>, channel: String) -> Result<(), String> {
     if !ggs::valid_log_channel(&channel) {
         return Err("err.bad_log_channel".into());
@@ -2053,42 +2053,42 @@ fn ggs_set_log_channel(app: State<App>, channel: String) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetLogChannel(channel))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_use_book(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetUseBook(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_book_tolerance(app: State<App>, discs: f32) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetBookTolerance(discs))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_learn(app: State<App>, on: bool) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetLearn(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn control_info() -> serde_json::Value {
     control::info()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_control(on: bool) -> Result<(), String> {
     control::set_enabled(on)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn control_reply(id: u64, ok: bool, value: serde_json::Value) {
     control::reply(id, ok, value);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_set_standby(app: State<App>, cfg: ggs::StandbyCfg) -> Result<(), String> {
     ggs_send(&app, ggs::Cmd::SetStandby(cfg))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_snapshot(app: State<App>) -> Result<ggs::Snapshot, String> {
     if let Ok(v) = std::env::var("KUROOBI_GGS_DEMO") {
         let mut s = ggs::demo_snapshot();
@@ -2105,7 +2105,7 @@ fn ggs_snapshot(app: State<App>) -> Result<ggs::Snapshot, String> {
     Ok(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_results(app: State<App>) -> Result<Vec<ggs::GameResult>, String> {
     if std::env::var("KUROOBI_GGS_DEMO").is_ok() {
         return Ok(ggs::demo_snapshot().results.to_vec());
@@ -2115,7 +2115,7 @@ fn ggs_results(app: State<App>) -> Result<Vec<ggs::GameResult>, String> {
     Ok(results.to_vec())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn env_overrides() -> Vec<(String, String)> {
     const NAMES: &[&str] = &[
         "KUROOBI_NO_RATED",
@@ -2142,7 +2142,7 @@ fn env_overrides() -> Vec<(String, String)> {
         .collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ggs_autoview() -> String {
     std::env::var("KUROOBI_GGS_AUTOVIEW").unwrap_or_default()
 }
@@ -2299,6 +2299,8 @@ fn main() {
             fs::fs_sync,
             fs::fs_read_bots,
             fs::fs_results,
+            fs::fs_results_view,
+            fs::fs_result,
             fs::fs_tally,
             set_backend_strings,
             clocks,

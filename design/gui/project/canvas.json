@@ -1297,6 +1297,33 @@
    "title": "Play / observe · Eval graph where the two lines overlap (options)",
    "expand": "fill",
    "page": "watch"
+  },
+  "FsPlayLoading.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "page": "flipsight",
+   "title": "FlipSight · Loading finished matches",
+   "w": 1280,
+   "x": 6800,
+   "y": 920
+  },
+  "FsBotsLoading.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "page": "flipsight",
+   "title": "FlipSight · Bots · Counting the record",
+   "w": 1280,
+   "x": 5440,
+   "y": 1840
+  },
+  "FsResultsLoading.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "page": "flipsight",
+   "title": "FlipSight · Results · Loading",
+   "w": 1280,
+   "x": 4080,
+   "y": 2760
   }
  },
  "createdOnFiles": {
@@ -1778,11 +1805,14 @@
   "FsConnectToken.dc.html",
   "FsConnectTokenOther.dc.html",
   "FsPlayRevoked.dc.html",
+  "FsPlayLoading.dc.html",
   "FsConnectLevel.dc.html",
   "FsConnectDraining.dc.html",
   "FsBotPhoto.dc.html",
   "FsResultsNoChart.dc.html",
+  "FsResultsLoading.dc.html",
   "FsBotsFiltered.dc.html",
+  "FsBotsLoading.dc.html",
   "ResultsFolded.dc.html",
   "SettingsTourney.dc.html",
   "SettingsTourneyOff.dc.html",

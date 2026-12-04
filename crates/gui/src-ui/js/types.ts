@@ -509,7 +509,28 @@ export interface FsResult {
   legs: { black: boolean; discs: number[]; result_discs?: number[] | null; status: string; moves?: string | null; evals?: [number, number, (number | null)?][]; opp_secs?: [number, number][];
           opp_evals?: [number, number][];
           /** The final board (site order) and last square, replayed from the moves. */
-          cells?: number[]; last?: number | null }[];
+          cells?: number[]; last?: number | null;
+          /** In a result listed without its moves: whether they were kept. */
+          kept?: boolean }[];
   my_rating?: number | null;
   my_rating_before?: number | null;
+  /** On the results screen: the row's place among the rated matches in view. */
+  rated_i?: number | null;
+}
+
+/** The results screen's matches in numbers, with one page of them and the chart's points. */
+export interface FsResultsView {
+  kept: number;
+  count: number;
+  win: number;
+  loss: number;
+  draw: number;
+  avg: number | null;
+  best: number | null;
+  first: number | null;
+  last: number | null;
+  rated: number;
+  points: { i: number; rating: number; r: FsResult }[];
+  rows: FsResult[];
+  opps: { key: string; name: string | null; human: boolean; id: number; count: number }[];
 }

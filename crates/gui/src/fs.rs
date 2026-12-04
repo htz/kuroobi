@@ -5,6 +5,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use flipsight::manager::{self, Cmd, Snapshot};
+use flipsight::records;
 use tauri::{Emitter, State};
 
 use crate::App;
@@ -108,12 +109,12 @@ pub fn release_then(app: &State<App>, then: impl FnOnce() + Send + 'static) -> R
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_snapshot(app: State<App>) -> Snapshot {
     snapshot(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_add(
     app: State<App>,
     token: String,
@@ -139,17 +140,17 @@ pub fn fs_add(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_connect(app: State<App>, id: i64) -> Result<(), String> {
     after_ggs(&app, Cmd::Connect(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_disconnect(app: State<App>, id: i64) -> Result<(), String> {
     send(&app, Cmd::Disconnect(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_remove(app: State<App>, id: i64) -> Result<(), String> {
     send(&app, Cmd::Remove(id))
 }
@@ -157,7 +158,7 @@ pub fn fs_remove(app: State<App>, id: i64) -> Result<(), String> {
 /// `cap`: 0 is the site's own setting; `level`: `[0, 0]` plays by the clock; `hash_mid`,
 /// `hash_end`: table bits, 0 the app's setting; left out, each stays.
 #[allow(clippy::too_many_arguments)] // one per setting of the bot, as the screen sends them
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_set(
     app: State<App>,
     id: i64,
@@ -190,12 +191,12 @@ pub fn fs_set(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_challenge(app: State<App>, id: i64, target: i64) -> Result<(), String> {
     send(&app, Cmd::Challenge { id, target })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_change_token(app: State<App>, id: i64, token: String) -> Result<(), String> {
     let token = token.trim().to_string();
     if token.is_empty() {
@@ -204,7 +205,7 @@ pub fn fs_change_token(app: State<App>, id: i64, token: String) -> Result<(), St
     after_ggs(&app, Cmd::ChangeToken { id, token })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_refresh(app: State<App>, id: i64) -> Result<(), String> {
     send(&app, Cmd::Refresh(id))
 }
@@ -216,27 +217,38 @@ pub fn app_tables_changed(app: &State<App>) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_sync(app: State<App>, id: i64) -> Result<(), String> {
     send(&app, Cmd::Sync(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_read_bots(app: State<App>) -> Result<(), String> {
     send(&app, Cmd::ReadBots)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn fs_clear_pending(app: State<App>) -> Result<(), String> {
     send(&app, Cmd::ClearPending)
 }
 
 #[tauri::command]
-pub fn fs_tally(id: i64) -> manager::Tally {
-    manager::tally(id)
+pub async fn fs_tally(id: i64) -> records::Tally {
+    records::tally(id)
+}
+
+/// Every finished match without moves or evals; `last` few, whole, when given.
+#[tauri::command]
+pub async fn fs_results(id: i64, last: Option<usize>) -> Vec<serde_json::Value> {
+    records::full(id, last)
 }
 
 #[tauri::command]
-pub fn fs_results(id: i64, last: Option<usize>) -> Vec<serde_json::Value> {
-    manager::results(id, last)
+pub async fn fs_results_view(id: i64, q: records::Query) -> records::View {
+    records::view(id, &q)
+}
+
+#[tauri::command]
+pub async fn fs_result(id: i64, m: i64) -> Option<serde_json::Value> {
+    records::one(id, m)
 }
