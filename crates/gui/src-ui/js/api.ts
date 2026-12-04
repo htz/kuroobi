@@ -1,5 +1,5 @@
 import type { Account } from './components/accounts';
-import type { BookNode, ClockView, EvalPoint, FsResult, FsSnapshot, FsTally, GameResult, GameView, GgsSnapshot, HintView, LearnEntry, StandbyCfg, ThinkView } from './types';
+import type { BookNode, ClockView, EvalPoint, FsResult, FsResultsView, FsSnapshot, FsTally, GameResult, GameView, GgsSnapshot, HintView, LearnEntry, StandbyCfg, ThinkView } from './types';
 
 const core = () => window.__TAURI__?.core;
 
@@ -160,7 +160,13 @@ export const fsApi = {
   tally: (id: number) => call<FsTally>('fs_tally', { id }),
   /** A bot's finished matches, oldest first: all, or only the `last` few. */
   results: (id: number, last?: number) => call<FsResult[]>('fs_results', { id, last: last ?? null }),
+  /** The results screen's view: filtered, counted, one page, and the chart thinned to `points`. */
+  resultsView: (id: number, q: FsResultsQuery) => call<FsResultsView>('fs_results_view', { id, q }),
+  /** One finished match, whole. */
+  result: (id: number, m: number) => call<FsResult | null>('fs_result', { id, m }),
 };
+
+export interface FsResultsQuery { since: number; opp: string | null; page: number; per_page: number; points: number }
 
 export async function onFsSnapshot(fn: (s: FsSnapshot) => void): Promise<() => void> {
   const ev = window.__TAURI__?.event;

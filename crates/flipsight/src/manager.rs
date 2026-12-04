@@ -270,63 +270,9 @@ pub fn connects_at_launch() -> bool {
     load_saved().iter().any(|b| b.connect)
 }
 
-/// A bot's finished matches, oldest first: all of them, or only the `last` few.
-pub fn results(id: i64, last: Option<usize>) -> Vec<Value> {
-    let text = std::fs::read_to_string(records_dir(id).join("results.jsonl")).unwrap_or_default();
-    let mut lines: Vec<&str> = text
-        .lines()
-        .rev()
-        .take(last.unwrap_or(usize::MAX))
-        .collect();
-    lines.reverse();
-    lines
-        .into_iter()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .map(with_boards)
-        .map(crate::settled_by_record)
-        .collect()
-}
-
-/// A bot's record in numbers, counted here so the screen is not sent every result to count.
-#[derive(Clone, Default, Serialize)]
-pub struct Tally {
-    pub win: usize,
-    pub loss: usize,
-    pub draw: usize,
-    /// The rating's change over the last 12 rated matches.
-    pub recent: Option<f64>,
-}
-
-pub fn tally(id: i64) -> Tally {
-    let all = results(id, None);
-    let mut t = Tally::default();
-    for r in all.iter().filter(|r| r["result"] != "aborted") {
-        let diff = r["diff"].as_f64().unwrap_or(0.0);
-        match r["result"].as_str() {
-            Some("win") => t.win += 1,
-            Some("loss") => t.loss += 1,
-            Some("draw") => t.draw += 1,
-            _ if diff > 0.0 => t.win += 1,
-            _ if diff < 0.0 => t.loss += 1,
-            _ => t.draw += 1,
-        }
-    }
-    let rated: Vec<f64> = all
-        .iter()
-        .filter_map(|r| {
-            let v = &r["my_rating"];
-            v.as_f64().or_else(|| v.as_str()?.parse().ok())
-        })
-        .collect();
-    if rated.len() > 12 {
-        t.recent = Some(rated[rated.len() - 1] - rated[rated.len() - 13]);
-    }
-    t
-}
-
 /// Adds each leg's final board (`cells`, `last`), replayed from its moves, to records written
 /// before the board itself was kept.
-fn with_boards(mut r: Value) -> Value {
+pub(crate) fn with_boards(mut r: Value) -> Value {
     if let Some(legs) = r.get_mut("legs").and_then(Value::as_array_mut) {
         for leg in legs {
             if leg.get("cells").is_some_and(|c| !c.is_null()) {
@@ -975,6 +921,9 @@ impl Manager {
                         self.roster.lock().unwrap().as_ref(),
                     )
                 });
+                if let Some(n) = crate::records::known_count(b.id) {
+                    v.finished = n as u64;
+                }
                 view = Some(v.clone());
             }
             rows.push(BotRow {
@@ -1032,6 +981,8 @@ pub fn spawn(host: Arc<dyn Host>) -> Handle {
         roster_at: None,
     };
     m.read_roster();
+    let ids: Vec<i64> = m.saved.iter().map(|b| b.id).collect();
+    std::thread::spawn(move || ids.into_iter().for_each(crate::records::warm));
     std::thread::spawn(move || loop {
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(cmd) => m.handle(cmd),

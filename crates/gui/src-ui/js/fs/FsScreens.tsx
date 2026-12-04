@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { fsApi } from '../api';
+import React, { useEffect, useState } from 'react';
+import { fsApi, type FsResultsQuery } from '../api';
 import { t, tErr } from '../i18n';
-import type { FsBotRow, FsLeg, FsMatch, FsResult, FsSnapshot, FsTally, GgsSnapshot } from '../types';
+import type { FsBotRow, FsLeg, FsMatch, FsResult, FsResultsView, FsSnapshot, FsTally, GgsSnapshot } from '../types';
 import type { Prefs } from '../prefs';
 import type { NavId } from '../components/ggs';
 import { BotMatchRow, Tag } from '../components/ggs';
@@ -87,17 +87,48 @@ function useTally(id: number | undefined, rev: string): FsTally | null {
   return got && got[0] === id ? got[1] : null;
 }
 
-function useResults(ids: number[], rev: string, last?: number): Map<number, FsResult[]> {
-  const [all, setAll] = useState(new Map<number, FsResult[]>());
+/** `null` until the first read answers. */
+function useResults(ids: number[], rev: string, last?: number): Map<number, FsResult[]> | null {
+  const [all, setAll] = useState<Map<number, FsResult[]> | null>(null);
   const key = ids.join(',');
   useEffect(() => {
     let alive = true;
     void Promise.all(key ? key.split(',').map(async (id) => [Number(id), await fsApi.results(Number(id), last)] as const) : [])
       .then((rows) => { if (alive) setAll(new Map(rows)); })
-      .catch(() => { /* no records yet */ });
+      .catch(() => { if (alive) setAll(new Map()); });
     return () => { alive = false; };
   }, [key, rev, last]);
   return all;
+}
+
+/** The results screen's view of a bot's matches, read again as `rev` moves or the query changes. */
+function useResultsView(id: number | undefined, rev: string, q: FsResultsQuery): FsResultsView | null {
+  const [got, setGot] = useState<[number, FsResultsView] | null>(null);
+  const key = JSON.stringify(q);
+  useEffect(() => {
+    if (id == null) return;
+    let alive = true;
+    void fsApi.resultsView(id, JSON.parse(key) as FsResultsQuery).then((x) => { if (alive) setGot([id, x]); }).catch(() => {});
+    return () => { alive = false; };
+  }, [id, rev, key]);
+  return got && got[0] === id ? got[1] : null;
+}
+
+/** Points the rating chart is sent at most; it draws one a pixel. */
+const CHART_POINTS = 1200;
+
+const sinceOf = (p: Period): number => (p === 'all' ? 0 : Date.now() - Number(p) * 86400e3);
+
+/** One finished match whole, read when it is picked. */
+function useResult(id: number | undefined, m: number | null): FsResult | null {
+  const [got, setGot] = useState<FsResult | null>(null);
+  useEffect(() => {
+    if (id == null || m == null) return;
+    let alive = true;
+    void fsApi.result(id, m).then((x) => { if (alive) setGot(x); }).catch(() => {});
+    return () => { alive = false; };
+  }, [id, m]);
+  return got && got.match === m ? got : null;
 }
 
 // ---------------------------------------------------------------- My bots
@@ -460,7 +491,7 @@ function FsPlay({ fs, onNav, prefs, onKifu }: { fs: FsSnapshot; onNav: (id: NavI
   const results = useResults(fs.bots.map((b) => b.id), rev, PLAY_LIST);
   const [closed, setClosed] = useState(new Set<string>());
   const over: Over[] = fs.bots
-    .flatMap((bot) => (results.get(bot.id) ?? []).map((r) => ({ bot, r })))
+    .flatMap((bot) => (results?.get(bot.id) ?? []).map((r) => ({ bot, r })))
     .filter((o) => !closed.has(`${o.bot.id}:${o.r.match}`))
     .sort((a, b) => b.r.t - a.r.t)
     .slice(0, PLAY_LIST);
@@ -475,6 +506,7 @@ function FsPlay({ fs, onNav, prefs, onKifu }: { fs: FsSnapshot; onNav: (id: NavI
   const pickedOver = pickedLive ? undefined
     : over.find((x) => `over:${x.bot.id}:${x.r.match}` === pick || `live:${x.bot.id}:${x.r.match}` === pick) ?? (pick === '' || pick.startsWith('live:') ? over[0] : undefined);
 
+  if (!live.length && !results) return <><Toolbar><span /></Toolbar><Page><Blank title={t('ggs.loading')} /></Page></>;
   if (!live.length && !over.length) {
     const lines = fs.bots.map((b) => {
       if (!liveConn(b.conn)) return `${nm(b)} · ${t('fs.state.off')}`;
@@ -724,8 +756,8 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
               {([
                 [t('fs.rating'), v?.rating != null ? v.rating.toFixed(1) : '—'],
                 [t('fs.bots.rank'), rank >= 0 ? `#${rank + 1}` : '—'],
-                [t('results.wld'), tally ? `${tally.win} / ${tally.loss} / ${tally.draw}` : '—'],
-                [t('fs.bots.recent'), recent != null ? (recent > 0 ? '+' : '') + recent.toFixed(1) : '—'],
+                [t('results.wld'), tally ? `${tally.win} / ${tally.loss} / ${tally.draw}` : '…'],
+                [t('fs.bots.recent'), !tally ? '…' : recent != null ? (recent > 0 ? '+' : '') + recent.toFixed(1) : '—'],
               ] as [string, string][]).map(([label, value]) => (
                 <div key={label} style={{ flex: '1 0 auto', minWidth: 150, height: 'var(--h-field)', display: 'flex', alignItems: 'center',
                                           padding: '0 var(--sp-3)', borderRight: '1px solid var(--border-weak)', borderBottom: '1px solid var(--border-weak)' }}>
@@ -793,42 +825,38 @@ type Period = 'all' | '7' | '30' | '90';
 function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kifu: string, parts?: string[]) => void }) {
   const [sel, setPick, opts] = useBotPick(fs);
   const rev = sel ? `${sel.id}:${sel.view?.finished ?? 0}` : '';
-  const got = useResults(sel ? [sel.id] : [], rev);
   const photos = photosOf(fs);
-  const all = useMemo(() => got.get(sel?.id ?? -1) ?? [], [got, sel?.id]);
   const [chart, setChart] = useKept('fs.results.chart', true);
-  const [period, setPeriod] = useState<Period>('all');
-  const [since, setSince] = useState(0);
+  const [period, setPeriod] = useState<Period>('7');
+  const [since, setSince] = useState(() => sinceOf('7'));
   const [opp, setOpp] = useState('');
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(50);
   const link = useHoverLink();
   const setHover = link.set;
   const [pickRow, setPickRow] = useState<number | null>(null);
+  const whole = useResult(sel?.id, pickRow);
   const [chartRef, chartW] = useWidth();
-  const inPeriod = useMemo(() => all.filter((r) => r.t >= since && r.result !== 'aborted'), [all, since]);
-  const rows = useMemo(() => inPeriod.filter((r) => !opp || oppName(r) === opp), [inPeriod, opp]);
-  // Counted once per change of the games or the filters: a match in progress re-renders the
-  // screen every half second, and a long history made each of those slow.
-  const sum = useMemo(() => {
-    const rated = rows.filter((r) => myRating(r) != null);
-    const count = (o: string) => rows.filter((r) => outcomeOf(r) === o).length;
-    const byOpp = new Map<string, number>();
-    for (const r of inPeriod) byOpp.set(oppName(r), (byOpp.get(oppName(r)) ?? 0) + 1);
-    return {
-      newest: [...rows].reverse(), rated, ratedAt: new Map(rated.map((r, i) => [r, i])), rates: rated.map((r) => myRating(r)!),
-      w: count('win'), l: count('loss'), d: count('draw'),
-      avg: rows.length ? rows.reduce((a, r) => a + r.diff, 0) / rows.length : null,
-      opps: [...byOpp].map(([n, c]): [string, string] => [n, `${n} · ${t('fs.count', { n: c })}`]),
-    };
-  }, [rows, inPeriod]);
+  const v = useResultsView(sel?.id, rev, { since, opp: opp || null, page, per_page: perPage, points: CHART_POINTS });
   if (!sel) return <><Toolbar><span /></Toolbar><Page><Blank title={t('fs.bots.none')} /></Page></>;
-  const { newest, rated, ratedAt, rates, w, l, d, avg, opps } = sum;
-  const pages = Math.max(1, Math.ceil(newest.length / perPage));
+  const points = v?.points ?? [];
+  const rates = points.map((p) => p.rating);
+  const count = v?.count ?? 0;
+  const pages = Math.max(1, Math.ceil(count / perPage));
   const cur = Math.min(page, pages - 1);
-  const shown = newest.slice(cur * perPage, (cur + 1) * perPage);
-  const delta = rates.length >= 2 ? rates[rates.length - 1] - rates[0] : null;
-  const picked = shown.find((r) => r.match === pickRow) ?? rows.find((r) => r.match === pickRow);
+  const shown = v?.rows ?? [];
+  const delta = v && v.rated >= 2 && v.first != null && v.last != null ? v.last - v.first : null;
+  // The chart's point for a row: the last one kept at or before its place among the rated matches.
+  const pointOf = (ri: number): number => {
+    let lo = 0, hi = points.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (points[mid].i <= ri) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  const opps = (v?.opps ?? []).map((o): [string, string] => {
+    const name = o.name ?? (o.human ? t('fs.opponent') : t('fs.bot_n', { n: o.id }));
+    return [o.key, `${name} · ${t('fs.count', { n: o.count })}`];
+  });
+  const picked = shown.some((r) => r.match === pickRow) ? whole : null;
   const parts = picked ? picked.legs.map((x) => x.moves ?? '').filter(Boolean) : [];
   const pickedPts = picked ? trendOf(picked.legs) : [];
   const ending = (r: FsResult) => {
@@ -839,18 +867,18 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
     return null;
   };
   const stats: [string, string][] = [
-    [t('fs.rating'), rates.length ? rates[rates.length - 1].toFixed(1) : '—'],
+    [t('fs.rating'), v?.last != null ? v.last.toFixed(1) : '—'],
     [t('results.change'), delta != null ? (delta > 0 ? '+' : '') + delta.toFixed(1) : '—'],
-    [t('results.wld'), `${w} / ${l} / ${d}`],
-    [t('results.win_rate'), rows.length ? `${Math.round((w / rows.length) * 100)}%` : '—'],
-    [t('results.avg_diff'), avg != null ? (avg > 0 ? '+' : '') + avg.toFixed(1) : '—'],
-    [t('results.best'), rates.length ? Math.max(...rates).toFixed(1) : '—'],
+    [t('results.wld'), `${v?.win ?? 0} / ${v?.loss ?? 0} / ${v?.draw ?? 0}`],
+    [t('results.win_rate'), count ? `${Math.round(((v?.win ?? 0) / count) * 100)}%` : '—'],
+    [t('results.avg_diff'), v?.avg != null ? (v.avg > 0 ? '+' : '') + v.avg.toFixed(1) : '—'],
+    [t('results.best'), v?.best != null ? v.best.toFixed(1) : '—'],
   ];
   return (
     <>
       <Toolbar end={<>
         <Button disabled={cur === 0} onClick={() => setPage(cur - 1)}>{t('ggs.prev')}</Button>
-        <span style={{ fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>{rows.length ? `${cur + 1} / ${pages}` : '0 / 0'}</span>
+        <span style={{ fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>{count ? `${cur + 1} / ${pages}` : '0 / 0'}</span>
         <Button disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>{t('ggs.next')}</Button>
         <Select size="ctrl" value={String(perPage)} title={t('ggs.users.per_page')}
                 options={[50, 100, 200].map((n): [string, string] => [String(n), t('players.per', { n })])}
@@ -859,21 +887,21 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
         <Select value={String(sel.id)} options={opts} width={132} title={t('fs.bots.mine')} onChange={(x) => { setPick(Number(x)); setPage(0); setOpp(''); }} />
         <Divider />
         <Select value={period} width={128}
-                onChange={(v) => { setPeriod(v as Period); setSince(v === 'all' ? 0 : Date.now() - Number(v) * 86400e3); setPage(0); }}
+                onChange={(x) => { setPeriod(x as Period); setSince(sinceOf(x as Period)); setPage(0); }}
                 options={[['all', t('results.period_all')], ['7', t('results.period_days', { n: 7 })],
                           ['30', t('results.period_days', { n: 30 })], ['90', t('results.period_days', { n: 90 })]]} />
         <Combobox value={opp} options={[['', t('results.opp_all')], ...opps]} width={160} title={t('results.opp')}
                   onChange={(v) => { setOpp(v); setPage(0); }} />
       </Toolbar>
       <Page row>
-        {!all.length ? <Blank title={t('ggs.no_records')} />
-          : !rows.length ? <Blank title={t('results.none_matching')} /> : (
+        {!v ? <Blank title={t('ggs.loading')} /> : !v.kept ? <Blank title={t('ggs.no_records')} />
+          : !count ? <Blank title={t('results.none_matching')} /> : (
           <Sections>
             <Section title={t('fs.results.trend')}
                      fold={{ open: chart, onToggle: () => setChart(!chart), summary: stats.slice(0, 3) }}>
               <div ref={chartRef} style={{ padding: '0 var(--sp-3)' }}>
-                <LinkedRateChart link={link} points={rates} width={chartW} height={168} dates={(i) => whenShort(rated[i].t / 1000)}
-                                 labels={(i) => `${whenFull(rated[i].t / 1000)} · ${oppName(rated[i])} · ${signed(rated[i].diff)} · ${myRating(rated[i])!.toFixed(1)}`} />
+                <LinkedRateChart link={link} points={rates} width={chartW} height={168} dates={(i) => whenShort(points[i].r.t / 1000)}
+                                 labels={(i) => `${whenFull(points[i].r.t / 1000)} · ${oppName(points[i].r)} · ${signed(points[i].r.diff)} · ${points[i].rating.toFixed(1)}`} />
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 'var(--sp-2)', borderTop: '1px solid var(--border-weak)' }}>
                 {stats.map(([label, value]) => (
@@ -884,18 +912,18 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                 ))}
               </div>
             </Section>
-            <Section title={t('ggs.results.finished')} aside={t('fs.count', { n: rows.length })} grow>
+            <Section title={t('ggs.results.finished')} aside={t('fs.count', { n: count })} grow>
               <Table>
                 <ResultHead noOutcome rating delta boards boardLabel={(n) => t('fs.leg_n', { n })} ratingLabel={t('fs.rating')} />
                 <Rows key={`${sel.id}|${period}|${opp}|${perPage}|${cur}`}>
                   {shown.map((r) => (
                     <ResultRow key={r.match} noOutcome opponent={oppName(r)} picked={r.match === pickRow}
                                photo={r.opponent_photo ?? photos.get(r.opponent) ?? null}
-                               onHover={(on) => setHover(on ? ratedAt.get(r) ?? null : null)}
+                               onHover={(on) => setHover(on && r.rated_i != null && points.length ? pointOf(r.rated_i) : null)}
                                win={outcomeOf(r) === 'win'} draw={outcomeOf(r) === 'draw'} discs={r.diff} when={whenFull(r.t / 1000)}
                                ending={ending(r)} boards={r.legs.map((x) => ({ diff: legDiff(x) }))}
                                rating={myRating(r)} delta={myRating(r) != null && r.my_rating_before != null ? myRating(r)! - r.my_rating_before : null}
-                               onClick={() => setPickRow(r.match)} dim={!r.legs.some((x) => x.moves)} />
+                               onClick={() => setPickRow(r.match)} dim={!r.legs.some((x) => x.moves || x.kept)} />
                   ))}
                 </Rows>
               </Table>

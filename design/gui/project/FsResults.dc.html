@@ -103,6 +103,12 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </div>
 </div>
 </sc-if>
+<!-- Until the bot's records are read (the first visit after launch can take a while): the toolbar stays usable -->
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--sp-5); text-align: center">
+<span style="font-size: var(--fs-4); font-weight: 600">読み込んでいます…</span>
+</div>
+</sc-if>
 </x-import>
 </x-import>
 <!-- Details: the same drawer as GGS Results, without "Rematch" (challenging is done from Bots) -->
@@ -147,13 +153,13 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </x-import>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"view":{"editor":"select","options":["list","empty"],"default":"list"},"detail":{"editor":"select","options":["closed","open"],"default":"closed"},"chart":{"editor":"select","options":["on","off"],"default":"on"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"view":{"editor":"select","options":["list","empty","loading"],"default":"list"},"detail":{"editor":"select","options":["closed","open"],"default":"closed"},"chart":{"editor":"select","options":["on","off"],"default":"on"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const ui = window.KuroobiUI;
     if (ui && ui.setLang) ui.setLang('ja');
     const view = this.props.view ?? 'list';
-    const open = this.props.detail === 'open' && view !== 'empty';
+    const open = this.props.detail === 'open' && view === 'list';
     const opps = ['nova', 'orion', 'vega', 'zebra', 'lynx', 'atlas'];
     // Stand-ins for the photos the site serves: registered bots upload one (175x175)
     const tile = (i) => {
@@ -195,7 +201,7 @@ class Component extends DCLogic {
         { item: { id: 'fs-results', label: '結果', icon: 'results' }, on: true },
         { item: { id: 'fs-connect', label: '自分のボット', icon: 'login' }, on: false },
       ],
-      hasRows: view !== 'empty', isEmpty: view === 'empty',
+      hasRows: view === 'list', isEmpty: view === 'empty', isLoading: view === 'loading',
       periods: [['all', 'すべての期間'], ['7', '直近 7 日'], ['30', '直近 30 日'], ['90', '直近 90 日']],
       periodW: 128,
       mineOpts: [['KUROOBI', 'KUROOBI'], ['KUROOBI-lite', 'KUROOBI-lite']],

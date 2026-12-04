@@ -3,6 +3,7 @@
 pub mod api;
 pub mod manager;
 mod pause;
+pub mod records;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 use kuroobi::engine::{EngineAssets, EngineConfig};
 use kuroobi::{Board, Position};
 use play::{Done, EngineWorker, Job};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use api::{Api, Leg, Match, Reply, Wire};
@@ -226,12 +227,48 @@ fn learn_opponent(names: &mut HashMap<i64, OtherBot>, r: &Value, base: &str) {
     });
 }
 
+/// What reading back our records needs of a line, so the moves and clocks each holds are skipped.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct KeptLine {
+    kind: Value,
+    id: Value,
+    updated_ms: Value,
+    #[serde(rename = "match")]
+    m: Value,
+    t: Value,
+    opponent: KeptOpponent,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct KeptOpponent {
+    bot_id: Value,
+    name: Value,
+    builtin: Value,
+    rating_after: Value,
+    rating_before: Value,
+}
+
+/// Each line of one of our records files, with only the fields [`KeptLine`] keeps.
 fn json_lines(path: &std::path::Path) -> Vec<Value> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+    use std::io::BufRead;
+    let Ok(f) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut r = std::io::BufReader::with_capacity(1 << 20, f);
+    let mut buf = Vec::new();
+    while r.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+        if let Ok(l) = serde_json::from_slice::<KeptLine>(&buf) {
+            out.push(json!({
+                "kind": l.kind, "id": l.id, "updated_ms": l.updated_ms, "match": l.m, "t": l.t,
+                "opponent": l.opponent,
+            }));
+        }
+        buf.clear();
+    }
+    out
 }
 
 /// The standard bots of the site's list of bots, by id.
@@ -263,16 +300,8 @@ fn bots_of(list: &Value, base: &str) -> HashMap<i64, OtherBot> {
 }
 
 /// What a bot that is not running shows of itself: from the site's list of bots when it has
-/// been read, else from the records it keeps (its last rating and the bots it has played).
-/// Our rating after the last record that has one, read from the end.
-fn last_line_rating(games: &str) -> Option<f64> {
-    games
-        .lines()
-        .rev()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find_map(|r| r["me"]["rating_after"].as_f64())
-}
-
+/// been read, else from the records it keeps (its last rating). How many matches it has finished
+/// is filled in as `records` reads them.
 pub fn offline_view(
     dir: &std::path::Path,
     base: &str,
@@ -283,8 +312,10 @@ pub fn offline_view(
     // screen back for seconds at launch. Our own rating, until the list has it, is the last record's.
     let mut names = roster.map(|l| bots_of(l, base)).unwrap_or_default();
     let rating = names.get(&me.id).and_then(|b| b.rating).or_else(|| {
-        let games = std::fs::read_to_string(dir.join("games.jsonl")).unwrap_or_default();
-        last_line_rating(&games)
+        records::tail_lines(&dir.join("games.jsonl"), 1 << 20)
+            .iter()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find_map(|r| r["me"]["rating_after"].as_f64())
     });
     let listed = names.remove(&me.id);
     names.insert(
@@ -304,9 +335,7 @@ pub fn offline_view(
         rating,
         conn: "off".into(),
         bots,
-        finished: std::fs::read_to_string(dir.join("results.jsonl"))
-            .map_or(0, |t| t.lines().filter(|l| !l.trim().is_empty()).count())
-            as u64,
+        finished: records::known_count(me.id).unwrap_or(0) as u64,
         ..Default::default()
     }
 }
@@ -798,20 +827,15 @@ impl Bot {
         let moves = open("moves.jsonl")?;
         let results = open("results.jsonl")?;
         // The server keeps listing finished matches; those already written are not written again.
-        let finished: HashSet<i64> = std::fs::read_to_string(o.out.join("results.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["match"].as_i64())
+        let finished: HashSet<i64> = json_lines(&o.out.join("results.jsonl"))
+            .iter()
+            .filter_map(|r| r["match"].as_i64())
             .collect();
         let games = open("games.jsonl")?;
         let mut kept = HashSet::new();
         let mut kept_until = 0;
         let mut names = HashMap::new();
-        for r in std::fs::read_to_string(o.out.join("games.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        {
+        for r in json_lines(&o.out.join("games.jsonl")) {
             kept.insert(record_key(&r));
             kept_until = kept_until.max(r["updated_ms"].as_i64().unwrap_or(0));
             learn_opponent(&mut names, &r, &o.base);
