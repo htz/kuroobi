@@ -1179,6 +1179,69 @@
       "h": 640,
       "page": "site",
       "title": "棋譜ビュアー · + 枠 (marks) · 確定石"
+    },
+    "FigTreeStart.dc.html": {
+      "h": 760,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · minimax · 葉だけ",
+      "w": 760,
+      "x": 7500,
+      "y": 7600
+    },
+    "FigTreeStep.dc.html": {
+      "h": 760,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · minimax · 1 つ目の局面が決まった",
+      "w": 760,
+      "x": 8340,
+      "y": 7600
+    },
+    "FigTreeDone.dc.html": {
+      "h": 760,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · minimax · 根まで決まった",
+      "w": 760,
+      "x": 9180,
+      "y": 7600
+    },
+    "FigTreeNegaStart.dc.html": {
+      "h": 760,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · negamax · 葉だけ",
+      "w": 760,
+      "x": 10020,
+      "y": 7600
+    },
+    "FigTreeNegaStep.dc.html": {
+      "h": 760,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · negamax · 1 つ目の局面が決まった",
+      "w": 760,
+      "x": 10860,
+      "y": 7600
+    },
+    "FigTreeNegaDone.dc.html": {
+      "h": 760,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · negamax · 根まで決まった",
+      "w": 760,
+      "x": 11700,
+      "y": 7600
+    },
+    "FigTreePhone.dc.html": {
+      "h": 880,
+      "is_interactive": true,
+      "page": "site",
+      "title": "記事の図 · 木 · negamax · 根まで決まった · スマートフォン",
+      "w": 390,
+      "x": 12540,
+      "y": 7600
     }
   },
   "createdOnFiles": {
@@ -1325,6 +1388,13 @@
     "FigBoardPhone.dc.html",
     "FigPatterns.dc.html",
     "FigPatternsPhone.dc.html",
+    "FigTreeStart.dc.html",
+    "FigTreeStep.dc.html",
+    "FigTreeDone.dc.html",
+    "FigTreeNegaStart.dc.html",
+    "FigTreeNegaStep.dc.html",
+    "FigTreeNegaDone.dc.html",
+    "FigTreePhone.dc.html",
     "OgpNoteMotifs.dc.html",
     "FigLiveIdle.dc.html",
     "FigLiveLoading.dc.html",

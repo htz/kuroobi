@@ -7,6 +7,7 @@ tags: [search]
 
 import { FigBars } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigTree } from '../../../components/notes/FigTree';
 
 The search **reads the tree of my move, your move, my move… and carries back to the root the value both
 sides reach when each plays its best**. The other search notes start where this one ends.
@@ -20,8 +21,15 @@ visited (nodes)**, not time. Every method gives the same 20 values as plain mini
 ## Minimax and negamax
 
 On your own move you pick the move with the highest value, on the opponent's the lowest. That is
-**minimax**. Keeping every value **from the side to move's point of view** turns it into one function that
-"negates the child's value and takes the maximum" (**negamax**).
+**minimax**. Starting from the leaves' values, each position one level up gets its value in turn.
+
+<FigTree client:visible lang="en" caption="Minimax: on your turn take the larger value, on the opponent's the smaller" tree={[[3, 12], [2, 4], [14, 5]]} />
+
+Keeping every value **from the side to move's point of view** turns it into one function that "negates the
+child's value and takes the maximum" (**negamax**). On the same tree, the positions where the opponent moves
+hold values from the opponent's side.
+
+<FigTree client:visible lang="en" negamax caption="Negamax: every value is from the side to move. Negate the children's values and take the larger" tree={[[3, 12], [2, 4], [14, 5]]} />
 
 <FigFlow
   caption="One negamax node"
@@ -38,18 +46,134 @@ On your own move you pick the move with the highest value, on the opponent's the
   evaluation function
 - **A pass reads again without lowering the depth** ([Getting the rules right](/en/notes/rules/))
 
+In code:
+
+```rust
+fn negamax(pos: &Position, depth: u32) -> i32 {
+    if pos.is_game_over() {
+        return pos.final_disc_diff(); // final disc difference, from the side to move
+    }
+    if depth == 0 {
+        return evaluate(pos); // evaluation, from the side to move
+    }
+    let moves = pos.legal_moves();
+    if moves.is_empty() {
+        return -negamax(&pos.pass(), depth); // a pass: the depth stays
+    }
+    let mut best = -INF;
+    for m in moves {
+        best = best.max(-negamax(&pos.play(m), depth - 1));
+    }
+    best
+}
+```
+
 Minimax reads every move, so its node count grows as the branching factor to the power of the depth.
 
 ## Alpha-beta
 
-**Alpha-beta** is minimax that hands each child the range of values already known (the window) and **does
+**Alpha-beta** is a search that hands each child the range of values already known (the window) and **does
 not read branches shown to have no effect on the result**. It returns the same value as minimax.
+
+**It is usually written in negamax form, and "alpha-beta" usually means that form.** Adding a window (α, β)
+to the negamax function above is all it takes; your turn and the opponent's need no separate code.
+
+<FigFlow
+  caption="One alpha-beta node, in negamax form. The end of the game, depth 0 and passes go as in negamax"
+  steps={[
+    { n: 'Take the window (α, β)' },
+    { n: "Read the next move's child with the window (−β, −α)", sub: 'value = −(child value)', id: 'move' },
+    { n: 'value ≥ β?', dec: true, to: { n: 'Return the value without reading the remaining moves (a cut)', role: 'ok', label: 'yes' } },
+    { n: 'If value > α, raise α to it', label: 'no', back: { to: 'move', label: 'next move' } },
+    { n: 'Once every move is read, return the largest value', role: 'ok' },
+  ]}
+/>
 
 | Window | Meaning |
 | --- | --- |
-| α | What the side to move has already secured with another move; no move at or below it will be chosen |
-| β | What the opponent can force elsewhere; at or above it, the opponent avoids this position |
+| α | What the side to move has already secured with another move; no move valued at or below it will be chosen |
+| β | What the opponent has already secured elsewhere, seen from the side to move; at or above it, the opponent keeps away from this position |
+| (−β, −α) to the child | The values flip with the turn, so the ends swap and change sign |
 | value ≥ β | Return without reading the remaining moves (a cut) |
+
+Written in minimax form, every value is from your side (the root's side to move), and your turn and the
+opponent's take separate branches.
+
+```rust
+fn alpha_beta(
+    pos: &Position,
+    depth: u32,
+    mut alpha: i32,
+    mut beta: i32,
+    my_turn: bool,
+) -> i32 {
+    if pos.is_game_over() {
+        return pos.final_disc_diff_for_me(); // final disc difference, from your side (the root's side to move)
+    }
+    if depth == 0 {
+        return evaluate_for_me(pos); // evaluation, from your side
+    }
+    let moves = pos.legal_moves();
+    if moves.is_empty() {
+        return alpha_beta(&pos.pass(), depth, alpha, beta, !my_turn);
+    }
+    if my_turn {
+        let mut best = -INF;
+        for m in moves {
+            let v = alpha_beta(&pos.play(m), depth - 1, alpha, beta, false);
+            if v >= beta {
+                return v; // a cut: the opponent keeps away from here
+            }
+            best = best.max(v);
+            alpha = alpha.max(v);
+        }
+        best
+    } else {
+        let mut best = INF;
+        for m in moves {
+            let v = alpha_beta(&pos.play(m), depth - 1, alpha, beta, true);
+            if v <= alpha {
+                return v; // a cut: you keep away from here
+            }
+            best = best.min(v);
+            beta = beta.min(v);
+        }
+        best
+    }
+}
+```
+
+The two branches are the same once the values are negated. Keep every value from the side to move, in
+negamax form, and they become one.
+
+Alpha-beta is the same negamax function with a window added. **The only differences are the window arguments, the (−β, −α) handed to the child,
+the cut and the raising of α.** At the root, call `negamax(pos, depth, -INF, INF)`, a window that knows
+nothing yet.
+
+```rust
+fn negamax(pos: &Position, depth: u32, mut alpha: i32, beta: i32) -> i32 {
+    if pos.is_game_over() {
+        return pos.final_disc_diff();
+    }
+    if depth == 0 {
+        return evaluate(pos);
+    }
+    let moves = pos.legal_moves();
+    if moves.is_empty() {
+        return -negamax(&pos.pass(), depth, -beta, -alpha);
+    }
+    let mut best = -INF;
+    for m in moves {
+        let v = -negamax(&pos.play(m), depth - 1, -beta, -alpha);
+        if v >= beta {
+            return v; // a cut: the remaining moves go unread
+        }
+        best = best.max(v);
+        alpha = alpha.max(v);
+    }
+    best
+}
+```
 
 **How much is cut depends on the order the moves are read in.** Reading the best move first brings the node
 count down to roughly the square root of minimax's. A bad order leaves it close to minimax.
@@ -111,7 +235,8 @@ Nodes per position. The iterative deepening rows include the shallower depths.
 
 ## Guidelines for building one
 
-- **Write negamax, with every value from the side to move's point of view**
+- **Write negamax, with every value from the side to move's point of view.** Write alpha-beta as the same
+  function with a window added
 - **Once alpha-beta is in, check its values match minimax.** Faster with different values is a bug
 - **Judge ordering by node count.** Time shifts with how busy the machine is
 - **Put iterative deepening in from the start.** Ordering and running out of time both rest on it

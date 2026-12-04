@@ -7,6 +7,7 @@ tags: [search]
 
 import { FigBars } from '../../../components/notes/FigBars';
 import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigTree } from '../../../components/notes/FigTree';
 
 探索は、**自分の手・相手の手・自分の手…と先まで並べた木を読み、互いに最善を尽くしたときの値を
 根まで戻す**仕組みです。ほかの探索の記事は、ここに書いたものを組み終えたところから始まります。
@@ -20,8 +21,14 @@ import { FigFlow } from '../../../components/notes/FigFlow';
 ## minimax と negamax
 
 自分の番では値が最大になる手を、相手の番では最小になる手を選びます。これが **minimax** です。
-値を常に**手番側から見た値**で持てば、「相手の値の符号を反転して最大を取る」1 つの関数で書けます
-(**negamax**)。
+葉の値から順に、1 つ上の局面の値を決めていきます。
+
+<FigTree client:visible lang="ja" caption="minimax: 自分の手番では大きいほう、相手の手番では小さいほうを取る" tree={[[3, 12], [2, 4], [14, 5]]} />
+
+値を常に**手番側から見た値**で持てば、「子の値の符号を反転して最大を取る」1 つの関数で書けます
+(**negamax**)。同じ木でも、相手の手番の局面には相手から見た値が入ります。
+
+<FigTree client:visible lang="ja" negamax caption="negamax: 値はいつも手番側から見る。子の値を反転して大きいほうを取る" tree={[[3, 12], [2, 4], [14, 5]]} />
 
 <FigFlow
   caption="negamax の 1 ノード"
@@ -37,18 +44,133 @@ import { FigFlow } from '../../../components/notes/FigFlow';
 - **終局の判定を深さより先に**置きます。深さ 0 で終局している局面を評価関数で採点しないためです
 - **パスは深さを減らさずに**読み直します ([ルールを正しく書く](/notes/rules/))
 
+コードにすると次のとおりです。
+
+```rust
+fn negamax(pos: &Position, depth: u32) -> i32 {
+    if pos.is_game_over() {
+        return pos.final_disc_diff(); // 手番側から見た最終石差
+    }
+    if depth == 0 {
+        return evaluate(pos); // 手番側から見た評価値
+    }
+    let moves = pos.legal_moves();
+    if moves.is_empty() {
+        return -negamax(&pos.pass(), depth); // パス: 深さは減らさない
+    }
+    let mut best = -INF;
+    for m in moves {
+        best = best.max(-negamax(&pos.play(m), depth - 1));
+    }
+    best
+}
+```
+
 minimax は全部の手を読むので、ノード数は分岐数の深さ乗で増えます。
 
 ## alpha-beta
 
 **alpha-beta** は、すでに分かっている値の範囲 (窓) を子に渡し、**結果に影響しないと分かった枝を
-読まない** minimax です。返す値は minimax と同じです。
+読まない**探索です。返す値は minimax と同じです。
+
+**実装は negamax の形で書くのが普通で、「alpha-beta」と言えばたいていこの形を指します。** 上の
+negamax の関数に窓 (α, β) を足すだけで、自分の手番と相手の手番を分けて書く必要はありません。
+
+<FigFlow
+  caption="alpha-beta の 1 ノード (negamax の形)。終局・深さ 0・パスの扱いは negamax と同じ"
+  steps={[
+    { n: '窓 (α, β) を受け取る' },
+    { n: '次の手の子を、窓 (−β, −α) で読む', sub: '値 = −(子の値)', id: 'move' },
+    { n: '値 ≥ β か', dec: true, to: { n: '残りの手は読まずに値を返す (カット)', role: 'ok', label: 'はい' } },
+    { n: '値 > α なら α を値まで上げる', label: 'いいえ', back: { to: 'move', label: '次の手へ' } },
+    { n: '全部の手を読んだら、いちばん大きい値を返す', role: 'ok' },
+  ]}
+/>
 
 | 窓 | 意味 |
 | --- | --- |
-| α | 手番側が、ほかの手ですでに確保した値。これ以下の手は選ばれない |
-| β | 相手がほかの手で、ここに来させないと決められる値。これ以上になれば相手はこの局面を避ける |
+| α | 手番側が、ほかの手ですでに確保した値。これ以下の値の手は選ばれない |
+| β | 相手がほかの手ですでに確保した値を、手番側から見た値。これ以上になると、相手はこの局面に来させない |
+| 子に渡す (−β, −α) | 手番が替わると値の向きが反転するので、両端を入れ替えて符号を反転する |
 | 値 ≥ β | 残りの手は読まずに戻る (カット) |
+
+minimax の形のまま書くと、値はいつも自分 (根の手番) から見た向きで、自分の手番と相手の手番で処理が
+分かれます。
+
+```rust
+fn alpha_beta(
+    pos: &Position,
+    depth: u32,
+    mut alpha: i32,
+    mut beta: i32,
+    my_turn: bool,
+) -> i32 {
+    if pos.is_game_over() {
+        return pos.final_disc_diff_for_me(); // 自分 (根の手番) から見た最終石差
+    }
+    if depth == 0 {
+        return evaluate_for_me(pos); // 自分から見た評価値
+    }
+    let moves = pos.legal_moves();
+    if moves.is_empty() {
+        return alpha_beta(&pos.pass(), depth, alpha, beta, !my_turn);
+    }
+    if my_turn {
+        let mut best = -INF;
+        for m in moves {
+            let v = alpha_beta(&pos.play(m), depth - 1, alpha, beta, false);
+            if v >= beta {
+                return v; // カット: 相手はこの局面に来させない
+            }
+            best = best.max(v);
+            alpha = alpha.max(v);
+        }
+        best
+    } else {
+        let mut best = INF;
+        for m in moves {
+            let v = alpha_beta(&pos.play(m), depth - 1, alpha, beta, true);
+            if v <= alpha {
+                return v; // カット: 自分はこの局面に来ない
+            }
+            best = best.min(v);
+            beta = beta.min(v);
+        }
+        best
+    }
+}
+```
+
+2 つの分岐は、値の向きを反転すれば同じ形です。値を常に手番側から見る negamax の形にすると、1 つに
+まとまります。
+
+alpha-beta は、上の negamax に窓を足した同じ関数です。**違いは、窓の引数、子に渡す (−β, −α)、カット、α の更新だけです。** 根では
+`negamax(pos, depth, -INF, INF)` と、何も分かっていない窓で呼びます。
+
+```rust
+fn negamax(pos: &Position, depth: u32, mut alpha: i32, beta: i32) -> i32 {
+    if pos.is_game_over() {
+        return pos.final_disc_diff();
+    }
+    if depth == 0 {
+        return evaluate(pos);
+    }
+    let moves = pos.legal_moves();
+    if moves.is_empty() {
+        return -negamax(&pos.pass(), depth, -beta, -alpha);
+    }
+    let mut best = -INF;
+    for m in moves {
+        let v = -negamax(&pos.play(m), depth - 1, -beta, -alpha);
+        if v >= beta {
+            return v; // カット: 残りの手は読まない
+        }
+        best = best.max(v);
+        alpha = alpha.max(v);
+    }
+    best
+}
+```
 
 **どれだけ刈れるかは、手を読む順番で決まります。** 最善の手を最初に読めば、ノード数はおおよそ
 minimax の平方根まで減ります。悪い順番なら minimax とほとんど変わりません。
@@ -108,7 +230,7 @@ minimax の平方根まで減ります。悪い順番なら minimax とほとん
 
 ## 作るときの指針
 
-- **negamax で、値を常に手番側から見た向きで持つ**
+- **negamax で、値を常に手番側から見た向きで持つ。** alpha-beta もこの関数に窓を足して書く
 - **alpha-beta を入れたら、minimax と値が一致することを確かめる。** 速くなっても値が変わったら誤り
 - **並べ替えの良し悪しはノード数で測る。** 時間は計算機の混み具合で揺れる
 - **反復深化は最初から入れる。** 並べ替えと時間切れの両方の土台になる

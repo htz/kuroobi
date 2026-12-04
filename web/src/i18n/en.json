@@ -274,5 +274,26 @@
   "replay": {
     "same": "Same position",
     "lines": "Line"
+  },
+  "tree": {
+    "me": "Your turn",
+    "opp": "Opponent's turn",
+    "leaf": "Tips of the search",
+    "max": "takes the larger value",
+    "min": "takes the smaller value",
+    "mine": "values from your side",
+    "theirs": "values from the opponent's side",
+    "eval": "the evaluation function's value",
+    "start": "The leaves' values come from the evaluation function. Step forward and the positions above get theirs, from the bottom up",
+    "startNega": "The leaves' values come from the evaluation function (from the side to move). Step forward and the positions above get theirs, from the bottom up",
+    "pickMax": "{who}: the larger of {vals} → {v}",
+    "pickMin": "{who}: the smaller of {vals} → {v}",
+    "pickNega": "{who}: negate the children ({vals}) and take the larger → {v}",
+    "decided": "Decided at this step",
+    "best": "The line both sides play best",
+    "picked": "The child taken",
+    "negated": "Negated value",
+    "sep": ", ",
+    "row": "Row {n}"
   }
 }

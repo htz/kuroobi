@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>記事の図 · 木 · minimax · 根まで決まった</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="kuroobi-tokens.css">
+<link rel="stylesheet" href="site.css">
+<script src="ds/kuroobiweb/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+
+</style>
+</helmet>
+<div lang="ja" style="min-height: 100vh; box-sizing: border-box; padding: 40px var(--gutter); background: var(--bg); color: var(--text); font-family: var(--ff-web)">
+<article class="na-body" style="margin: 0 auto">
+<p>[本文]</p>
+
+<figure class="fg">
+<div class="fg-body">
+<div class="fg-legend"><span><i class="fg-key-tree-lit"></i>両者が最善を尽くす手順</span><span><i class="fg-key-tree-taken"></i>選ばれた子</span></div>
+<ul class="fg-tree-rows"><li><span>1 段目</span><b>自分の手番</b> · 大きい値を選ぶ</li><li><span>2 段目</span><b>相手の手番</b> · 小さい値を選ぶ</li><li><span>3 段目</span><b>読みの先端</b> · 評価関数の値</li></ul><div class="fg-tree"><div class="fg-tree-levels"><div style="top: 0px"><b>自分の手番</b>大きい値を選ぶ</div><div style="top: 104px"><b>相手の手番</b>小さい値を選ぶ</div><div style="top: 208px"><b>読みの先端</b>評価関数の値</div></div><div class="fg-tree-area" style="height: 254px"><svg aria-hidden="true"><line x1="50%" y1="23" x2="16.666666666666664%" y2="127" class=""/><line x1="50%" y1="23" x2="50.0%" y2="127" class=""/><line x1="50%" y1="23" x2="83.33333333333334%" y2="127" class="fg-tree-lit"/><line x1="16.666666666666664%" y1="127" x2="8.333333333333332%" y2="231" class="fg-tree-taken"/><line x1="16.666666666666664%" y1="127" x2="25.0%" y2="231" class=""/><line x1="50.0%" y1="127" x2="41.66666666666667%" y2="231" class="fg-tree-taken"/><line x1="50.0%" y1="127" x2="58.333333333333336%" y2="231" class=""/><line x1="83.33333333333334%" y1="127" x2="75.0%" y2="231" class=""/><line x1="83.33333333333334%" y1="127" x2="91.66666666666666%" y2="231" class="fg-tree-lit"/></svg><div class="fg-node fg-tree-node fg-main" style="left: 50%; top: 0px"><span class="fg-val">+5</span></div><div class="fg-node fg-tree-node" style="left: 16.666666666666664%; top: 104px"><span class="fg-val">+3</span></div><div class="fg-node fg-tree-node" style="left: 50.0%; top: 104px"><span class="fg-val">+2</span></div><div class="fg-node fg-tree-node fg-main" style="left: 83.33333333333334%; top: 104px"><span class="fg-val">+5</span></div><div class="fg-node fg-tree-node fg-tree-leaf" style="left: 8.333333333333332%; top: 208px"><span class="fg-val">+3</span></div><div class="fg-node fg-tree-node fg-tree-leaf" style="left: 25.0%; top: 208px"><span class="fg-val">+12</span></div><div class="fg-node fg-tree-node fg-tree-leaf" style="left: 41.66666666666667%; top: 208px"><span class="fg-val">+2</span></div><div class="fg-node fg-tree-node fg-tree-leaf" style="left: 58.333333333333336%; top: 208px"><span class="fg-val">+4</span></div><div class="fg-node fg-tree-node fg-tree-leaf" style="left: 75.0%; top: 208px"><span class="fg-val">+14</span></div><div class="fg-node fg-tree-node fg-tree-leaf fg-main" style="left: 91.66666666666666%; top: 208px"><span class="fg-val">+5</span></div></div></div>
+<p class="fg-tree-note">自分の手番: +3・+2・+5 の大きいほう → <b>+5</b></p>
+<div class="fg-tree-nav"><x-import component-from-global-scope="KuroobiWeb.StepNav" lang="ja" at="4" total="4"></x-import></div>
+</div>
+<figcaption><b>図 1</b>minimax: 自分の手番では大きいほう、相手の手番では小さいほうを取る</figcaption>
+</figure>
+
+<p>[本文]</p>
+</article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":640}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
