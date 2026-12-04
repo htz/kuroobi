@@ -1,0 +1,99 @@
+---
+title: A Reversi engine at a glance
+summary: A map of how the opening book, the midgame search, the exact endgame solve, the evaluation function and the clock fit together between receiving a position and returning a move. It also serves as the way into the detailed notes.
+date: 2026-12-04
+tags: [search, eval, book]
+---
+
+import { FigFlow } from '../../../components/notes/FigFlow';
+import { FigRange } from '../../../components/notes/FigBars';
+
+A Reversi engine is a program that **takes a position and returns a move**. In KUROOBI, the part that picks
+that move changes as the game goes on. This note only draws how the parts connect; each part has its own
+note.
+
+## From a position to a move
+
+<FigFlow
+  caption="From receiving a position to returning a move"
+  steps={[
+    { n: 'Position and side to move' },
+    { n: 'Is it in the book?', sub: '29 empties or more', dec: true, to: { n: 'Return the book move', role: 'ok', label: 'yes' } },
+    { n: 'Few enough empties to solve?', dec: true, label: 'no', to: { n: 'Exact endgame solve', sub: 'the final disc difference, exactly', label: 'yes' } },
+    { n: 'Midgame search', sub: 'iterative deepening + alpha-beta, the evaluation function at the leaves', label: 'no' },
+    { n: 'Return the best move and its eval', role: 'ok' },
+  ]}
+/>
+
+Every stage returns **a move and an eval from the side to move's point of view (in discs)**. The book's
+and the solve's values are on the same scale, so the caller need not care where a value came from.
+
+## The parts change as the game goes on
+
+<FigRange
+  caption="The parts at work by number of empties (KUROOBI's defaults; the solve's empties change with the level, and on a clock the clock decides)"
+  min={0}
+  max={60}
+  ticks={[0, 10, 20, 30, 40, 50, 60]}
+  rows={[
+    { label: 'Opening book', from: 29, to: 60, text: '29–60 empties' },
+    { label: 'Midgame search', from: 19, to: 60, text: '19–60 empties' },
+    { label: 'Selective solve', from: 19, to: 22, quiet: true, text: 'levels at depth 14 and up' },
+    { label: 'Exact solve', from: 0, to: 18, text: '0–18 empties' },
+    { label: 'Endgame network', from: 0, to: 30, quiet: true, text: "the solve's ordering" },
+  ]}
+/>
+
+- **The opening is the book.** It looks up moves studied deeply beforehand, so it takes almost no time
+- **The midgame is search and evaluation.** It reads some moves ahead and scores the positions at the tips
+  with the evaluation function
+- **The endgame is the solve.** Reading everything that remains gives the final disc difference exactly,
+  with no evaluation function
+
+## The parts and their notes
+
+| Part | Role | Note |
+| --- | --- | --- |
+| Rules | Legal moves, passes, the end of the game and the disc count | [Getting the rules right](/en/notes/rules/) |
+| Board representation | Two 64-bit integers; legal moves and flips by bit operations | [Bitboards and move generation](/en/notes/bitboard/) |
+| Search | Reads some moves ahead and settles the best move and its value | [Search basics](/en/notes/search-basics/), [Making the midgame search stronger](/en/notes/midgame-search/) |
+| Evaluation function | Predicts the final disc difference at the tips of the search | [Evaluation basics](/en/notes/eval-basics/), [NNUE](/en/notes/nnue/) |
+| Move ordering | Reads good moves first so more branches are cut | [Search and move ordering](/en/notes/move-ordering/) |
+| Transposition table | Reuses the result for a position reached by another move order | [Transposition table](/en/notes/transposition-table/) |
+| Selective search | Estimates a deep search's value from a shallow one and prunes | [Selective search (ProbCut, MPC)](/en/notes/probcut/) |
+| Exact solve | Reads everything that remains for the exact final disc difference | [Exact endgame solving](/en/notes/endgame-solve/) |
+| Opening book | Keeps opening moves studied beforehand | [Opening book](/en/notes/opening-book/) |
+| Clock | How much to spend on a move, and where to start solving | [Spending the clock](/en/notes/time-control/) |
+| Parallelism | Shares the search among threads | [Parallel search](/en/notes/parallel-search/) |
+| Pondering | Reads ahead while the opponent thinks | [Pondering](/en/notes/pondering/) |
+| Training | Sets the evaluation function's weights from position data | [Training the evaluation function](/en/notes/training/) |
+
+## Two ways to ask
+
+There are two ways to ask the engine for a move. Both use the same parts.
+
+| Way | What it sets | Midgame | Endgame |
+| --- | --- | --- | --- |
+| Level | Search depth and the empties the solve starts at (depth 12 and 18 empties by default) | Iterative deepening to that depth | Solves from that many empties |
+| Clock | Only the time left | Deepens two plies at a time and stops when the time is up | The solve is reached when the same search gets to the end of the game |
+
+On a clock, the depth and the solve's start both follow **from the clock and the disc count**
+([Spending the clock](/en/notes/time-control/)).
+
+## Guidelines for building one
+
+Build in an order where each part checks the next.
+
+1. **Rules and move generation.** Do not go on until perft matches the known values
+2. **Minimax that reads to the end of the game.** On positions with few empties, every later search must
+   give its values
+3. **Alpha-beta and move ordering.** Values stay those of step 2; only the node count goes down
+4. **The evaluation function.** Start from disc count and mobility, then move to patterns
+5. **Transposition table, exact solve, book and clock.** Each makes steps 2–4 faster without changing their
+   values, or decides where each is used
+
+## Related
+
+- [Search basics](/en/notes/search-basics/) — from minimax to alpha-beta and iterative deepening
+- [Evaluation basics](/en/notes/eval-basics/) — disc count, mobility, stages and patterns
+- [Getting the rules right](/en/notes/rules/) — passes and the end of the game, checked with perft

@@ -1,0 +1,122 @@
+---
+title: Evaluation basics
+summary: The groundwork of the evaluation function that scores positions at the tips of the search. What it predicts, how well disc count and mobility predict it, why the weights are split by move number, and the step to patterns, with errors measured on held-out positions.
+date: 2026-12-04
+tags: [eval]
+---
+
+import { FigBars } from '../../../components/notes/FigBars';
+import { FigLines } from '../../../components/notes/FigAxis';
+import { FigMasks } from '../../../components/notes/FigBoard';
+
+The search stops at the tips of its tree (the leaves) and relies on **the evaluation function's prediction**
+from there on. How accurate it is decides directly how good the moves are at a given depth.
+
+## What it predicts
+
+KUROOBI's evaluation function returns **a prediction of the final disc difference from the side to move's
+point of view** (in discs). It is on the same scale as the exact solve, so the midgame search and the solve
+compare values directly.
+
+- **It faces the side to move.** Not one formula for Black and another for White, but "the mover's discs"
+  and "the opponent's discs"
+- **The scale is the final disc difference.** A win probability would need converting every time it meets
+  a solved value
+
+## Measurement conditions
+
+560,000 held-out positions, split in two: one half sets the weights (least squares), the other measures the
+error (RMSE, in discs). The true value is the exact solve at 22 empties or fewer, and KUROOBI's search value
+(mostly depth 24) at 23 or more. Above 22 empties, the truth is a search that itself used KUROOBI's
+evaluation, which favours the NNUE somewhat.
+
+## Disc count works backwards in the opening
+
+<FigLines
+  caption="Weight per disc of disc difference, predicting the final disc difference from it alone (fitted per move number)"
+  series={[{ name: 'Weight of the disc difference', points: [[7, -2.07], [8, -2.17], [9, -1.92], [10, -2.06], [11, -1.85], [12, -1.91], [13, -1.75], [14, -1.77], [15, -1.6], [16, -1.56], [17, -1.46], [18, -1.4], [19, -1.29], [20, -1.23], [21, -1.16], [22, -1.05], [23, -0.99], [24, -0.87], [25, -0.88], [26, -0.71], [27, -0.73], [28, -0.6], [29, -0.62], [30, -0.53], [31, -0.55], [32, -0.43], [33, -0.47], [34, -0.38], [35, -0.4], [36, -0.32], [37, -0.31], [38, -0.23], [39, -0.23], [40, -0.16], [41, -0.18], [42, -0.1], [43, -0.11], [44, -0.04], [45, -0.05], [46, 0.01], [47, 0], [48, 0.05], [49, 0.06], [50, 0.1], [51, 0.12], [52, 0.15], [53, 0.19], [54, 0.24], [55, 0.31], [56, 0.4], [57, 0.56], [58, 0.76], [59, 0.95]] }]}
+  xTicks={[10, 20, 30, 40, 50, 60]}
+  ticks={[-2, -1, 0, 1]}
+  xLabel="Move number"
+  yLabel="Weight"
+  dots={false}
+/>
+
+**In the opening and the midgame, more discs mean a worse final result.** More discs give the opponent more
+places to play and you fewer. Disc count only counts as itself from around move 47, and its weight nears 1
+as the game ends. To predict the final result, the current disc difference helps less the earlier it is.
+
+## Mobility
+
+**The mobility difference** (your legal moves − the opponent's) pulls the right way at every move number.
+Its weight stays near 1.5 discs per move from the opening through the midgame.
+
+## Weights by move number
+
+The same feature works differently as the game goes on; disc difference above even changes sign. So the
+weights are kept **per move number** (stages). KUROOBI has 61 stages, one per move from 0 to 60.
+
+<FigBars
+  caption="Error on held-out positions (RMSE in discs, lower is better). The four features: disc difference, mobility difference, corner difference, and the difference in empties next to the opponent's discs"
+  rows={[
+    ['No prediction (the mean)', 11.76],
+    ['Disc difference (per stage)', 10.94],
+    ['Mobility difference (per stage)', 10.45],
+    ['Four features (one set for all stages)', 9.77],
+    ['Four features (per stage)', 7.76],
+    ['NNUE (KUROOBI)', 3.08],
+  ]}
+  digits={2}
+  unit=" discs"
+/>
+
+| Method | Opening (moves 2–22) | Midgame (23–32) | Late midgame (33–49) | Endgame (50–59) |
+| --- | ---: | ---: | ---: | ---: |
+| No prediction | 11.31 | 11.45 | 11.87 | 12.57 |
+| Four features (one set for all stages) | 8.81 | 9.15 | 9.83 | 11.55 |
+| Four features (per stage) | 7.47 | 7.17 | 8.21 | 7.99 |
+| NNUE (KUROOBI) | 2.13 | 2.75 | 3.80 | 3.29 |
+
+**Splitting by stage alone takes the same four features from 9.77 to 7.76 discs.** The gap is widest in the
+endgame: one set of weights for every stage cannot show how disc count works there.
+
+## Patterns
+
+Instead of picking features by hand, **every arrangement of the discs on part of the board** (an edge, a
+corner, a diagonal) becomes a feature. An 8-square pattern has 3⁸ = 6,561 arrangements, each square empty,
+yours or the opponent's, and a table holds a value for each.
+
+<FigMasks
+  caption="Example patterns (KUROOBI uses 9 shapes, 32 counting orientations)"
+  keys={['One orientation', 'The other orientations']}
+  masks={[
+    ['Edge', '8 squares × 4', '222222221......11......11......11......11......11......111111111'],
+    ['Corner 3×3', '9 squares × 4', '222..111222..111222..111................111..111111..111111..111'],
+    ['Main diagonal', '8 squares × 2', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
+  ]}
+/>
+
+| Method | What it does | Table |
+| --- | --- | --- |
+| Linear pattern evaluation | Looks up a table per pattern and adds the values; the tables are per stage | One number per arrangement |
+| NNUE | Looks up the tables by the same indices and reads the rows with a small neural network | A row of numbers per arrangement |
+
+The tables learn **the good and bad shapes straight from data**, such as how an edge settles once a corner
+is taken. KUROOBI looks up tables the same way linear pattern evaluation does and reads them with an
+[NNUE](/en/notes/nnue/). How the weights are set is in [Training the evaluation function](/en/notes/training/).
+
+## Guidelines for building one
+
+- **Predict the final disc difference, in discs, from the side to move**
+- **Start from the mobility difference and corners.** Disc difference works backwards in the opening
+- **Split the weights by move number.** The same features lose much of their error
+- **Set the weights from position data, not by hand.** The truth is the game's result or a deep search's value
+- **Use the error to choose how to set the weights, and games to judge strength.** Lower error does not
+  always mean a stronger engine
+
+## Related
+
+- [A Reversi engine at a glance](/en/notes/engine-overview/)
+- [NNUE](/en/notes/nnue/) — reading the pattern tables with a small network
+- [Training the evaluation function](/en/notes/training/) — setting the weights from position data
+- [Using properties unique to Reversi](/en/notes/reversi-properties/) — mobility, stable discs and parity
