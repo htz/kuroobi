@@ -9,14 +9,22 @@ elsewhere the single-threaded one.
 
 ```sh
 npm ci
-scripts/engine.sh   # builds both kuroobi_ai.wasm; puts them and model/*.bin in public/engine/
+scripts/engine.sh   # builds both kuroobi_ai.wasm; puts them and model/ in public/engine/
 npm run dev
 ```
 
-The model the site serves is two files kept in git, both `nnue_to_web`'s output: `model/eval.bin`, the network
+The model the site serves is three files kept in git. Two are `nnue_to_web`'s output: `model/eval.bin`, the network
 (`cargo run -p train --release --features nnue-web --bin nnue_to_web IN.bin OUT.bin`), and `model/endgame.bin`,
 the far smaller network that orders the solve at 20 empties and below, trained apart
 (`cargo run -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web -- --order IN.bin OUT.bin`).
+The third, `model/book.bin`, is the book, packed for the web from Akira Hasegawa's Egaroucid book (`book.egbk3`):
+every position up to move 14, and past it, up to move 34, those at least 1024 of the book's lines run through. The
+engine plays from it with the app's own variety.
+
+```sh
+cargo build -p train --release --bin book_to_web
+target/release/book_to_web book.egbk3 web/model/book.bin 14 1024
+```
 `public/engine/` is generated and stays out of git.
 
 `endgame.bin` is trained on positions of 14-22 empties only (stages 38-46), starting from `model/eval.bin`'s
@@ -47,7 +55,7 @@ deploys from `main`, and only from there, the site and the model each only when 
 
 - `deploy-site.yml` (pages, scripts, the wasm; `web/` other than `model/`, `crates/web`, the engine's `src/`)
   builds the site and uploads it.
-- `deploy-model.yml` (`model/`) uploads `eval.bin` and `endgame.bin` and points `engine/model.json` at them.
+- `deploy-model.yml` (`model/`) uploads `eval.bin`, `endgame.bin` and `book.bin` and points `engine/model.json` at them.
 
 Both assume a role through GitHub's OIDC and read the repository variables `AWS_REGION`,
 `AWS_DEPLOY_ROLE_ARN`, `KUROOBI_WEB_BUCKET` and `KUROOBI_WEB_DISTRIBUTION_ID`.
@@ -57,10 +65,10 @@ for the threaded engine (`npm run dev` and `npm run preview` send them; the dist
 them the page is not isolated and the engine runs on one thread.
 
 The wasm and the model are named by their hash (`engine/kuroobi_ai-<hash>.wasm`,
-`engine/kuroobi_ai-mt-<hash>.wasm`, `engine/eval-<hash>.bin`, `engine/endgame-<hash>.bin`)
+`engine/kuroobi_ai-mt-<hash>.wasm`, `engine/eval-<hash>.bin`, `engine/endgame-<hash>.bin`, `engine/book-<hash>.bin`)
 and cached for a year. The site names its wasm at build time; the model it finds at run time in
-`engine/model.json`, which is never cached and also gives the two files' sizes (and what each downloads as, for
+`engine/model.json`, which is never cached and also gives the files' sizes (and what each downloads as, for
 the notes' live figures), so a new model needs no new
-site. Both go up brotli-compressed, since CloudFront compresses only files up to 10 MB. Pages are checked
+site. All of them go up brotli-compressed, since CloudFront compresses only files up to 10 MB. Pages are checked
 again on every visit. The distribution must serve `dir/index.html` for `dir/` and `/404.html` for missing
 paths.

@@ -33,13 +33,13 @@ export class KuroobiAI {
   /**
    * @param {string | URL | ArrayBuffer | Uint8Array} wasmUrl where kuroobi_ai.wasm is, or its bytes
    * @param {ArrayBuffer | Uint8Array} modelBytes a web model, eval.bin (nnue_to_web's output)
-   * @param {{ threads?: number, spawnWorker?: () => Worker, orderBytes?: ArrayBuffer | Uint8Array }} [options]
+   * @param {{ threads?: number, spawnWorker?: () => Worker, orderBytes?: ArrayBuffer | Uint8Array, bookBytes?: ArrayBuffer | Uint8Array }} [options]
    *   `orderBytes`, endgame.bin (`nnue_to_web --order`'s output), orders the solve's last plies; without it the model
-   *   orders the whole solve. `spawnWorker`, which starts a pool worker (kuroobi_ai_thread.js), takes the
+   *   orders the whole solve. `bookBytes`, the web's book (book.bin, `book_to_web`'s output), is played and valued from as the app does. `spawnWorker`, which starts a pool worker (kuroobi_ai_thread.js), takes the
    *   wasm32-wasip1-threads build: it needs shared memory (a cross-origin isolated page) and searches on `threads`
    *   threads
    */
-  static async load(wasmUrl, modelBytes, { threads = 1, spawnWorker, orderBytes } = {}) {
+  static async load(wasmUrl, modelBytes, { threads = 1, spawnWorker, orderBytes, bookBytes } = {}) {
     const x = spawnWorker ? await KuroobiAI.instantiateThreaded(wasmUrl, threads, spawnWorker) : await KuroobiAI.instantiate(wasmUrl);
     const copy = (b) => {
       const bytes = b instanceof Uint8Array ? b : new Uint8Array(b ?? 0);
@@ -53,6 +53,12 @@ export class KuroobiAI {
     x.dealloc(ptr, len);
     x.dealloc(orderPtr, orderLen);
     if (failed) throw new Error('kuroobi_ai: not a web model for this build');
+    if (bookBytes) {
+      const [bookPtr, bookLen] = copy(bookBytes);
+      const unread = x.load_book(bookPtr, bookLen);
+      x.dealloc(bookPtr, bookLen);
+      if (unread) throw new Error('kuroobi_ai: not a web book (book_to_web)');
+    }
     return new KuroobiAI(x);
   }
 
@@ -94,6 +100,11 @@ export class KuroobiAI {
     this.x = exports;
   }
 
+  /** Whether moves are played from the book (as at the start) or always searched. */
+  useBook(on) {
+    this.x.set_use_book(on ? 1 : 0);
+  }
+
   newGame() {
     this.x.new_game();
   }
@@ -117,6 +128,7 @@ export class KuroobiAI {
       depth: this.x.last_depth(),
       exact: this.x.last_exact() !== 0,
       selective: confidence(this.x.last_selective()),
+      book: this.x.last_book() !== 0,
       nodes: this.x.last_nodes(),
       budget: this.x.last_budget_ms(),
     };
@@ -131,11 +143,12 @@ export class KuroobiAI {
       depth: this.x.last_depth(),
       exact: this.x.last_exact() !== 0,
       selective: confidence(this.x.last_selective()),
+      book: this.x.last_book() !== 0,
       nodes: this.x.last_nodes(),
     };
   }
 
-  /** The position's value for the mover: solved from `solveEmpties` squares left, selectively just above that at the deeper levels, else a `depth`-deep search. */
+  /** The position's value for the mover: the book's while it has the position, solved from `solveEmpties` squares left, selectively just above that at the deeper levels, else a `depth`-deep search. */
   evaluate(depth, solveEmpties) {
     const score = this.x.evaluate(depth >>> 0, solveEmpties >>> 0);
     return {
@@ -143,12 +156,23 @@ export class KuroobiAI {
       exact: this.x.last_exact() !== 0,
       depth: this.x.last_depth(),
       selective: confidence(this.x.last_selective()),
+      book: this.x.last_book() !== 0,
     };
   }
 
   /** Every legal move valued at `depth` (one more when the game's search ends at the other parity), best first. */
   analyze(depth) {
     const n = this.x.analyze(depth >>> 0);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      out.push({ move: this.x.analysis_move(i), score: this.x.analysis_score(i) });
+    }
+    return out;
+  }
+
+  /** The moves the book holds for the position, valued as the book has them, best first; none outside the book. */
+  bookMoves() {
+    const n = this.x.book_moves();
     const out = [];
     for (let i = 0; i < n; i++) {
       out.push({ move: this.x.analysis_move(i), score: this.x.analysis_score(i) });

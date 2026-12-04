@@ -29,7 +29,8 @@ type Setup = { you: Side; level: Levels };
  * play, or Play from this position in study), or a change to the game in progress (its colour and strength).
  */
 type Cover = { kind: 'new' } | { kind: 'from'; start: Position; moves: number[] } | { kind: 'change' };
-type Hints = { at: number; depth: number; moves: Valued[] };
+/** `book`: the moves and values are the book's, as the position is in it; nothing is searched then. */
+type Hints = { at: number; depth: number; moves: Valued[]; book?: boolean };
 
 const OPENING: Position = { cells: START.slice(), turn: 1 };
 
@@ -170,7 +171,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
         if (g !== gen.current) return;
         setThinkingSince(null);
         if (c.move < 0) return;
-        setReads((r) => { const x = r.slice(0, ply); x[ply] = { score: c.score, depth: c.depth, exact: c.exact, selective: c.selective || undefined, ms: c.ms, nodes: c.nodes }; return x; });
+        setReads((r) => { const x = r.slice(0, ply); x[ply] = { score: c.score, depth: c.depth, exact: c.exact, selective: c.selective || undefined, book: c.book || undefined, ms: c.ms, nodes: c.nodes }; return x; });
         setMoves((ms) => [...ms, c.move]);
         setSettling(true);
         setTimeout(() => { if (g === gen.current) setSettling(false); }, SETTLE_MS);
@@ -185,6 +186,13 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
       void (async () => {
         const full = empties(pos) - 1;
         hintsBusy.current = true;
+        const inBook = await engine.book(pos.cells, pos.turn);
+        if (g !== hgen.current) return;
+        if (inBook.length) {
+          setHints({ at, depth: 0, moves: inBook, book: true });
+          hintsBusy.current = false;
+          return;
+        }
         // As the engine's analyze_deepening (first_hint_depth, next_hint_depth): two plies a pass, ending at the
         // parity the game's search ends at, then the solve once it is within five more.
         let d = (64 - empties(pos)) % 2 === 0 ? 1 : 2;
@@ -307,7 +315,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
       } else {
         const v = await engine.evaluate(p.cells, p.turn, level);
         if (g !== wgen.current) return;
-        out[n] = { value: (p.turn === 1 ? 1 : -1) * v.score, exact: v.exact, depth: v.depth, selective: v.selective || undefined };
+        out[n] = { value: (p.turn === 1 ? 1 : -1) * v.score, exact: v.exact, depth: v.depth, selective: v.selective || undefined, book: v.book || undefined };
       }
       done++;
       setGraph(out.slice());
@@ -395,10 +403,10 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     ...(changeable ? [{ label: L('change'), onSelect: openChange }] : []),
   ];
   const shown = !pending && hints?.at === vAt && (mode === 'study' || hintsOn) ? hints : null;
-  const exact = !!shown && empties(vPos) - 1 <= shown.depth;
-  const readNote = shown ? (exact ? L('solved') : L('depth', { n: shown.depth })) : '';
+  const exact = !!shown && !shown.book && empties(vPos) - 1 <= shown.depth;
+  const readNote = shown ? (shown.book ? L('bookRead') : exact ? L('solved') : L('depth', { n: shown.depth })) : '';
   const boardEvals: Record<number, EvalInfo> = Object.fromEntries(
-    (shown?.moves ?? []).map((m, i) => [m.move, { score: m.score, best: i === 0, src: exact ? 'solve' as const : undefined }]),
+    (shown?.moves ?? []).map((m, i) => [m.move, { score: m.score, best: i === 0, src: shown?.book ? 'book' as const : exact ? 'solve' as const : undefined }]),
   );
 
   // Each move's value after it from Black's view, and what it cost the side that played it (2 discs or more).
@@ -411,7 +419,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     const after = graph[i + 1];
     return {
       n: i + 1, move: squareName(m), color: mover === 1 ? 'b' : 'w', score: value, loss: drop >= 2 ? drop : undefined,
-      depth: after && !after.exact ? after.depth : undefined, solved: after?.exact, selective: after?.selective, read,
+      depth: after && !after.exact ? after.depth : undefined, solved: after?.exact, selective: after?.selective, book: after?.book, read,
     };
   });
   const blunder = rows.reduce<{ at: number; loss: number } | undefined>(
@@ -522,7 +530,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
               </BoardCover>
             )}
           </div>
-          {shown && <div className="pa-o-legend"><EvalLegend lang={lang} /></div>}
+          {shown && <div className="pa-o-legend"><EvalLegend lang={lang} book={shown.book} /></div>}
 
           {gameButtons && (
             <div className="pa-o-act">
