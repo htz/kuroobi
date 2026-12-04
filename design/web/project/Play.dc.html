@@ -185,7 +185,7 @@ class Component extends DCLogic {
         begin: '対局を始める', newGame: '新しい対局', undo: '待った', candidates: 'この局面の候補手', analysisDepth: '分析の強さ', analyzingShort: '分析中', stop: '止める',
         analyzeAll: '棋譜を分析', kifu: '棋譜', setupTitle: '対局の準備', youWin: 'あなたの勝ち', kuroobiWin: 'KUROOBI の勝ち', blackWin: '黒の勝ち', whiteWin: '白の勝ち', draw: '引き分け', black: '黒', white: '白', you: 'あなた', thinking: '考えています', yourTurn: 'あなたの番',
         toMove: (s) => s + '番', waiting: '評価関数の読み込み待ち', reading: '読んでいます', afterAnalysis: '分析が終わってから読みます', noMoves: '打てる手がありません',
-        over: (b, w) => '終局 · 黒 ' + b + ' – ' + w + ' 白', last: (v, how) => '評価値 ' + v + ' · ' + how, depth: (n) => '深さ ' + n, solved: '読切',
+        over: (b, w) => '終局 · 黒 ' + b + ' – ' + w + ' 白', last: (v, how) => '評価値 ' + v + ' · ' + how, depth: (n) => '深さ ' + n, solved: '読切', bookRead: '定石',
         candidatesAt: (how) => '候補の評価値 · ' + how, seconds: (x) => x + ' 秒',
         related: 'このページの技術情報', noteTitle: '[記事のタイトル]', appSoon: 'デスクトップアプリ (準備中)',
         linkCopied: 'リンクをコピーしました', kifuCopied: '棋譜をコピーしました',
@@ -201,7 +201,7 @@ class Component extends DCLogic {
         begin: 'Start the game', newGame: 'New game', undo: 'Take back', candidates: 'Moves in this position', analysisDepth: 'Analysis strength', analyzingShort: 'Analyzing', stop: 'Stop',
         analyzeAll: 'Analyze the game', kifu: 'Record', setupTitle: 'Set up a game', youWin: 'You win', kuroobiWin: 'KUROOBI wins', blackWin: 'Black wins', whiteWin: 'White wins', draw: 'Draw', black: 'Black', white: 'White', you: 'You', thinking: 'Thinking', yourTurn: 'Your move',
         toMove: (s) => s + ' to move', waiting: 'Waiting for the evaluation', reading: 'Reading', afterAnalysis: 'Read once the analysis is done', noMoves: 'No move to play',
-        over: (b, w) => 'Game over · Black ' + b + ' – ' + w + ' White', last: (v, how) => 'Eval ' + v + ' · ' + how, depth: (n) => 'depth ' + n, solved: 'solved',
+        over: (b, w) => 'Game over · Black ' + b + ' – ' + w + ' White', last: (v, how) => 'Eval ' + v + ' · ' + how, depth: (n) => 'depth ' + n, solved: 'solved', bookRead: 'book',
         candidatesAt: (how) => 'Move evals · ' + how, seconds: (x) => x + ' s',
         related: 'Notes on this page', noteTitle: '[Note title]', appSoon: 'Desktop app (coming soon)',
         linkCopied: 'Link copied', kifuCopied: 'Record copied',
@@ -289,9 +289,11 @@ class Component extends DCLogic {
     // Study reads the position only once it is ready, not while the whole record is analyzed, and has nothing to read at the end
     const candsShown = study && ready && !analyzing && !over && state !== 'fresh' && (!endgame || !scrub);
     const evalsShown = candsShown || (state === 'yours' && !study && (this.props.evals ?? false));
-    // The opening book's values on the board, for when the web reads them from the book (it does not yet)
-    const book = study && (this.props.book ?? false);
-    const readHow = endgame && study ? t.solved : t.depth(6);
+    // The book's values where it has the position: the board's evals, the analysis's first positions (study) and KUROOBI's
+    // opening moves (play)
+    const book = this.props.book ?? false;
+    const BOOK_PLIES = 10;
+    const readHow = book ? t.bookRead : endgame && study ? t.solved : t.depth(6);
     const boardEvals = evalsShown ? Object.fromEntries(read.map(([s, v], i) => [sqOf(s), { score: v, best: i === 0, src: book ? 'book' : endgame && study ? 'solve' : undefined }])) : {};
     // Its whole-game analysis at Lv5, from the last move back: Black's view of each position. Nothing until it is asked for.
     const values = [0.48, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11, 4.94, 4.94, 7.65, 1.18, 1.18];
@@ -304,20 +306,21 @@ class Component extends DCLogic {
       const poly = k * (0.254829592 + k * (-0.284496736 + k * (1.421413741 + k * (-1.453152027 + k * 1.061405429))));
       return Math.round((1 - poly * Math.exp(-x * x)) * 100); };
     const graph = endgame && study ? END.map((p) => ({ value: p.v, exact: !!p.x, depth: p.d, selective: pct(p.t) }))
-      : analyzed ? values.map((v, i) => (i >= values.length - done ? { value: v } : undefined)) : [];
+      : analyzed ? values.map((v, i) => (i >= values.length - done ? { value: v, book: (book && i <= BOOK_PLIES) || undefined } : undefined)) : [];
     const kifu = moves.map((m, i) => {
       const value = graph[i + 1] ? graph[i + 1].value : undefined;
       const prev = graph[i] ? graph[i].value : undefined;
       const drop = value === undefined || prev === undefined ? 0 : m.side === 1 ? prev - value : value - prev;
       // What KUROOBI (White, Lv7) read for each move it played: value, depth, and the work it took
       // KUROOBI's reply from 21 empties (move 40) is the engine's own: a selective solve at t 0.6, 227 ms, 2.51M positions
-      const read = !study && !from && m.side === 2 ? (endgame && i === 39 ? { score: -31, depth: 21, exact: false, selective: pct(0.6), ms: 227, nodes: 2510445 }
+      const read = !study && !from && m.side === 2 ? (book && !endgame ? { score: [0.1, -0.5, 0.7, -0.1][(i >> 1) % 4], depth: 0, exact: false, book: true, ms: 2, nodes: 0 }
+        : endgame && i === 39 ? { score: -31, depth: 21, exact: false, selective: pct(0.6), ms: 227, nodes: 2510445 }
         : { score: [0.4, -1.2, 0.8, 1.6, -0.3, 2.1, 1.1, 0.6][(i >> 1) % 8], depth: endgame ? 14 : 12, exact: false, ms: 380 + ((i * 137) % 900), nodes: 210000 + ((i * 7919) % 400000) }) : undefined;
       const after = graph[i + 1];
       // The analysis reads each position to its depth (Lv7's 12; the graph stops at 14), solving none this early in a game
       return { n: i + 1, move: m.mv, color: m.side === 1 ? 'b' : 'w', score: value, loss: drop >= 2 ? drop : undefined,
         depth: value === undefined ? undefined : after && after.depth !== undefined ? after.depth : 12,
-        solved: after ? after.exact : undefined, selective: after ? after.selective : undefined, read };
+        solved: after ? after.exact : undefined, selective: after ? after.selective : undefined, book: after ? after.book : undefined, read };
     });
     const worst = kifu.reduce((b, k) => (k.loss && (!b || k.loss > b.loss) ? { at: k.n, loss: k.loss } : b), undefined);
     const cb = c.filter((x) => x === 1).length, cw = c.filter((x) => x === 2).length;

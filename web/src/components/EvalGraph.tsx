@@ -3,8 +3,11 @@
 import React from 'react';
 import { t, type Lang } from '../i18n';
 
-/** `selective` is the confidence (%) of a selective endgame solve; it is drawn as a ring between a solve and a search. */
-export type GraphPoint = { value: number; exact?: boolean; depth?: number; selective?: number };
+/**
+ * `selective` is the confidence (%) of a selective endgame solve; it is drawn as a ring between a solve and a search.
+ * `book` is a value taken from the book.
+ */
+export type GraphPoint = { value: number; exact?: boolean; depth?: number; selective?: number; book?: boolean };
 
 const TEXT = 13;
 const HEIGHT = 220;
@@ -104,6 +107,8 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
   const bRight = blunder ? bx > W - R - 140 : false;
   const bVal = blunder ? points[blunder.at]?.value : undefined;
   const bHigh = bVal !== undefined && bVal > 0;
+  // A losing move near the start would write over the side's name in that corner: it goes a line further in.
+  const bShift = bx < L + 110 ? 20 : 0;
 
   // Off the plot a hover reads nothing, while a drag that has left it holds to the nearest end.
   const plyAt = (e: React.PointerEvent<SVGSVGElement>, held = false) => {
@@ -161,6 +166,7 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
         font: 'var(--t-meta) var(--ff-web)', color: 'var(--sub)',
       }}>
         <span style={{ fontWeight: 700, color: 'var(--text)', fontSize: 'var(--t-small)' }}>{G('title')}</span>
+        <Legend tone="gold">{G('srcBook')}</Legend>
         <Legend tone="text">{G('srcSolve')}</Legend>
         <Legend tone="ring">{G('srcSelective')}</Legend>
         <Legend tone="accent">{G('srcSearch')}</Legend>
@@ -169,7 +175,7 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
           {hover !== null && drawn && <>
             {shownMove ? G('plyMove', { n: hover, move: shownMove }) : G('ply', { n: hover })}
             {' '}<b style={{ fontWeight: 700 }}>{shown ? whole(shown.value) : '—'}</b>
-            {shown && <span style={{ color: 'var(--sub)' }}>{' '}{shown.exact ? G('srcSolve') : shown.selective ? G('srcSelectiveAt', { p: shown.selective }) : G('srcSearch')}</span>}
+            {shown && <span style={{ color: shown.book ? 'var(--gold)' : 'var(--sub)' }}>{' '}{shown.book ? G('srcBook') : shown.exact ? G('srcSolve') : shown.selective ? G('srcSelectiveAt', { p: shown.selective }) : G('srcSearch')}</span>}
           </>}
         </span>
       </div>
@@ -213,7 +219,7 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
 
           {blunder && <>
             <line x1={bx} y1={T} x2={bx} y2={H - B} stroke="var(--bad)" strokeWidth={1.5} />
-            <text x={bRight ? bx - 8 : bx + 8} y={bHigh ? H - B - 8 : T + 14}
+            <text x={bRight ? bx - 8 : bx + 8} y={bHigh ? H - B - 8 - bShift : T + 14 + bShift}
                   textAnchor={bRight ? 'end' : 'start'} fill="var(--bad)" fontSize={TEXT}>
               {G('blunder', { n: blunder.at, loss: Math.round(blunder.loss) })}
             </text>
@@ -222,12 +228,19 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
             <line x1={x(cursor)} y1={T} x2={x(cursor)} y2={H - B} stroke="var(--accent-dim)" strokeWidth={1} strokeDasharray="3 3" />
           )}
 
+          {/* Which side is up, inside the plot so it shows at any width; a ground-coloured edge keeps a line drawn
+              across it (a losing move near the start) from striking it through, and the points stay over it. */}
+          <g fill="var(--sub)" fontSize={TEXT} stroke="var(--bg)" strokeWidth={4} strokeLinejoin="round" paintOrder="stroke">
+            <text x={L + 8} y={T + 4} dominantBaseline="hanging">{G('blackAheadIn')}</text>
+            <text x={L + 8} y={H - B - 6}>{G('whiteAheadIn')}</text>
+          </g>
+
           {points.map((p, n) => p && (
-            p.selective && !p.exact
+            p.selective && !p.exact && !p.book
               ? <circle key={n} cx={x(n)} cy={y(clamp(p.value))} r={n === hover ? dot(5.5, 3.5) : dot(4, 2.25)}
                         fill="var(--bg)" stroke="var(--text)" strokeWidth={dot(2, 1.25)} />
-              : <circle key={n} cx={x(n)} cy={y(clamp(p.value))} r={n === hover ? dot(6, 4) : p.exact ? dot(4.5, 2.25) : dot(3.5, 1.75)}
-                        fill={p.exact ? 'var(--text)' : 'var(--accent)'} stroke="var(--bg)" strokeWidth={dot(1, 0.5)} />
+              : <circle key={n} cx={x(n)} cy={y(clamp(p.value))} r={n === hover ? dot(6, 4) : p.exact || p.book ? dot(4.5, 2.25) : dot(3.5, 1.75)}
+                        fill={p.book ? 'var(--gold)' : p.exact ? 'var(--text)' : 'var(--accent)'} stroke="var(--bg)" strokeWidth={dot(1, 0.5)} />
           ))}
           {hover !== null && drawn && (
             <line x1={x(hover)} y1={T} x2={x(hover)} y2={H - B} stroke="var(--sub)" strokeWidth={1} />
@@ -247,7 +260,7 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
   );
 }
 
-function Legend({ tone, children }: { tone: 'text' | 'accent' | 'ring'; children: React.ReactNode }) {
+function Legend({ tone, children }: { tone: 'text' | 'accent' | 'gold' | 'ring'; children: React.ReactNode }) {
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <span style={{

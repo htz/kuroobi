@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds kuroobi_ai.wasm, single-threaded and threaded (wasm32-wasip1-threads, for a cross-origin isolated page),
 # into public/engine/ under their hashes (the names the site asks for) and, unless --wasm,
-# stages web/model/eval.bin and endgame.bin there as the deployed model is laid out, for `npm run dev` and `npm run preview`.
+# stages web/model/eval.bin, endgame.bin and book.bin there as the deployed model is laid out, for `npm run dev` and `npm run preview`.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=$here/public/engine
@@ -30,4 +30,5 @@ stage() {
 }
 net=$(stage eval)
 order=$(stage endgame)
-printf '{%s,"order":{%s}}\n' "$net" "$order" > "$out/model.json"
+book=$(stage book)
+printf '{%s,"order":{%s},"book":{%s}}\n' "$net" "$order" "$book" > "$out/model.json"

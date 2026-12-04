@@ -460,6 +460,12 @@ impl Engine {
         self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
     }
 
+    /// Plays from `book` in place of the file the config names, as a page that downloaded it does.
+    pub fn set_book(&mut self, book: Book) {
+        self.book_base = Some(book).filter(|b| !b.is_empty());
+        self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
+    }
+
     pub fn hint_move(&mut self, board: &Board, pos: Position) {
         let h = crate::zobrist::board_hash(board.player_bb(), board.opponent_bb());
         self.search.tt.seed_move(h, pos.index());

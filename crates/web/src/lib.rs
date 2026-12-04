@@ -4,13 +4,14 @@
 //! names squares 0..=63 as the engine does, and reads results back one getter at a time.
 //! One engine lives per instance, on the thread that loaded the model; built for
 //! wasm32-wasip1-threads it searches on `threads` threads the page lends it as workers. It is the
-//! app's [`Engine`], with no book: a level, a clock and the study's values are read exactly as there.
+//! app's [`Engine`]: a level, a clock, the book and the study's values are read exactly as there.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
 use kuroobi::board::Board;
+use kuroobi::book::Book;
 use kuroobi::color::Color;
 use kuroobi::engine::{Engine, EngineAssets, EngineConfig, MoveEval};
 use kuroobi::nnue::Nnue;
@@ -84,7 +85,6 @@ pub unsafe extern "C" fn load_model(
         threads: threads.max(1) as usize,
         midgame_hash_bits: MIDGAME_TABLE_BITS,
         solver_hash_bits: SOLVER_TABLE_BITS,
-        use_book: false,
         ..EngineConfig::default()
     };
     let nn = Arc::new(nn);
@@ -109,6 +109,28 @@ pub unsafe extern "C" fn load_model(
     };
     AI.with(|slot| *slot.borrow_mut() = Some(ai));
     0
+}
+
+/// Reads the web's packed book (`book.bin`, `book_to_web`'s output); 0 when it worked. Until then nothing is played
+/// or valued from a book.
+///
+/// # Safety
+/// `ptr` must point at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn load_book(ptr: *const u8, len: usize) -> i32 {
+    let Ok(book) = Book::read_web(std::slice::from_raw_parts(ptr, len)) else {
+        return 1;
+    };
+    with_ai(1, |ai| {
+        ai.engine.set_book(book);
+        0
+    })
+}
+
+/// Whether moves are played from the book (1, as at the start) or always searched (0).
+#[no_mangle]
+pub extern "C" fn set_use_book(on: u32) {
+    with_ai((), |ai| ai.engine.set_use_book(on != 0));
 }
 
 /// Forgets what earlier games left in the tables.
@@ -165,13 +187,21 @@ pub extern "C" fn choose_level(depth: u32, solve_empties: u32) -> i32 {
     })
 }
 
-/// For study's graph, as the app values a position: solved once `solve_empties` or fewer squares are left,
-/// selectively just above that at the deeper levels, else a `depth`-deep search. In discs for the mover; read [`last_exact`] and [`last_depth`] after it.
+/// For study's graph, as the app values a position: from the book while it has the position, solved once `solve_empties` or fewer squares are left,
+/// selectively just above that at the deeper levels, else a `depth`-deep search. In discs for the mover; read [`last_exact`], [`last_depth`] and [`last_book`] after it.
 #[no_mangle]
 pub extern "C" fn evaluate(depth: u32, solve_empties: u32) -> f32 {
     with_ai(0.0, |ai| {
         ai.engine.set_levels(depth, solve_empties.min(64) as u8);
-        ai.run(|e, b| e.eval_position(b, depth.max(1))).value
+        ai.run(|e, b| match e.book_base_value(b) {
+            Some(value) => MoveEval {
+                value,
+                from_book: true,
+                ..Default::default()
+            },
+            None => e.eval_position(b, depth.max(1)),
+        })
+        .value
     })
 }
 
@@ -195,6 +225,26 @@ pub extern "C" fn analyze(depth: u32) -> u32 {
             });
         ai.nodes = ai.engine.nodes() - before;
         ai.analysis = out;
+        ai.analysis.len() as u32
+    })
+}
+
+/// For the board's evals, as the app's book has them: the moves the book holds for the position and their values, best
+/// first, read as [`analyze`]'s are; 0 when the book does not have the position.
+#[no_mangle]
+pub extern "C" fn book_moves() -> u32 {
+    with_ai(0, |ai| {
+        let board = ai.board;
+        ai.analysis = ai
+            .engine
+            .book_node(&board)
+            .map(|(moves, _)| {
+                moves
+                    .iter()
+                    .map(|(p, v, _)| (p.index() as i32, *v))
+                    .collect()
+            })
+            .unwrap_or_default();
         ai.analysis.len() as u32
     })
 }
@@ -243,6 +293,12 @@ pub extern "C" fn last_exact() -> u32 {
     with_ai(0, |ai| u32::from(ai.last.exact))
 }
 
+/// 1 when the last move or value came from the book.
+#[no_mangle]
+pub extern "C" fn last_book() -> u32 {
+    with_ai(0, |ai| u32::from(ai.last.from_book))
+}
+
 /// The ProbCut confidence (in sigmas) of the last search when it was a selective endgame solve, else 0.
 #[no_mangle]
 pub extern "C" fn last_selective() -> f32 {
@@ -255,13 +311,13 @@ pub extern "C" fn last_selective() -> f32 {
     })
 }
 
-/// The `i`th move of the last [`analyze`] as a square, -1 past the end.
+/// The `i`th move of the last [`analyze`] or [`book_moves`] as a square, -1 past the end.
 #[no_mangle]
 pub extern "C" fn analysis_move(i: u32) -> i32 {
     with_ai(-1, |ai| ai.analysis.get(i as usize).map_or(-1, |m| m.0))
 }
 
-/// The value of the `i`th move of the last [`analyze`] in discs for the mover.
+/// The value of the `i`th move of the last [`analyze`] or [`book_moves`] in discs for the mover.
 #[no_mangle]
 pub extern "C" fn analysis_score(i: u32) -> f32 {
     with_ai(0.0, |ai| ai.analysis.get(i as usize).map_or(0.0, |m| m.1))

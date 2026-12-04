@@ -558,7 +558,7 @@
       "h": 1460,
       "is_interactive": true,
       "page": "web",
-      "title": "検討 · 定石の評価値 (定石を使うようになったとき)",
+      "title": "検討 · 定石の評価値 (盤・分析グラフ・棋譜)",
       "w": 1280,
       "x": 25000,
       "y": 0
@@ -639,7 +639,7 @@
       "h": 2600,
       "is_interactive": true,
       "page": "web",
-      "title": "検討 · スマートフォン · 定石の評価値 (定石を使うようになったとき)",
+      "title": "検討 · スマートフォン · 定石の評価値 (盤・分析グラフ・棋譜)",
       "w": 390,
       "x": 26340,
       "y": 0
@@ -1242,6 +1242,25 @@
       "w": 390,
       "x": 12540,
       "y": 7600
+    },
+    "PlayBook.dc.html": {
+      "h": 1180,
+      "is_interactive": true,
+      "page": "web",
+      "title": "対局 · KUROOBI が定石から指した手を開いたとき",
+      "w": 1280,
+      "x": 29630,
+      "y": 0
+    },
+    "PlayEvalsBook.dc.html": {
+      "expand": "fill",
+      "h": 1180,
+      "is_interactive": true,
+      "page": "web",
+      "title": "対局 · 評価値を表示 · 定石の局面",
+      "w": 1280,
+      "x": 30990,
+      "y": 0
     }
   },
   "createdOnFiles": {
@@ -1298,7 +1317,9 @@
     "Play.dc.html",
     "PlayLoading.dc.html",
     "PlayEvals.dc.html",
+    "PlayEvalsBook.dc.html",
     "PlayReading.dc.html",
+    "PlayBook.dc.html",
     "PlayShare.dc.html",
     "Study.dc.html",
     "StudyAnalyzing.dc.html",

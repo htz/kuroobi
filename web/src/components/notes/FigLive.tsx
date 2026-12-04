@@ -56,7 +56,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
 
   React.useEffect(() => {
     fetch(MODEL_INDEX, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((m: ModelIndex | null) => {
-      if (m) setSize((m.sent ?? m.bytes) + (m.order.sent ?? m.order.bytes));
+      if (m) setSize([m, m.order, m.book].reduce((n, f) => n + (f ? f.sent ?? f.bytes : 0), 0));
     }, () => {});
   }, []);
 
@@ -102,7 +102,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
   const selective = (exact: boolean) => start(async (e) => {
     await e.newGame();
     // One square short of the solve, the levels' rule reads it selectively at its mildest cut.
-    const c = await e.choose(pos.cells, pos.turn, { depth: 60, solve: exact ? empties : empties - 1 });
+    const c = await e.choose(pos.cells, pos.turn, { depth: 60, solve: exact ? empties : empties - 1 }, false);
     const row: Row = {
       label: exact ? L('exact') : L('selective'),
       cells: [fmt(Math.round(c.score), { sign: true }), c.selective ? c.selective + '%' : '—', Math.round(c.nodes).toLocaleString('en'), sec(c.ms)],
@@ -113,7 +113,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
 
   const read = () => start(async (e) => {
     if (tt.current.runs === 0) await e.newGame();
-    const c = await e.choose(pos.cells, pos.turn, { depth: TT_DEPTH, solve: 0 });
+    const c = await e.choose(pos.cells, pos.turn, { depth: TT_DEPTH, solve: 0 }, false);
     const n = ++tt.current.runs;
     const label = tt.current.cleared && n > 1 ? L('cleared', { n }) : L('nth', { n });
     tt.current.cleared = false;
@@ -139,9 +139,9 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
         tick.current = requestAnimationFrame(frame);
       };
       frame();
-    });
+    }, false);
     cancelAnimationFrame(tick.current);
-    // A hard position lengthens the budget while it reads; a book move has none and keeps the first.
+    // A hard position lengthens the budget while it reads; a move taken without a search has none and keeps the first.
     put({ s: secs, budget: c.budget || first, used: c.ms, move: c.move, score: c.score, depth: c.depth, nodes: c.nodes });
   });
 

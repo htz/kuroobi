@@ -558,14 +558,15 @@ export function CandidateList({ moves, empty }: {
   );
 }
 
-/** What KUROOBI read for a move it played: its value, how deep (or solved), and the work it took. */
-export type Reading = { score: number; depth: number; exact: boolean; ms: number; nodes: number; selective?: number };
+/** What KUROOBI read for a move it played: its value, how deep (or solved, or from the book), and the work it took. */
+export type Reading = { score: number; depth: number; exact: boolean; ms: number; nodes: number; selective?: number; book?: boolean };
 /**
- * `depth` (or `solved`, or `selective`, a selective solve's confidence in %) is how the analysis read the position
- * after the move, shown beside `score` in study.
+ * `depth` (or `solved`, or `selective`, a selective solve's confidence in %, or `book`, a value from the book) is how
+ * the analysis read the position after the move, shown beside `score` in study.
  */
 export type Move = {
   n: number; move: string; color: 'b' | 'w'; score?: number; loss?: number; depth?: number; solved?: boolean; selective?: number;
+  book?: boolean;
   read?: Reading;
 };
 
@@ -640,7 +641,7 @@ export function KifuTable({ lang, moves, current, onSelect, columns = 'eval', op
               )}
               {columns === 'eval' && (
                 <span style={{ ...right, color: 'var(--sub)' }}>
-                  {m.solved ? K('solve') : m.selective ? K('selective', { p: m.selective }) : m.depth ?? ''}
+                  {m.book ? K('book') : m.solved ? K('solve') : m.selective ? K('selective', { p: m.selective }) : m.depth ?? ''}
                 </span>
               )}
               {columns === 'reading' && (
@@ -671,10 +672,11 @@ export function KifuTable({ lang, moves, current, onSelect, columns = 'eval', op
                 padding: '2px 8px 14px calc(2.5em + 20px)', fontSize: 'var(--t-small)', fontVariantNumeric: 'tabular-nums',
               }}>
                 {fact(K('evalLabel'), wholeEval(r.score))}
-                {fact(K('depthLabel'), r.exact ? K('solve') : r.selective ? K('selective', { p: r.selective }) : String(r.depth))}
-                {fact(K('timeLabel'), K('seconds', { s: (r.ms / 1000).toFixed(2) }))}
-                {fact(K('nodesLabel'), compact(r.nodes))}
-                {fact(K('npsLabel'), compact(r.ms > 0 ? r.nodes / (r.ms / 1000) : 0))}
+                {fact(K('depthLabel'), r.book ? K('book') : r.exact ? K('solve') : r.selective ? K('selective', { p: r.selective }) : String(r.depth))}
+                {/* A book move takes no search: no time or positions to tell. */}
+                {!r.book && fact(K('timeLabel'), K('seconds', { s: (r.ms / 1000).toFixed(2) }))}
+                {!r.book && fact(K('nodesLabel'), compact(r.nodes))}
+                {!r.book && fact(K('npsLabel'), compact(r.ms > 0 ? r.nodes / (r.ms / 1000) : 0))}
               </dl>
             </div>
           );

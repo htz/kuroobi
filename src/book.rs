@@ -230,6 +230,68 @@ impl Book {
 
     pub fn load(path: &Path) -> std::io::Result<Book> {
         let f = BufReader::new(std::fs::File::open(path)?);
+        Book::read(f).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    }
+
+    /// The web's packed book (`book.bin`, `book_to_web`'s output): see [`WEB_MAGIC`] for the layout.
+    pub fn read_web(bytes: &[u8]) -> std::io::Result<Book> {
+        let bad = |what: &str| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, format!("book.bin: {what}"))
+        };
+        let body = bytes
+            .strip_prefix(&WEB_MAGIC[..])
+            .ok_or_else(|| bad("not a web book"))?;
+        let mut r = WebReader { bytes: body, at: 0 };
+        let mut nodes: HashMap<(u64, u64), WebNode> = HashMap::new();
+        r.node(Board::new(), &mut nodes)
+            .ok_or_else(|| bad("cut short"))?;
+        if r.at != body.len() {
+            return Err(bad("bytes left over"));
+        }
+        let mut book = Book::new();
+        for (&key, n) in &nodes {
+            let b = board_from_key(key);
+            let mut moves: Vec<Candidate> = Vec::new();
+            for m in b.movable_iter() {
+                let c = after(&b, m);
+                let child = nodes.get(&Book::key(&c).0).map(|c| (c.value, c.lines));
+                let value_only = n.pruned.iter().find(|p| p.0 == m).map(|p| (p.1, p.2));
+                if let Some((value, games)) = child.or(value_only) {
+                    moves.push(Candidate {
+                        mv: m,
+                        value: -f32::from(value) + 0.0,
+                        games,
+                    });
+                }
+            }
+            if let Some((m, v)) = n.leaf {
+                if !moves.iter().any(|c| c.mv == m) {
+                    moves.push(Candidate {
+                        mv: m,
+                        value: f32::from(v),
+                        games: 0,
+                    });
+                }
+            }
+            if moves.is_empty() {
+                continue;
+            }
+            moves.sort_by(|a, b| b.value.total_cmp(&a.value));
+            book.map.insert(
+                key,
+                Entry {
+                    moves,
+                    depth: 0,
+                    games: n.lines,
+                    complete: true,
+                },
+            );
+        }
+        Ok(book)
+    }
+
+    /// A book in the file's format from any reader, such as one the web downloaded.
+    pub fn read(f: impl BufRead) -> std::io::Result<Book> {
         let mut book = Book::new();
         for (i, line) in f.lines().enumerate() {
             let line = line?;
@@ -238,10 +300,9 @@ impl Book {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         format!(
-                            "{}: expected KUROOBI_BOOK_3, found {:?} \
+                            "expected KUROOBI_BOOK_3, found {:?} \
                              (rebuild it with `bookgen --scan` and \
                              `--deepen --all-moves`)",
-                            path.display(),
                             line.trim()
                         ),
                     ));
@@ -295,6 +356,102 @@ impl Book {
     }
 }
 
+/// The web's packed book starts with these bytes. It is the book's tree from the opening, depth first; a position is
+/// replayed, never stored. Each position: its value for the side to move (i8, discs), the lines through it (LEB128
+/// u32, the weight of a pick), its best move outside the book (u8 square, then its value as an i8; 255 for none), and
+/// its children as a count (u8) and one code each: the square in the low 6 bits, then by the top two bits `00` the
+/// child's own position follows, `10` it was given earlier (a transposition) and `01` it is not in the book but its
+/// value (i8) and lines (LEB128) are. A child replays the move, and a pass when the other side has none.
+/// Squares are in the replayed position's own orientation; the key is [`Book::key`]'s smallest form.
+pub const WEB_MAGIC: [u8; 9] = *b"KUROOBIB\x01";
+
+/// The flags of a child's code in the web book.
+pub const WEB_SEEN: u8 = 0x80;
+pub const WEB_VALUE_ONLY: u8 = 0x40;
+pub const WEB_NO_MOVE: u8 = 255;
+
+/// The position a move leads to, the turn passed back when the other side has no move.
+pub fn after(board: &Board, mv: Position) -> Board {
+    let mut c = *board;
+    c.make_move_bits(mv);
+    if c.movable() == 0 {
+        c.pass();
+    }
+    c
+}
+
+struct WebNode {
+    value: i8,
+    lines: u32,
+    leaf: Option<(Position, i8)>,
+    /// Children outside the book: square (in this position's canonical form), value, lines.
+    pruned: Vec<(Position, i8, u32)>,
+}
+
+struct WebReader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl WebReader<'_> {
+    fn u8(&mut self) -> Option<u8> {
+        let b = *self.bytes.get(self.at)?;
+        self.at += 1;
+        Some(b)
+    }
+
+    fn i8(&mut self) -> Option<i8> {
+        self.u8().map(|b| b as i8)
+    }
+
+    fn lines(&mut self) -> Option<u32> {
+        let mut v = 0u32;
+        for shift in (0..35).step_by(7) {
+            let b = self.u8()?;
+            v |= u32::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn node(&mut self, board: Board, nodes: &mut HashMap<(u64, u64), WebNode>) -> Option<()> {
+        let (key, sym) = Book::key(&board);
+        let to_key = |m: Position| Book::map_move(m, sym);
+        let value = self.i8()?;
+        let lines = self.lines()?;
+        let leaf = match self.u8()? {
+            WEB_NO_MOVE => None,
+            sq => Some((to_key(Position::from_index(u32::from(sq))?), self.i8()?)),
+        };
+        let mut pruned = Vec::new();
+        for _ in 0..self.u8()? {
+            let code = self.u8()?;
+            let m = Position::from_index(u32::from(code & 0x3f))?;
+            if !board.check(m) {
+                return None;
+            }
+            if code & WEB_VALUE_ONLY != 0 {
+                pruned.push((to_key(m), self.i8()?, self.lines()?));
+            } else if code & WEB_SEEN == 0 {
+                // The child's record follows at once, ahead of the next code.
+                self.node(after(&board, m), nodes)?;
+            }
+        }
+        nodes.insert(
+            key,
+            WebNode {
+                value,
+                lines,
+                leaf,
+                pruned,
+            },
+        );
+        Some(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +463,70 @@ mod tests {
             games,
             complete: true,
         }
+    }
+
+    #[test]
+    fn read_web_replays_the_tree() {
+        let sq = |k: &str| Position::from_kifu(k).unwrap().index();
+        let mut bytes = WEB_MAGIC.to_vec();
+        // The opening: f5 opens the tree, e6 is the same position turned.
+        bytes.extend([0, 3, WEB_NO_MOVE, 2, sq("f5")]);
+        // After f5: d6 is the best move outside the book, f6 a child left out.
+        bytes.extend([
+            0,
+            2,
+            sq("d6"),
+            1,
+            1,
+            sq("f6") | WEB_VALUE_ONLY,
+            (-3i8) as u8,
+            5,
+        ]);
+        bytes.push(sq("e6") | WEB_SEEN);
+        let book = Book::read_web(&bytes).unwrap();
+        assert_eq!(book.len(), 2);
+        assert_eq!(book.candidates(&Board::new()).unwrap().len(), 4);
+        let mut b = Board::new();
+        b.make_move_bits(Position::from_kifu("f5").unwrap());
+        let got: Vec<_> = book
+            .candidates_detailed(&b)
+            .unwrap()
+            .iter()
+            .map(|&(p, v, g)| (p.to_string(), v, g))
+            .collect();
+        assert_eq!(
+            got,
+            [("f6".to_string(), 3.0, 5), ("d6".to_string(), 1.0, 0)]
+        );
+        assert!(Book::read_web(&bytes[..bytes.len() - 1]).is_err());
+        assert!(Book::read_web(b"KUROOBI_BOOK_3").is_err());
+    }
+
+    #[test]
+    fn read_takes_what_save_wrote() {
+        let mut book = Book::new();
+        let mut b = Board::new();
+        b.make_move_bits(Position::from_kifu("f5").unwrap());
+        let (key, i) = Book::key(&b);
+        book.insert_raw(
+            key,
+            entry(
+                Book::map_move(Position::from_kifu("d6").unwrap(), i),
+                1.5,
+                7,
+            ),
+        );
+        let path =
+            std::env::temp_dir().join(format!("kuroobi-book-read-{}.txt", std::process::id()));
+        book.save(&path).unwrap();
+        let text = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        let read = Book::read(&text[..]).unwrap();
+        assert_eq!(
+            read.probe(&b).map(|(p, v, _)| (p, v)),
+            book.probe(&b).map(|(p, v, _)| (p, v))
+        );
+        assert!(Book::read(&b"KUROOBI_BOOK_2\n"[..]).is_err());
     }
 
     #[test]

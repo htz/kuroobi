@@ -1,6 +1,6 @@
 name: Deploy model
 
-# The web model whenever web/model/ changes: eval.bin and endgame.bin uploaded under their hashes, then
+# The web model whenever web/model/ changes: eval.bin, endgame.bin and book.bin uploaded under their hashes, then
 # engine/model.json is pointed at them. The site itself is not rebuilt.
 on:
   push:
@@ -62,7 +62,8 @@ jobs:
           }
           net=$(upload eval)
           order=$(upload endgame)
-          printf '{%s,"order":{%s}}\n' "$net" "$order" > "$stage/model.json"
+          book=$(upload book)
+          printf '{%s,"order":{%s},"book":{%s}}\n' "$net" "$order" "$book" > "$stage/model.json"
           aws s3 cp "$stage/model.json" "s3://$bucket/engine/model.json" \
             --content-type application/json --cache-control 'no-cache'
           aws cloudfront create-invalidation --distribution-id "$distribution" --paths /engine/model.json --query Invalidation.Id --output text
@@ -70,7 +71,7 @@ jobs:
           # A page that read the index just before keeps the files it was told of; anything older goes.
           keep=$(printf '%s\n%s\n' "$before" "$(cat "$stage/model.json")" | grep -o '/engine/[a-z]*-[0-9a-f]*\.bin' | sed 's|^/||')
           # The files before eval.bin and endgame.bin were called nnue- and order-.
-          for prefix in engine/eval- engine/endgame- engine/nnue- engine/order-; do
+          for prefix in engine/eval- engine/endgame- engine/book- engine/nnue- engine/order-; do
             aws s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix" --query 'Contents[].Key' --output text | tr '\t' '\n' |
               while read -r key; do
                 case "$key" in None | '') continue ;; esac

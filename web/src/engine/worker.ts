@@ -6,14 +6,14 @@ import { MODEL_INDEX, WASM_MT_URL, WASM_URL, type ModelFile, type ModelIndex, ty
 declare const self: DedicatedWorkerGlobalScope;
 const post = (r: Reply) => self.postMessage(r);
 
-type Model = { model: Uint8Array; order: Uint8Array };
+type Model = { model: Uint8Array; order: Uint8Array; book?: Uint8Array };
 
-/** The network and the order network from the browser's cache, or fetched with progress and then kept there. */
+/** The network, the order network and the book from the browser's cache, or fetched with progress and then kept there. */
 async function model(): Promise<Model> {
   const index = await fetch(MODEL_INDEX, { cache: 'no-cache' });
   if (!index.ok) throw new Error(`${MODEL_INDEX}: ${index.status}`);
-  const { order, ...net } = (await index.json()) as ModelIndex;
-  const files: ModelFile[] = [net, order];
+  const { order, book, ...net } = (await index.json()) as ModelIndex;
+  const files: ModelFile[] = book ? [net, order, book] : [net, order];
   const total = files.reduce((n, f) => n + f.bytes, 0);
   const cache = 'caches' in self ? await caches.open('kuroobi-model').catch(() => null) : null;
   // Only the current files are kept: older versions go.
@@ -48,7 +48,7 @@ async function model(): Promise<Model> {
     await cache?.put(url, new Response(bytes)).catch(() => undefined);
     return bytes;
   };
-  return { model: await one(net), order: await one(order) };
+  return { model: await one(net), order: await one(order), book: book && await one(book) };
 }
 
 /**
@@ -65,11 +65,12 @@ function threads(): number {
 const THREADS = self.crossOriginIsolated ? threads() : 1;
 
 /** The threaded engine where the page can share memory with workers, else the single-threaded one. */
-function load({ model: m, order }: Model): Promise<KuroobiAI> {
-  if (THREADS < 2) return KuroobiAI.load(WASM_URL, m, { orderBytes: order });
+function load({ model: m, order, book }: Model): Promise<KuroobiAI> {
+  if (THREADS < 2) return KuroobiAI.load(WASM_URL, m, { orderBytes: order, bookBytes: book });
   return KuroobiAI.load(WASM_MT_URL, m, {
     threads: THREADS,
     orderBytes: order,
+    bookBytes: book,
     spawnWorker: () => new Worker(new URL('../../../crates/web/kuroobi_ai_thread.js', import.meta.url), { type: 'module' }),
   });
 }
@@ -91,6 +92,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
   const { black, white } = bits(req.cells);
   ai.setPosition(black, white, req.turn === 1);
   const t0 = performance.now();
+  if (req.kind === 'choose' || req.kind === 'clock') ai.useBook(req.book !== false);
   if (req.kind === 'choose') {
     const c = ai.chooseLevel(req.level.depth, req.level.solve);
     post({ id: req.id, kind: 'choose', choice: { ...c, budget: 0, ms: performance.now() - t0 } });
@@ -100,6 +102,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     const c = ai.choose(req.ms);
     post({ id: req.id, kind: 'choose', choice: { ...c, ms: performance.now() - t0 } });
   }
+  else if (req.kind === 'book') post({ id: req.id, kind: 'book', moves: ai.bookMoves() });
   else if (req.kind === 'evaluate') post({ id: req.id, kind: 'evaluate', value: ai.evaluate(req.level.depth, req.level.solve) });
   else {
     const moves = ai.analyze(req.depth);

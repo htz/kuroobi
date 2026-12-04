@@ -64,16 +64,17 @@ export class Engine {
     });
   }
 
-  async choose(cells: Cell[], turn: Side, level: Level): Promise<Choice> {
-    const r = await this.ask({ kind: 'choose', cells, turn, level });
+  /** `book: false` searches even where the book has the position. */
+  async choose(cells: Cell[], turn: Side, level: Level, book = true): Promise<Choice> {
+    const r = await this.ask({ kind: 'choose', cells, turn, level, book });
     return (r as Extract<Reply, { kind: 'choose' }>).choice;
   }
 
   /** The move KUROOBI plays with `ms` left on its clock, and the time the clock gave it; `onBudget` hears that
    *  time as the search starts. */
-  async clock(cells: Cell[], turn: Side, ms: number, onBudget?: (ms: number) => void): Promise<Choice> {
+  async clock(cells: Cell[], turn: Side, ms: number, onBudget?: (ms: number) => void, book = true): Promise<Choice> {
     if (onBudget) this.budgets.set(this.next, onBudget);
-    const r = await this.ask({ kind: 'clock', cells, turn, ms });
+    const r = await this.ask({ kind: 'clock', cells, turn, ms, book });
     return (r as Extract<Reply, { kind: 'choose' }>).choice;
   }
 
@@ -91,6 +92,12 @@ export class Engine {
   async analyze(cells: Cell[], turn: Side, depth: number): Promise<Valued[]> {
     const r = await this.ask({ kind: 'analyze', cells, turn, depth });
     return (r as Extract<Reply, { kind: 'analyze' }>).moves;
+  }
+
+  /** The moves the book holds for the position and their values, best first; none outside the book. */
+  async book(cells: Cell[], turn: Side): Promise<Valued[]> {
+    const r = await this.ask({ kind: 'book', cells, turn });
+    return (r as Extract<Reply, { kind: 'book' }>).moves;
   }
 
   async newGame(): Promise<void> {
