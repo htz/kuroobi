@@ -315,7 +315,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
       } else {
         const v = await engine.evaluate(p.cells, p.turn, level);
         if (g !== wgen.current) return;
-        out[n] = { value: (p.turn === 1 ? 1 : -1) * v.score, exact: v.exact, depth: v.depth, selective: v.selective || undefined, book: v.book || undefined };
+        out[n] = { value: Math.round((p.turn === 1 ? 1 : -1) * v.score), exact: v.exact, depth: v.depth, selective: v.selective || undefined, book: v.book || undefined };
       }
       done++;
       setGraph(out.slice());
@@ -405,8 +405,10 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
   const shown = !pending && hints?.at === vAt && (mode === 'study' || hintsOn) ? hints : null;
   const exact = !!shown && !shown.book && empties(vPos) - 1 <= shown.depth;
   const readNote = shown ? (shown.book ? L('bookRead') : exact ? L('solved') : L('depth', { n: shown.depth })) : '';
+  // Every move as good as the best is drawn as best: book and solved values are whole, so ties show as ties.
+  const top = Math.max(...(shown?.moves ?? []).map(m => m.score));
   const boardEvals: Record<number, EvalInfo> = Object.fromEntries(
-    (shown?.moves ?? []).map((m, i) => [m.move, { score: m.score, best: i === 0, src: shown?.book ? 'book' as const : exact ? 'solve' as const : undefined }]),
+    (shown?.moves ?? []).map(m => [m.move, { score: m.score, best: m.score === top, src: shown?.book ? 'book' as const : exact ? 'solve' as const : undefined }]),
   );
 
   // Each move's value after it from Black's view, and what it cost the side that played it (2 discs or more).
