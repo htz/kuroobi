@@ -30,7 +30,8 @@ type Setup = { you: Side; level: Levels };
  */
 type Cover = { kind: 'new' } | { kind: 'from'; start: Position; moves: number[] } | { kind: 'change' };
 /** `book`: the moves and values are the book's, as the position is in it; nothing is searched then. */
-type Hints = { at: number; depth: number; moves: Valued[]; book?: boolean };
+/** `book`: some moves are valued from the book (`depth` 0 while the rest are not read yet); each such move says so. */
+type Hints = { at: number; depth: number; moves: (Valued & { book?: boolean })[]; book?: boolean };
 
 const OPENING: Position = { cells: START.slice(), turn: 1 };
 
@@ -186,20 +187,23 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
       void (async () => {
         const full = empties(pos) - 1;
         hintsBusy.current = true;
-        const inBook = await engine.book(pos.cells, pos.turn);
+        const inBook = (await engine.book(pos.cells, pos.turn)).map((m) => ({ ...m, book: true }));
         if (g !== hgen.current) return;
-        if (inBook.length) {
-          setHints({ at, depth: 0, moves: inBook, book: true });
+        const book = inBook.length > 0;
+        if (book) setHints({ at, depth: 0, moves: inBook, book });
+        // The book can hold only some of the moves: the rest are searched and shown beside it.
+        if (inBook.length >= legal(pos.cells, pos.turn).length) {
           hintsBusy.current = false;
           return;
         }
+        const booked = new Set(inBook.map((m) => m.move));
         // As the engine's analyze_deepening (first_hint_depth, next_hint_depth): two plies a pass, ending at the
         // parity the game's search ends at, then the solve once it is within five more.
         let d = (64 - empties(pos)) % 2 === 0 ? 1 : 2;
         for (;;) {
           const ms = await engine.analyze(pos.cells, pos.turn, d);
           if (g !== hgen.current) return;
-          setHints({ at, depth: d, moves: ms });
+          setHints({ at, depth: d, moves: [...inBook, ...ms.filter((m) => !booked.has(m.move))], book });
           if (d >= full || d >= PLIES) break;
           d = d + 2 < full - 5 ? d + 2 : Math.max(full, d + 1);
         }
@@ -403,12 +407,12 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     ...(changeable ? [{ label: L('change'), onSelect: openChange }] : []),
   ];
   const shown = !pending && hints?.at === vAt && (mode === 'study' || hintsOn) ? hints : null;
-  const exact = !!shown && !shown.book && empties(vPos) - 1 <= shown.depth;
-  const readNote = shown ? (shown.book ? L('bookRead') : exact ? L('solved') : L('depth', { n: shown.depth })) : '';
+  const exact = !!shown && shown.depth > 0 && empties(vPos) - 1 <= shown.depth;
+  const readNote = shown ? (shown.depth === 0 ? L('bookRead') : exact ? L('solved') : L('depth', { n: shown.depth })) : '';
   // Every move as good as the best is drawn as best: book and solved values are whole, so ties show as ties.
   const top = Math.max(...(shown?.moves ?? []).map(m => m.score));
   const boardEvals: Record<number, EvalInfo> = Object.fromEntries(
-    (shown?.moves ?? []).map(m => [m.move, { score: m.score, best: m.score === top, src: shown?.book ? 'book' as const : exact ? 'solve' as const : undefined }]),
+    (shown?.moves ?? []).map(m => [m.move, { score: m.score, best: m.score === top, src: m.book ? 'book' as const : exact ? 'solve' as const : undefined }]),
   );
 
   // Each move's value after it from Black's view, and what it cost the side that played it (2 discs or more).
