@@ -241,51 +241,20 @@ impl Book {
         let body = bytes
             .strip_prefix(&WEB_MAGIC[..])
             .ok_or_else(|| bad("not a web book"))?;
+        // Sized up front: a table that grows holds its old copy beside the new one, and a page's memory never
+        // shrinks back.
+        let records = WebReader { bytes: body, at: 0 }
+            .count()
+            .ok_or_else(|| bad("cut short"))?;
         let mut r = WebReader { bytes: body, at: 0 };
-        let mut nodes: HashMap<(u64, u64), WebNode> = HashMap::new();
-        r.node(Board::new(), &mut nodes)
+        let mut book = Book {
+            map: HashMap::with_capacity(records),
+        };
+        let mut seen = HashMap::with_capacity(records);
+        r.node(Board::new(), &mut book, &mut seen)
             .ok_or_else(|| bad("cut short"))?;
         if r.at != body.len() {
             return Err(bad("bytes left over"));
-        }
-        let mut book = Book::new();
-        for (&key, n) in &nodes {
-            let b = board_from_key(key);
-            let mut moves: Vec<Candidate> = Vec::new();
-            for m in b.movable_iter() {
-                let c = after(&b, m);
-                let child = nodes.get(&Book::key(&c).0).map(|c| (c.value, c.lines));
-                let value_only = n.pruned.iter().find(|p| p.0 == m).map(|p| (p.1, p.2));
-                if let Some((value, games)) = child.or(value_only) {
-                    moves.push(Candidate {
-                        mv: m,
-                        value: -f32::from(value) + 0.0,
-                        games,
-                    });
-                }
-            }
-            if let Some((m, v)) = n.leaf {
-                if !moves.iter().any(|c| c.mv == m) {
-                    moves.push(Candidate {
-                        mv: m,
-                        value: f32::from(v),
-                        games: 0,
-                    });
-                }
-            }
-            if moves.is_empty() {
-                continue;
-            }
-            moves.sort_by(|a, b| b.value.total_cmp(&a.value));
-            book.map.insert(
-                key,
-                Entry {
-                    moves,
-                    depth: 0,
-                    games: n.lines,
-                    complete: true,
-                },
-            );
         }
         Ok(book)
     }
@@ -380,14 +349,6 @@ pub fn after(board: &Board, mv: Position) -> Board {
     c
 }
 
-struct WebNode {
-    value: i8,
-    lines: u32,
-    leaf: Option<(Position, i8)>,
-    /// Children outside the book: square (in this position's canonical form), value, lines.
-    pruned: Vec<(Position, i8, u32)>,
-}
-
 struct WebReader<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -416,7 +377,34 @@ impl WebReader<'_> {
         None
     }
 
-    fn node(&mut self, board: Board, nodes: &mut HashMap<(u64, u64), WebNode>) -> Option<()> {
+    /// How many positions the tree records, read without replaying them.
+    fn count(&mut self) -> Option<usize> {
+        self.i8()?;
+        self.lines()?;
+        if self.u8()? != WEB_NO_MOVE {
+            self.i8()?;
+        }
+        let mut n = 1;
+        for _ in 0..self.u8()? {
+            let code = self.u8()?;
+            if code & WEB_VALUE_ONLY != 0 {
+                self.i8()?;
+                self.lines()?;
+            } else if code & WEB_SEEN == 0 {
+                n += self.count()?;
+            }
+        }
+        Some(n)
+    }
+
+    /// Enters `board`'s candidates into `book` and returns its value and lines; `seen` keeps those for the
+    /// positions a later line reaches again.
+    fn node(
+        &mut self,
+        board: Board,
+        book: &mut Book,
+        seen: &mut HashMap<(u64, u64), (i8, u32)>,
+    ) -> Option<(i8, u32)> {
         let (key, sym) = Book::key(&board);
         let to_key = |m: Position| Book::map_move(m, sym);
         let value = self.i8()?;
@@ -425,30 +413,52 @@ impl WebReader<'_> {
             WEB_NO_MOVE => None,
             sq => Some((to_key(Position::from_index(u32::from(sq))?), self.i8()?)),
         };
-        let mut pruned = Vec::new();
+        let mut moves = Vec::new();
         for _ in 0..self.u8()? {
             let code = self.u8()?;
             let m = Position::from_index(u32::from(code & 0x3f))?;
             if !board.check(m) {
                 return None;
             }
-            if code & WEB_VALUE_ONLY != 0 {
-                pruned.push((to_key(m), self.i8()?, self.lines()?));
-            } else if code & WEB_SEEN == 0 {
+            let (v, games) = if code & WEB_VALUE_ONLY != 0 {
+                (self.i8()?, self.lines()?)
+            } else if code & WEB_SEEN != 0 {
+                *seen.get(&Book::key(&after(&board, m)).0)?
+            } else {
                 // The child's record follows at once, ahead of the next code.
-                self.node(after(&board, m), nodes)?;
+                self.node(after(&board, m), book, seen)?
+            };
+            moves.push(Candidate {
+                mv: to_key(m),
+                value: -f32::from(v) + 0.0,
+                games,
+            });
+        }
+        moves.sort_by_key(|c| c.mv.index());
+        if let Some((m, v)) = leaf {
+            if !moves.iter().any(|c| c.mv == m) {
+                moves.push(Candidate {
+                    mv: m,
+                    value: f32::from(v),
+                    games: 0,
+                });
             }
         }
-        nodes.insert(
-            key,
-            WebNode {
-                value,
-                lines,
-                leaf,
-                pruned,
-            },
-        );
-        Some(())
+        if !moves.is_empty() {
+            moves.sort_by(|a, b| b.value.total_cmp(&a.value));
+            moves.shrink_to_fit();
+            book.map.insert(
+                key,
+                Entry {
+                    moves,
+                    depth: 0,
+                    games: lines,
+                    complete: true,
+                },
+            );
+        }
+        seen.insert(key, (value, lines));
+        Some((value, lines))
     }
 }
 

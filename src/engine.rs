@@ -172,7 +172,7 @@ pub struct Engine {
     learned: Book,
     /// The `learn::learned_gen` the learned book was read at.
     learned_gen: u64,
-    book_base: Option<Book>,
+    book_base: Option<std::sync::Arc<Book>>,
     learn_path: std::path::PathBuf,
     /// The learned file is there but could not be read: never written over.
     learned_unread: bool,
@@ -310,12 +310,17 @@ fn read_book(path: &std::path::Path) -> Option<Book> {
         .ok()
 }
 
-fn merged_book(base: Option<Book>, learned: &Book) -> Option<Book> {
-    let mut book = base.filter(|b| !b.is_empty());
-    if !learned.is_empty() {
-        crate::learn::merge_learned(book.get_or_insert_with(Book::new), learned);
+/// With nothing learned the book is the base itself, shared rather than copied: the web's takes 50 MB of a page.
+fn merged_book(
+    base: &Option<std::sync::Arc<Book>>,
+    learned: &Book,
+) -> Option<std::sync::Arc<Book>> {
+    if learned.is_empty() {
+        return base.clone();
     }
-    book
+    let mut book = base.as_deref().cloned().unwrap_or_default();
+    crate::learn::merge_learned(&mut book, learned);
+    Some(std::sync::Arc::new(book))
 }
 
 impl Engine {
@@ -341,12 +346,14 @@ impl Engine {
         search.set_stop(Some(stop.clone()));
         solver.set_stop(Some(stop.clone()));
         let learn_path = config.book.with_file_name("book_learn.txt");
-        let book_base = read_book(&config.book).filter(|b| !b.is_empty());
+        let book_base = read_book(&config.book)
+            .filter(|b| !b.is_empty())
+            .map(std::sync::Arc::new);
         let learned_gen = crate::learn::learned_gen();
         let learned = read_book(&learn_path);
         let learned_unread = learned.is_none();
         let learned = learned.unwrap_or_default();
-        let book = merged_book(book_base.clone(), &learned).map(std::sync::Arc::new);
+        let book = merged_book(&book_base, &learned);
         let book_rand = crate::time::seed();
         Ok(Engine {
             order,
@@ -457,13 +464,15 @@ impl Engine {
         let learned = read_book(&self.learn_path);
         self.learned_unread = learned.is_none();
         self.learned = learned.unwrap_or_default();
-        self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
+        self.book = merged_book(&self.book_base, &self.learned);
     }
 
     /// Plays from `book` in place of the file the config names, as a page that downloaded it does.
     pub fn set_book(&mut self, book: Book) {
-        self.book_base = Some(book).filter(|b| !b.is_empty());
-        self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
+        self.book_base = Some(book)
+            .filter(|b| !b.is_empty())
+            .map(std::sync::Arc::new);
+        self.book = merged_book(&self.book_base, &self.learned);
     }
 
     pub fn hint_move(&mut self, board: &Board, pos: Position) {
@@ -610,7 +619,7 @@ impl Engine {
         }
         self.refresh_learned();
         let Some((best_pos, best)) =
-            crate::learn::demoted_replacement(&self.learned, self.book_base.as_ref(), board, pos)
+            crate::learn::demoted_replacement(&self.learned, self.book_base.as_deref(), board, pos)
         else {
             return mv;
         };
@@ -903,7 +912,7 @@ impl Engine {
         let n = crate::learn::undo_backup(&mut self.learned, start, kifu, changes)?;
         self.save_learned(&self.learned)?;
         self.learned_gen = crate::learn::learned_written();
-        self.book = merged_book(self.book_base.clone(), &self.learned).map(std::sync::Arc::new);
+        self.book = merged_book(&self.book_base, &self.learned);
         Ok(n)
     }
 
