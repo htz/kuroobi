@@ -20,7 +20,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut nn = NnueOf::<EndDims>::new(NNUE_PATTERNS);
-    if let Err(e) = nn.load(Path::new(from)) {
+    if let Err(e) = nn.load_f32(Path::new(from)) {
         eprintln!("{from}: {e}");
         return ExitCode::FAILURE;
     }

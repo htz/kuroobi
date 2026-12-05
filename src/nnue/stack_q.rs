@@ -441,6 +441,11 @@ impl<D: Dims> StackQ<D> {
         }
     }
 
+    /// Black's transformer rows and every bucket's phase rows, in [`row`] units.
+    pub(super) fn rows(&self) -> (&[i16], &[i16]) {
+        (&self.ft_b, &self.pa_b)
+    }
+
     /// The transformer's rows, and the phase rows of `stage`'s bucket.
     #[inline(always)]
     fn tables(&self, net: &NnueOf<D>, stage: usize) -> (&[i16], &[i16]) {

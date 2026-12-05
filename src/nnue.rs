@@ -1855,11 +1855,16 @@ impl<D: Dims> NnueOf<D> {
 }
 
 impl<D: Dims> NnueOf<D> {
+    /// Writes the f32 network, or the integer rows when it was read without its f32 tables.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
         {
             let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            self.write_to(&mut w)?;
+            if self.ft.is_empty() {
+                self.write_rows(&mut w)?;
+            } else {
+                self.write_to(&mut w)?;
+            }
             std::io::Write::flush(&mut w)?;
         }
         std::fs::rename(&tmp, path)
@@ -1908,6 +1913,18 @@ impl<D: Dims> NnueOf<D> {
         self.read_from(&mut r)
     }
 
+    /// [`Self::load`] for tools that train or re-derive the f32 tables, which only the trainer's file holds.
+    pub fn load_f32(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        self.load(path)?;
+        if self.ft.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "an engine or web file holds no f32 tables; pass the file the trainer wrote",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn read_from(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
         use std::io::Read;
         let mut r = &mut *r;
@@ -1917,6 +1934,11 @@ impl<D: Dims> NnueOf<D> {
             self.ft = Vec::new();
             self.pa = Vec::new();
             return self.read_web_body(r);
+        }
+        if &magic == ROWS_MAGIC {
+            self.ft = Vec::new();
+            self.pa = Vec::new();
+            return self.read_rows_body(r);
         }
         if &magic != b"BBRVNN11" {
             return Err(std::io::Error::new(
@@ -1986,9 +2008,35 @@ impl<D: Dims> NnueOf<D> {
         Ok(())
     }
 
-    /// The network as the browser loads it: both feature tables on the web grid as i8, everything else as [`Nnue::write_to`] writes it.
-    pub fn write_web(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
-        w.write_all(WEB_MAGIC)?;
+    /// The network as the engines load it: both feature tables as the i16 rows the search reads, everything
+    /// else as [`Nnue::write_to`] writes it. Searches the same as the f32 file, at half its size.
+    pub fn write_rows(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
+        w.write_all(ROWS_MAGIC)?;
+        self.write_head(w)?;
+        let i16s = |w: &mut dyn std::io::Write, t: &[i16]| -> std::io::Result<()> {
+            for chunk in t.chunks(1 << 16) {
+                let bytes: Vec<u8> = chunk.iter().flat_map(|v| v.to_le_bytes()).collect();
+                w.write_all(&bytes)?;
+            }
+            Ok(())
+        };
+        if self.ft.is_empty() {
+            let (ft_b, pa_b) = self.sq.rows();
+            i16s(w, ft_b)?;
+            i16s(w, pa_b)?;
+        } else {
+            for t in [&self.ft, &self.pa] {
+                for chunk in t.chunks(1 << 16) {
+                    let rows: Vec<i16> = chunk.iter().map(|&v| stack_q::row(v)).collect();
+                    i16s(w, &rows)?;
+                }
+            }
+        }
+        self.write_tail(w)
+    }
+
+    /// The dimensions and sigma that open both integer files.
+    fn write_head(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         for n in [D::ACC, self.n_features, D::PA_BUCKETS, D::PA, D::SO_LEN] {
             w.write_all(&(n as u32).to_le_bytes())?;
         }
@@ -1997,18 +2045,11 @@ impl<D: Dims> NnueOf<D> {
         for v in sigma.to_array() {
             w.write_all(&v.to_le_bytes())?;
         }
-        let (ft_steps, ft_q) = web_grid(&self.ft, D::ACC);
-        let (mut pa_steps, mut pa_q) = (Vec::new(), Vec::new());
-        for bucket in self.pa.chunks(self.n_features * D::PA) {
-            let (s, q) = web_grid(bucket, D::PA);
-            pa_steps.extend(s);
-            pa_q.extend(q);
-        }
-        for v in ft_steps.iter().chain(&pa_steps) {
-            w.write_all(&v.to_le_bytes())?;
-        }
-        let bytes: Vec<u8> = ft_q.iter().chain(&pa_q).map(|&k| k as u8).collect();
-        w.write_all(&bytes)?;
+        Ok(())
+    }
+
+    /// Everything after the feature tables in both integer files.
+    fn write_tail(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         for &v in self
             .ft_bias
             .iter()
@@ -2026,6 +2067,25 @@ impl<D: Dims> NnueOf<D> {
             a.write_to(w)?;
         }
         Ok(())
+    }
+
+    /// The network as the browser loads it: both feature tables on the web grid as i8, everything else as [`Nnue::write_to`] writes it.
+    pub fn write_web(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
+        w.write_all(WEB_MAGIC)?;
+        self.write_head(w)?;
+        let (ft_steps, ft_q) = web_grid(&self.ft, D::ACC);
+        let (mut pa_steps, mut pa_q) = (Vec::new(), Vec::new());
+        for bucket in self.pa.chunks(self.n_features * D::PA) {
+            let (s, q) = web_grid(bucket, D::PA);
+            pa_steps.extend(s);
+            pa_q.extend(q);
+        }
+        for v in ft_steps.iter().chain(&pa_steps) {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        let bytes: Vec<u8> = ft_q.iter().chain(&pa_q).map(|&k| k as u8).collect();
+        w.write_all(&bytes)?;
+        self.write_tail(w)
     }
 
     /// Starts both feature tables and their biases from a web model written for `web_patterns`, which must
@@ -2140,11 +2200,8 @@ impl<D: Dims> NnueOf<D> {
         Ok(nn)
     }
 
-    /// The web model after its magic; leaves the f32 tables as they are and builds the integer ones.
-    fn read_web_body(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
-        use std::io::Read;
-        let bad =
-            |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
+    /// The dimensions and sigma that open both integer files, checked against this network.
+    fn read_head(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
         let mut u = [0u8; 4];
         for (n, what) in [
             (D::ACC, "accumulator width mismatch"),
@@ -2155,24 +2212,71 @@ impl<D: Dims> NnueOf<D> {
         ] {
             r.read_exact(&mut u)?;
             if u32::from_le_bytes(u) as usize != n {
-                return Err(bad(what));
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, what));
             }
         }
-        let f32s = |r: &mut dyn Read, n: usize| -> std::io::Result<Vec<f32>> {
-            let mut b = vec![0u8; n * 4];
-            r.read_exact(&mut b)?;
-            Ok(b.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&c| f32::from_le_bytes(c))
-                .collect())
-        };
         r.read_exact(&mut u)?;
         let present = u32::from_le_bytes(u) != 0;
-        let coef = f32s(r, MpcSigma::LEN)?;
+        let coef = read_f32s(r, MpcSigma::LEN)?;
         self.mpc_sigma = present.then(|| MpcSigma::from_array(coef.try_into().unwrap()));
-        let ft_steps = f32s(r, D::ACC)?;
-        let pa_steps = f32s(r, D::PA_BUCKETS * D::PA)?;
+        Ok(())
+    }
+
+    /// Everything after the feature tables in both integer files; then builds the integer network from the rows.
+    fn read_tail(
+        &mut self,
+        r: &mut impl std::io::Read,
+        ft_b: Vec<i16>,
+        pa_b: Vec<i16>,
+    ) -> std::io::Result<()> {
+        for t in [
+            &mut self.ft_bias,
+            &mut self.so_l1_w,
+            &mut self.so_l1_b,
+            &mut self.so_l2_w,
+            &mut self.so_l2_b,
+            &mut self.so_out_w,
+            &mut self.so_out_b,
+            &mut self.pa_bias,
+        ] {
+            let n = t.len();
+            *t = read_f32s(r, n)?;
+        }
+        self.mpc_alpha = MpcAlpha::read_from(r)?;
+        self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
+        Ok(())
+    }
+
+    /// The integer-row file after its magic; leaves the f32 tables as they are.
+    fn read_rows_body(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
+        self.read_head(r)?;
+        let i16s = |r: &mut dyn std::io::Read, n: usize| -> std::io::Result<Vec<i16>> {
+            let mut out = Vec::with_capacity(n);
+            let mut buf = vec![0u8; 1 << 17];
+            while out.len() < n {
+                let k = (n - out.len()).min(buf.len() / 2);
+                r.read_exact(&mut buf[..2 * k])?;
+                out.extend(
+                    buf[..2 * k]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&c| i16::from_le_bytes(c)),
+                );
+            }
+            Ok(out)
+        };
+        let ft_b = i16s(r, self.n_features * D::ACC)?;
+        let pa_b = i16s(r, D::PA_BUCKETS * self.n_features * D::PA)?;
+        self.read_tail(r, ft_b, pa_b)
+    }
+
+    /// The web model after its magic; leaves the f32 tables as they are and builds the integer ones.
+    fn read_web_body(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
+        use std::io::Read;
+        self.read_head(r)?;
+        let ft_steps = read_f32s(r, D::ACC)?;
+        let pa_steps = read_f32s(r, D::PA_BUCKETS * D::PA)?;
         // One row at a time, so the i8 tables never sit in memory beside the integer ones.
         let rows = |r: &mut dyn Read, steps: &[f32], n_rows: usize| -> std::io::Result<Vec<i16>> {
             let width = steps.len();
@@ -2193,25 +2297,22 @@ impl<D: Dims> NnueOf<D> {
         for steps in pa_steps.chunks(D::PA) {
             pa_b.extend(rows(r, steps, self.n_features)?);
         }
-        for t in [
-            &mut self.ft_bias,
-            &mut self.so_l1_w,
-            &mut self.so_l1_b,
-            &mut self.so_l2_w,
-            &mut self.so_l2_b,
-            &mut self.so_out_w,
-            &mut self.so_out_b,
-            &mut self.pa_bias,
-        ] {
-            let n = t.len();
-            *t = f32s(r, n)?;
-        }
-        self.mpc_alpha = MpcAlpha::read_from(r)?;
-        self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
-        Ok(())
+        self.read_tail(r, ft_b, pa_b)
     }
 }
 
+fn read_f32s(r: &mut impl std::io::Read, n: usize) -> std::io::Result<Vec<f32>> {
+    let mut b = vec![0u8; n * 4];
+    r.read_exact(&mut b)?;
+    Ok(b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&c| f32::from_le_bytes(c))
+        .collect())
+}
+
+/// Tags an engine file, whose two feature tables are the i16 rows the search reads instead of f32.
+const ROWS_MAGIC: &[u8; 8] = b"BBRVNNI1";
 /// Tags a web model, whose two feature tables are i8 on [`web_grid`] instead of f32.
 const WEB_MAGIC: &[u8; 8] = b"BBRVWEB1";
 /// Steps either side of zero on the web grid: every i8 but `i8::MIN`.
@@ -2345,6 +2446,33 @@ mod tests {
             assert_eq!(web.eval_from_indices(&ix, b).to_bits(), want, "{b:?}");
             assert_eq!(native.eval_from_indices(&ix, b).to_bits(), want, "{b:?}");
         }
+    }
+
+    #[test]
+    fn an_engine_file_searches_exactly_like_the_f32_network_and_writes_itself_back_unchanged() {
+        let mut nn = Nnue::new(test_patterns());
+        nn.init_weights();
+        nn.set_mpc_sigma(Some(MpcSigma::from_array([
+            -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
+        ])));
+        nn.set_mpc_alpha(Some(alpha_for_test()));
+        nn.quantize();
+        let mut bytes = Vec::new();
+        nn.write_rows(&mut bytes).unwrap();
+
+        let mut rows = Nnue::new(test_patterns());
+        rows.read_from(&mut bytes.as_slice()).unwrap();
+        assert!(rows.ft.is_empty() && rows.pa.is_empty());
+        assert_eq!(rows.mpc_sigma(), nn.mpc_sigma());
+        assert_eq!(rows.mpc_alpha(), nn.mpc_alpha());
+        for b in &walk_boards() {
+            let ix = nn.indexer.init(b.black, b.white);
+            let want = nn.eval_from_indices(&ix, b).to_bits();
+            assert_eq!(rows.eval_from_indices(&ix, b).to_bits(), want, "{b:?}");
+        }
+        let mut again = Vec::new();
+        rows.write_rows(&mut again).unwrap();
+        assert!(again == bytes);
     }
 
     #[test]

@@ -91,8 +91,11 @@ through a network that can express interactions between features.
   values and the side to move's mobility; its output also takes the 256
   inputs directly
 
-The weights file's magic is `BBRVNN11`; the only other format read is the
-web model `nnue_to_web` writes (`BBRVWEB1`). Its header carries the accumulator width, the feature count and the phase-table and
+The trainer writes f32 (`BBRVNN11`, 1.2 GB). The engines load what
+`nnue_to_engine` writes from it (`BBRVNNI1`, 611 MB): both tables as the
+i16 rows the search reads, so it searches exactly like the f32 file but
+cannot be trained further. The browser loads the web model `nnue_to_web`
+writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
 model's own ProbCut calibration — σ(empties, depth, probe depth) and the
 per-position factor α — written by `nnue_mpccalib`

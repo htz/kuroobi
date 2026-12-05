@@ -634,7 +634,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
     let started = start.is_some();
     let mut nn = start.unwrap_or_else(|| NnueOf::<D>::new(patterns));
     match &init {
-        Some(p) => match nn.load(p) {
+        Some(p) => match nn.load_f32(p) {
             Ok(()) => println!("resumed from {}", p.display()),
             Err(e) => {
                 eprintln!("load {} failed: {e}", p.display());
