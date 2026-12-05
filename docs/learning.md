@@ -77,7 +77,7 @@ leaving every other stage untouched.
 After training, `nnue_mpccalib` measures the network's ProbCut σ (and
 α) and writes it into the same weights file
 (see [Search](search.md#probcut-mpc)); a network without it searches
-without ProbCut.
+without ProbCut. `nnue_to_engine` then writes the file the engines load.
 
 ### The step on the GPU (`--gpu`)
 

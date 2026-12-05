@@ -1,4 +1,4 @@
-//! Writes a trained NNUE as the engines load it, its feature tables as the i16 rows the search reads:
+//! Writes a trained NNUE as it ships, its feature tables as the i16 rows the search reads, zstd-compressed:
 //! `nnue_to_engine IN.bin OUT.bin`. Training keeps the f32 file; the output cannot be trained further.
 
 use std::path::Path;
@@ -15,11 +15,7 @@ fn main() -> ExitCode {
         eprintln!("{input}: {e}");
         return ExitCode::FAILURE;
     }
-    let written = std::fs::File::create(output).and_then(|f| {
-        let mut w = std::io::BufWriter::new(f);
-        nn.write_rows(&mut w)?;
-        std::io::Write::flush(&mut w)
-    });
+    let written = train::write_shipped(Path::new(output), |mut w| nn.write_rows(&mut w));
     if let Err(e) = written {
         eprintln!("{output}: {e}");
         return ExitCode::FAILURE;

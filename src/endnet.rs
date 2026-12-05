@@ -457,36 +457,41 @@ impl EndNet {
         let tmp = path.with_extension("tmp");
         {
             let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            f.write_all(MAGIC)?;
-            for n in [WIDTH, self.rows, BUCKETS, PLIES] {
-                f.write_all(&(n as u32).to_le_bytes())?;
-            }
-            let table: Vec<u8> = self
-                .table
-                .data(self.table_len())
-                .iter()
-                .map(|&x| x as u8)
-                .collect();
-            f.write_all(&table)?;
-            for v in [&self.bias, &self.out] {
-                for x in v {
-                    f.write_all(&x.to_le_bytes())?;
-                }
-            }
-            for v in [&self.out_bias, &self.mobility] {
-                for x in v {
-                    f.write_all(&x.to_le_bytes())?;
-                }
-            }
+            self.write_to(&mut f)?;
             let f = f.into_inner().map_err(|e| e.into_error())?;
             f.sync_all()?;
         }
         std::fs::rename(&tmp, path)
     }
 
+    pub fn write_to(&self, f: &mut impl Write) -> std::io::Result<()> {
+        f.write_all(MAGIC)?;
+        for n in [WIDTH, self.rows, BUCKETS, PLIES] {
+            f.write_all(&(n as u32).to_le_bytes())?;
+        }
+        let table: Vec<u8> = self
+            .table
+            .data(self.table_len())
+            .iter()
+            .map(|&x| x as u8)
+            .collect();
+        f.write_all(&table)?;
+        for v in [&self.bias, &self.out] {
+            for x in v {
+                f.write_all(&x.to_le_bytes())?;
+            }
+        }
+        for v in [&self.out_bias, &self.mobility] {
+            for x in v {
+                f.write_all(&x.to_le_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn load(path: &Path) -> std::io::Result<EndNet> {
         let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what);
-        let mut f = std::io::BufReader::new(std::fs::File::open(path)?);
+        let mut f = crate::weights_file::open(path)?;
         let mut magic = [0u8; 8];
         f.read_exact(&mut magic)?;
         if &magic != MAGIC {

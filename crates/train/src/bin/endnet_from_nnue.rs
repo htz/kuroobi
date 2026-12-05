@@ -24,7 +24,8 @@ fn main() -> ExitCode {
         eprintln!("{from}: {e}");
         return ExitCode::FAILURE;
     }
-    if let Err(e) = EndNet::from_weights(&nn.to_end_net()).save(Path::new(to)) {
+    let net = EndNet::from_weights(&nn.to_end_net());
+    if let Err(e) = train::write_shipped(Path::new(to), |mut w| net.write_to(&mut w)) {
         eprintln!("{to}: {e}");
         return ExitCode::FAILURE;
     }

@@ -1909,8 +1909,7 @@ impl<D: Dims> NnueOf<D> {
 
 impl<D: Dims> NnueOf<D> {
     pub fn load(&mut self, path: &std::path::Path) -> std::io::Result<()> {
-        let mut r = std::io::BufReader::new(std::fs::File::open(path)?);
-        self.read_from(&mut r)
+        self.read_from(&mut crate::weights_file::open(path)?)
     }
 
     /// [`Self::load`] for tools that train or re-derive the f32 tables, which only the trainer's file holds.

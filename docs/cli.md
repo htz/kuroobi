@@ -18,7 +18,7 @@ repository root or pass the paths.
 | Purpose | Command |
 |---|---|
 | Training | [`nnue_train`](#nnue_train) |
-| Assembling a model | [`nnue_mpccalib`](#nnue_mpccalib) [`endnet_from_nnue`](#endnet_from_nnue) |
+| Assembling a model | [`nnue_mpccalib`](#nnue_mpccalib) [`nnue_to_engine`](#nnue_to_engine) [`endnet_from_nnue`](#endnet_from_nnue) |
 | Training data and runtime resources | [`gendata`](#gendata) [`bookgen`](#bookgen) |
 | Playing | [`kuroobi-gtp`](#kuroobi-gtp) [`kuroobi-ggs`](#kuroobi-ggs) [`kuroobi-flipsight`](#kuroobi-flipsight) |
 
@@ -132,7 +132,7 @@ evaluator, so every new model needs its own.
 nnue_mpccalib [OPTIONS] <eval.bin> <file.rec>...
 
 nnue_mpccalib --threads 10 --max 6000 --write \
-  weights/eval.bin sample.rec
+  trained.bin sample.rec
 ```
 
 The source file has to span the empty counts the midgame searches; one
@@ -163,13 +163,24 @@ the options above it takes `--threads`, `--stride` and `--write`.
 
 ```sh
 nnue_mpccalib --alpha --threads 8 --stride 7 --write \
-  weights/eval.bin sample.rec
+  trained.bin sample.rec
+```
+
+### nnue_to_engine
+
+Writes a trained network as it ships (`eval.bin`): both feature tables as
+the i16 rows the search reads, zstd-compressed. It searches exactly like
+the trainer's f32 file at a seventh of its size, but cannot be trained
+further, so run it last, after `nnue_mpccalib`.
+
+```sh
+nnue_to_engine <trained.bin> <eval.bin>
 ```
 
 ### endnet_from_nnue
 
 Writes the endgame network a `nnue_train --endgame` run trained, rows
-rounded to i8.
+rounded to i8, zstd-compressed.
 
 ```sh
 endnet_from_nnue <trained.bin> <endgame.bin>

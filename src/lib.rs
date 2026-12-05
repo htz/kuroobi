@@ -42,6 +42,7 @@ pub mod solver;
 pub mod stability;
 pub mod time;
 pub mod trainer;
+pub mod weights_file;
 pub mod wthor;
 mod zeroed;
 pub mod zobrist;

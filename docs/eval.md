@@ -92,9 +92,11 @@ through a network that can express interactions between features.
   inputs directly
 
 The trainer writes f32 (`BBRVNN11`, 1.2 GB). The engines load what
-`nnue_to_engine` writes from it (`BBRVNNI1`, 611 MB): both tables as the
-i16 rows the search reads, so it searches exactly like the f32 file but
-cannot be trained further. The browser loads the web model `nnue_to_web`
+`nnue_to_engine` writes from it (`BBRVNNI1`, 611 MB, zstd-compressed to
+181 MB): both tables as the i16 rows the search reads, so it searches
+exactly like the f32 file but cannot be trained further. The endgame
+network ships zstd-compressed the same way (`endnet_from_nnue`, 114 MB to
+58 MB); the loader reads compressed and plain files alike. The browser loads the web model `nnue_to_web`
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
 model's own ProbCut calibration — σ(empties, depth, probe depth) and the
