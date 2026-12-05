@@ -259,6 +259,23 @@ impl PatternIndexer {
         score
     }
 
+    /// The colour-swapped position's rows: `mask_off[m]` plus mask `m`'s index after [`Self::swapped_index`].
+    #[inline]
+    pub fn swapped_rows(&self, indices: &PatternIndices, mask_off: &[u32]) -> [u32; MAX_MASKS] {
+        let mut f = [0u32; MAX_MASKS];
+        unsafe {
+            for m in 0..self.n_masks {
+                let pi = *self.mask_pattern.get_unchecked(m) as usize;
+                let swap = self
+                    .swap_tables
+                    .get_unchecked(self.patterns.get_unchecked(pi).size);
+                let idx = *swap.get_unchecked(*indices.idx.get_unchecked(m) as usize);
+                *f.get_unchecked_mut(m) = *mask_off.get_unchecked(m) + idx as u32;
+            }
+        }
+        f
+    }
+
     pub fn eval_sum_i8(&self, indices: &PatternIndices, flat: &[i8], mask_off: &[u32]) -> i32 {
         let mut score = 0i32;
         unsafe {
@@ -287,20 +304,6 @@ impl PatternIndexer {
             .iter()
             .map(|&pi| pattern_off[pi as usize])
             .collect()
-    }
-
-    /// `table`, rows of `width` laid out by `mask_off`, with each row moved to its colour-swapped index.
-    pub fn swap_colors<T: Copy>(&self, table: &[T], mask_off: &[u32], width: usize) -> Vec<T> {
-        let mut out = table.to_vec();
-        for (m, &off) in mask_off.iter().enumerate() {
-            let off = off as usize;
-            for i in 0..self.patterns[self.mask_pattern[m] as usize].table_size() {
-                let j = self.swapped_index(m, i);
-                out[(off + i) * width..][..width]
-                    .copy_from_slice(&table[(off + j) * width..][..width]);
-            }
-        }
-        out
     }
 }
 
