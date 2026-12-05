@@ -230,13 +230,11 @@ fn packed_index(out: usize, inp: usize, n_out: usize) -> usize {
 }
 
 pub(super) struct StackQ<D: Dims> {
-    /// Transformer rows per perspective, `[feature][ACC]`, the White copy pre-swapped.
+    /// Transformer rows, `[feature][ACC]`, read through the side to move's features ([`NnueOf::features_player`]).
     ft_b: Vec<i16>,
-    ft_w: Vec<i16>,
     ft_bias: Vec<i16>,
-    /// Phase-adaptive rows per perspective, `[bucket][feature][PA]`.
+    /// Phase-adaptive rows, `[bucket][feature][PA]`.
     pa_b: Vec<i16>,
-    pa_w: Vec<i16>,
     pa_bias: Vec<i16>,
     /// Per stage, packed (see [`packed_index`]).
     l1_w: Vec<i8>,
@@ -274,10 +272,8 @@ impl<D: Dims> Default for StackQ<D> {
     fn default() -> Self {
         StackQ {
             ft_b: Vec::new(),
-            ft_w: Vec::new(),
             ft_bias: Vec::new(),
             pa_b: Vec::new(),
-            pa_w: Vec::new(),
             pa_bias: Vec::new(),
             l1_w: Vec::new(),
             l1_b: Vec::new(),
@@ -341,12 +337,6 @@ impl<D: Dims> StackQ<D> {
 
         let ft_bias = net.ft_bias.iter().map(|&v| row(v)).collect();
         let pa_bias = net.pa_bias.iter().map(|&v| row(v)).collect();
-
-        let ft_w = net.indexer.swap_colors(&ft_b, &net.mask_off, D::ACC);
-        let pa_w = pa_b
-            .chunks(net.n_features * D::PA)
-            .flat_map(|bucket| net.indexer.swap_colors(bucket, &net.mask_off, D::PA))
-            .collect();
 
         let qi8 = |v: f32| -> i8 { (v * 64.0).round().clamp(-127.0, 127.0) as i8 };
         let mut l1_w = vec![0i8; SO_STAGES * l1_chunks * 4 * D::L1];
@@ -413,10 +403,8 @@ impl<D: Dims> StackQ<D> {
 
         StackQ {
             ft_b,
-            ft_w,
             ft_bias,
             pa_b,
-            pa_w,
             pa_bias,
             l1_w,
             l1_b,
@@ -453,17 +441,12 @@ impl<D: Dims> StackQ<D> {
         }
     }
 
-    /// The rows for `player` to move: the transformer's, and the phase rows of `stage`'s bucket.
+    /// The transformer's rows, and the phase rows of `stage`'s bucket.
     #[inline(always)]
-    fn tables(&self, net: &NnueOf<D>, player: Color, stage: usize) -> (&[i16], &[i16]) {
-        let (ft, pa) = if player == Color::Black {
-            (&self.ft_b, &self.pa_b)
-        } else {
-            (&self.ft_w, &self.pa_w)
-        };
+    fn tables(&self, net: &NnueOf<D>, stage: usize) -> (&[i16], &[i16]) {
         let base = D::pa_bucket(stage) * net.n_features * D::PA;
-        // `pa` holds every bucket's rows, so the start is inside it.
-        (ft, unsafe { pa.get_unchecked(base..) })
+        // `pa_b` holds every bucket's rows, so the start is inside it.
+        (&self.ft_b, unsafe { self.pa_b.get_unchecked(base..) })
     }
 
     /// The score in discs for the side to move.
@@ -476,8 +459,8 @@ impl<D: Dims> StackQ<D> {
         stage: usize,
         mob: usize,
     ) -> f32 {
-        let rows = net.features_black(indices);
-        D::read_out(net, &rows, player, stage, mob) as f32 / OUT_PER_DISC
+        let rows = net.features_player(indices, player);
+        D::read_out(net, &rows, stage, mob) as f32 / OUT_PER_DISC
     }
 
     /// [`Dims::read_out`] in the kernel that takes any width.
@@ -487,11 +470,10 @@ impl<D: Dims> StackQ<D> {
         &self,
         net: &NnueOf<D>,
         rows: &[u32; MAX_MASKS],
-        player: Color,
         stage: usize,
         mob: usize,
     ) -> i32 {
-        let (ft, pa) = self.tables(net, player, stage);
+        let (ft, pa) = self.tables(net, stage);
         let st = so_stage(stage);
         unsafe { self.eval_simd128(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
     }
@@ -514,11 +496,10 @@ impl<D: Dims> StackQ<D> {
         &self,
         net: &NnueOf<D>,
         rows: &[u32; MAX_MASKS],
-        player: Color,
         stage: usize,
         mob: usize,
     ) -> i32 {
-        let (ft, pa) = self.tables(net, player, stage);
+        let (ft, pa) = self.tables(net, stage);
         self.eval_scalar(ft, pa, rows, net.n_masks, so_stage(stage), stage, mob)
     }
 
@@ -786,11 +767,10 @@ impl StackQ<MainDims> {
         &self,
         net: &Nnue,
         rows: &[u32; MAX_MASKS],
-        player: Color,
         stage: usize,
         mob: usize,
     ) -> i32 {
-        let (ft, pa) = self.tables(net, player, stage);
+        let (ft, pa) = self.tables(net, stage);
         let st = so_stage(stage);
         unsafe { self.eval_neon(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
     }
@@ -806,11 +786,10 @@ impl StackQ<MainDims> {
         &self,
         net: &Nnue,
         rows: &[u32; MAX_MASKS],
-        player: Color,
         stage: usize,
         mob: usize,
     ) -> i32 {
-        let (ft, pa) = self.tables(net, player, stage);
+        let (ft, pa) = self.tables(net, stage);
         let st = so_stage(stage);
         unsafe { self.eval_avx2(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
     }
@@ -828,11 +807,10 @@ impl StackQ<MainDims> {
         &self,
         net: &Nnue,
         rows: &[u32; MAX_MASKS],
-        player: Color,
         stage: usize,
         mob: usize,
     ) -> i32 {
-        self.read_out_portable(net, rows, player, stage, mob)
+        self.read_out_portable(net, rows, stage, mob)
     }
 
     /// Two siblings' scores: the same values as two [`StackQ::eval`] calls.
@@ -846,9 +824,9 @@ impl StackQ<MainDims> {
     ) -> (f32, f32) {
         #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
         {
-            let ra = net.features_black(indices.0);
-            let rb = net.features_black(indices.1);
-            let (ft, pa) = self.tables(net, player, stage);
+            let ra = net.features_player(indices.0, player);
+            let rb = net.features_player(indices.1, player);
+            let (ft, pa) = self.tables(net, stage);
             let (a, b) = unsafe {
                 self.eval_pair_neon(
                     ft.as_ptr(),
@@ -1412,8 +1390,8 @@ mod tests {
     fn scalar_discs(nn: &Nnue, board: &Board) -> f32 {
         let ix = nn.indices(board.black, board.white);
         let stage = crate::nnue::stage(board);
-        let rows = nn.features_black(&ix);
-        let (ft, pa) = nn.sq.tables(nn, board.player(), stage);
+        let rows = nn.features_player(&ix, board.player());
+        let (ft, pa) = nn.sq.tables(nn, stage);
         nn.sq.eval_scalar(
             ft,
             pa,

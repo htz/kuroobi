@@ -139,14 +139,8 @@ pub trait Dims: sealed::Sealed + Sized + Send + Sync + 'static {
         so_stage(stage) * Self::PA_BUCKETS / SO_STAGES
     }
 
-    /// The integer read-out's sum for `rows`, Black's feature rows of the position `player` is to move in.
-    fn read_out(
-        net: &NnueOf<Self>,
-        rows: &[u32; MAX_MASKS],
-        player: Color,
-        stage: usize,
-        mob: usize,
-    ) -> i32;
+    /// The integer read-out's sum for `rows`, the side to move's feature rows ([`NnueOf::features_player`]).
+    fn read_out(net: &NnueOf<Self>, rows: &[u32; MAX_MASKS], stage: usize, mob: usize) -> i32;
 }
 
 /// The network the engine evaluates with ([`Nnue`]).
@@ -179,14 +173,8 @@ impl Dims for MainDims {
     type L2Q<T: Copy + Send + Sync> = [T; SO_L2 / 4];
 
     #[inline(always)]
-    fn read_out(
-        net: &Nnue,
-        rows: &[u32; MAX_MASKS],
-        player: Color,
-        stage: usize,
-        mob: usize,
-    ) -> i32 {
-        net.sq.read_out(net, rows, player, stage, mob)
+    fn read_out(net: &Nnue, rows: &[u32; MAX_MASKS], stage: usize, mob: usize) -> i32 {
+        net.sq.read_out(net, rows, stage, mob)
     }
 }
 
@@ -234,14 +222,8 @@ impl Dims for OrderDims {
     type L2Q<T: Copy + Send + Sync> = [T; ORDER_L2 / 4];
 
     #[inline(always)]
-    fn read_out(
-        net: &OrderNnue,
-        rows: &[u32; MAX_MASKS],
-        player: Color,
-        stage: usize,
-        mob: usize,
-    ) -> i32 {
-        net.sq.read_out_portable(net, rows, player, stage, mob)
+    fn read_out(net: &OrderNnue, rows: &[u32; MAX_MASKS], stage: usize, mob: usize) -> i32 {
+        net.sq.read_out_portable(net, rows, stage, mob)
     }
 }
 
@@ -287,14 +269,8 @@ impl Dims for EndDims {
     type L1Q<T: Copy + Send + Sync> = [T; END_L1 / 4];
     type L2Q<T: Copy + Send + Sync> = [T; END_L2 / 4];
 
-    fn read_out(
-        net: &NnueOf<EndDims>,
-        rows: &[u32; MAX_MASKS],
-        player: Color,
-        stage: usize,
-        mob: usize,
-    ) -> i32 {
-        net.sq.read_out_portable(net, rows, player, stage, mob)
+    fn read_out(net: &NnueOf<EndDims>, rows: &[u32; MAX_MASKS], stage: usize, mob: usize) -> i32 {
+        net.sq.read_out_portable(net, rows, stage, mob)
     }
 }
 
@@ -1325,13 +1301,7 @@ impl<D: Dims> NnueOf<D> {
         if player == Color::Black {
             return self.features_black(indices);
         }
-        let mut f = [0u32; MAX_MASKS];
-        let raw = indices.raw();
-        for m in 0..self.n_masks {
-            let idx = self.indexer.swapped_index(m, raw[m] as usize) as u32;
-            f[m] = self.mask_off[m] + idx;
-        }
-        f
+        self.indexer.swapped_rows(indices, &self.mask_off)
     }
 
     #[inline]
