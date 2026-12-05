@@ -28,10 +28,7 @@ export function useEngine(enabled: boolean) {
     // A page left mid-search would keep the next one waiting behind that search.
     return () => {
       e.onProgress = () => {};
-      if (e.busy) {
-        sharedReady = false;
-        e.restart().then(() => { sharedReady = true; }, () => {});
-      }
+      if (e.busy) e.cancel();
     };
   }, [enabled]);
   return { engine, progress, ready, failed };

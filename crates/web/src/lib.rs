@@ -255,6 +255,13 @@ pub extern "C" fn stop() {
     with_ai((), |ai| ai.engine.stop_handle().stop());
 }
 
+/// The address of the flag [`stop`] sets. On shared memory the page sets it directly: the worker running a search
+/// reads no messages until the search returns.
+#[no_mangle]
+pub extern "C" fn stop_flag() -> usize {
+    with_ai(0, |ai| ai.engine.stop_handle().flag_ptr() as usize)
+}
+
 /// The value of the last search in discs for the mover.
 #[no_mangle]
 pub extern "C" fn last_score() -> f32 {

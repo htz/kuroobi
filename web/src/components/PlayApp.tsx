@@ -152,7 +152,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     setHints(null);
     if (hintsBusy.current) {
       hintsBusy.current = false;
-      engine?.restart();
+      engine?.cancel();
     }
   };
 
@@ -220,7 +220,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
   const begin = () => {
     gen.current++;
     dropHints();
-    if (thinking) engine?.restart();
+    if (thinking) engine?.cancel();
     else engine?.newGame();
     setGame(setup);
     setThinkingSince(null);
@@ -244,7 +244,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     gen.current++;
     dropHints();
     if (thinking) {
-      engine?.restart();
+      engine?.cancel();
       setThinkingSince(null);
     }
     setGame(setup);
@@ -261,7 +261,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     setSettling(false);
     if (thinking) {
       gen.current++;
-      engine?.restart();
+      engine?.cancel();
       setThinkingSince(null);
     }
     for (let i = moves.length - 1; i >= 0; i--) {
@@ -292,7 +292,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
 
   const stopAll = () => {
     wgen.current++;
-    engine?.restart();
+    engine?.cancel();
     setWhole(null);
   };
 

@@ -98,7 +98,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
 
   const stop = () => {
     gen.current++;
-    engine?.restart();
+    engine?.cancel();
     setRunning(null);
   };
 

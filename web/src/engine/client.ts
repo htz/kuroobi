@@ -1,11 +1,12 @@
 import type { Cell, Side } from '../lib/othello';
-import type { Choice, Level, Reply, Request, Valued, Value } from './protocol';
+import type { Choice, Control, Level, Reply, Request, Valued, Value } from './protocol';
 
 type Dist<T> = T extends unknown ? Omit<T, 'id'> : never;
 
 /**
- * The engine in a worker. A search holds the worker until it returns, so stopping one means
- * replacing the worker: the new one reads the model back from the browser's cache.
+ * The engine in a worker. A search holds the worker until it returns: on shared memory the page stops it through the
+ * engine's own flag; elsewhere stopping one means replacing the worker, which reads the model back from the browser's
+ * cache.
  */
 export class Engine {
   private worker!: Worker;
@@ -16,6 +17,8 @@ export class Engine {
   ready!: Promise<void>;
   /** The threads it searches on, known once ready. */
   threads = 1;
+  private stopFlag: { bytes: Uint8Array; at: number } | null = null;
+  private cancelled: Int32Array | null = null;
 
   constructor() {
     this.start();
@@ -23,12 +26,16 @@ export class Engine {
 
   private start() {
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.stopFlag = null;
+    this.cancelled = self.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4)) : null;
+    if (this.cancelled) this.worker.postMessage({ kind: 'cancelled', through: this.cancelled } satisfies Control);
     this.ready = new Promise((resolve, reject) => {
       this.worker.onmessage = (e: MessageEvent<Reply>) => {
         const r = e.data;
         if (r.kind === 'progress') this.onProgress(r.loaded, r.total);
         else if (r.kind === 'ready') {
           this.threads = r.threads;
+          if (r.stop) this.stopFlag = { bytes: new Uint8Array(r.stop.buffer), at: r.stop.at };
           resolve();
         }
         else if (r.kind === 'failed') reject(new Error(r.message));
@@ -40,6 +47,18 @@ export class Engine {
         }
       };
     });
+  }
+
+  /**
+   * Ends whatever the engine is doing and drops what is queued; their replies still come, from searches cut short.
+   * Without shared memory the worker is replaced instead, and those replies never come.
+   */
+  cancel() {
+    if (this.stopFlag && this.cancelled) {
+      Atomics.store(this.cancelled, 0, this.next - 1);
+      Atomics.store(this.stopFlag.bytes, this.stopFlag.at, 1);
+    }
+    else void this.restart();
   }
 
   /** Ends whatever the engine is doing; replies still owed never come. */

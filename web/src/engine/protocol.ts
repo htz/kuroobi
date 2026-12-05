@@ -13,6 +13,9 @@ export type Request =
   | { id: number; kind: 'clock'; cells: Cell[]; turn: Side; ms: number; book?: boolean }
   | { id: number; kind: 'newGame' };
 
+/** On shared memory, the last request id the page no longer wants, which the page raises itself. */
+export type Control = { kind: 'cancelled'; through: Int32Array };
+
 /** KUROOBI's move, and what it took: `nodes` searched in `ms` milliseconds. */
 /** `selective`: a selective endgame solve's confidence in %, 0 when it was not one. `book`: played from the book. `budget`: the ms a clock gave it, 0 off the clock. */
 export type Choice = { move: number; score: number; depth: number; exact: boolean; selective: number; book: boolean; nodes: number; ms: number; budget: number };
@@ -22,7 +25,8 @@ export type Value = { score: number; exact: boolean; depth: number; selective: n
 
 export type Reply =
   | { kind: 'progress'; loaded: number; total: number }
-  | { kind: 'ready'; threads: number }
+  /** `stop`: on shared memory, the engine's stop flag, which the page sets itself to end a search at once. */
+  | { kind: 'ready'; threads: number; stop?: { buffer: SharedArrayBuffer; at: number } }
   | { kind: 'failed'; message: string }
   | { id: number; kind: 'choose'; choice: Choice }
   /** Sent as a clock move starts: the ms its search begins with, before the move comes back. */

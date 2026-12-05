@@ -188,4 +188,16 @@ export class KuroobiAI {
   stop() {
     this.x.stop();
   }
+
+  /**
+   * On shared memory, the flag `stop()` sets: storing 1 in `new Uint8Array(buffer)[at]` (with `Atomics.store`) from
+   * another thread ends the search running here. `null` on memory that is not shared.
+   * @returns {{ buffer: SharedArrayBuffer, at: number } | null}
+   */
+  stopFlag() {
+    const buffer = this.x.memory.buffer;
+    return typeof SharedArrayBuffer !== 'undefined' && buffer instanceof SharedArrayBuffer
+      ? { buffer, at: this.x.stop_flag() }
+      : null;
+  }
 }
