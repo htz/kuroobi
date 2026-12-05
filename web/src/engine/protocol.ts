@@ -5,8 +5,8 @@ import type { Cell, Side } from '../lib/othello';
 export type Level = { depth: number; solve: number };
 
 export type Request =
-  /** `book: false` searches even where the book has the position. */
-  | { id: number; kind: 'choose'; cells: Cell[]; turn: Side; level: Level; book?: boolean }
+  /** `book: false` searches even where the book has the position; `tolerance`: how far below the best a book move may be picked (1 disc unless given). */
+  | { id: number; kind: 'choose'; cells: Cell[]; turn: Side; level: Level; book?: boolean; tolerance?: number }
   | { id: number; kind: 'evaluate'; cells: Cell[]; turn: Side; level: Level }
   | { id: number; kind: 'analyze'; cells: Cell[]; turn: Side; depth: number }
   | { id: number; kind: 'book'; cells: Cell[]; turn: Side }

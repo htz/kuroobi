@@ -176,10 +176,18 @@
     "empty": "「棋譜を分析」で評価値を出します"
   },
   "strength": {
-    "preset": "Lv{n} · {depth} 手 · 読切 {solve} マス",
+    "preset": "Lv{n}",
     "custom": "カスタム",
     "depth": "深さ",
-    "solve": "読切"
+    "solve": "読切",
+    "search": "探索",
+    "searchValue": "{n} 手",
+    "solveValue": "残り {n} マス",
+    "book": "定石",
+    "bookValue": "{n} 手目まで",
+    "bookAll": "制限なし",
+    "tolerance": "定石の幅",
+    "toleranceValue": "{n} 石"
   },
   "kifu": {
     "move": "手",

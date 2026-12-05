@@ -133,6 +133,13 @@ pub extern "C" fn set_use_book(on: u32) {
     with_ai((), |ai| ai.engine.set_use_book(on != 0));
 }
 
+/// How far below the best a book move may be and still be picked at random: `discs` at the start, narrowing to
+/// none at move 30.
+#[no_mangle]
+pub extern "C" fn set_book_tolerance(discs: f32) {
+    with_ai((), |ai| ai.engine.set_book_tolerance(discs));
+}
+
 /// Forgets what earlier games left in the tables.
 #[no_mangle]
 pub extern "C" fn new_game() {

@@ -100,7 +100,9 @@ self.onmessage = async (e: MessageEvent<Request | Control>) => {
   const { black, white } = bits(req.cells);
   ai.setPosition(black, white, req.turn === 1);
   const t0 = performance.now();
-  if (req.kind === 'choose' || req.kind === 'clock') ai.useBook(req.book !== false);
+  // The book stays on for the graph's values whatever the last move was told.
+  if (req.kind === 'choose' || req.kind === 'clock' || req.kind === 'evaluate') ai.useBook(req.kind === 'evaluate' || req.book !== false);
+  if (req.kind === 'choose' || req.kind === 'clock') ai.bookTolerance(req.kind === 'choose' ? req.tolerance ?? 1 : 1);
   if (req.kind === 'choose') {
     const c = late ? ai.chooseLevel(1, 0) : ai.chooseLevel(req.level.depth, req.level.solve);
     post({ id: req.id, kind: 'choose', choice: { ...c, budget: 0, ms: performance.now() - t0 } });
