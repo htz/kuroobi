@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from './primitives';
 import { Col, Divider, Empty, TableHead, TableRow, picked as pickedStyle } from './layout';
 import { t } from '../i18n';
-import { wholeEval } from '../evalfmt';
+import { wholeEval, wholeValue } from '../evalfmt';
 
 export type StoneColor = 'b' | 'w';
 
@@ -106,7 +106,7 @@ export function StoneDot({ color, size = 9 }: { color: StoneColor; size?: number
 /** `selective`: a selective endgame solve's confidence in %, drawn as a ring between a solve and a search. */
 export type GraphPoint = { value: number; exact?: boolean; book?: boolean; selective?: number };
 
-export function EvalGraph({ points, plies, cursor, blunder, busy, extra, onJump, moveName, open }: {
+export function EvalGraph({ points: sent, plies, cursor, blunder, busy, extra, onJump, moveName, open }: {
   points: (GraphPoint | undefined)[];
   plies?: number;
   cursor?: number;
@@ -117,6 +117,7 @@ export function EvalGraph({ points, plies, cursor, blunder, busy, extra, onJump,
   moveName: (n: number) => string | undefined;
   open?: boolean;
 }) {
+  const points = useMemo(() => sent.map(p => p && { ...p, value: wholeValue(p.value) }), [sent]);
   const [hover, setHover] = React.useState<number | null>(null);
   const [box, setBox] = React.useState({ w: 0, h: 0 });
   const obs = React.useRef<ResizeObserver | null>(null);
@@ -783,7 +784,7 @@ export function MoveScrub({ plies, cursor, blunder, onSeek, nav = true }: {
   );
 }
 
-export function EvalTrend({ points, plies, height = 96, title, split, aligned, opening, names }: {
+export function EvalTrend({ points: sent, plies, height = 96, title, split, aligned, opening, names }: {
   points: {
     x: number; mine: number | null; opp: number | null;
     mySecs?: number | null; oppSecs?: number | null;
@@ -801,6 +802,11 @@ export function EvalTrend({ points, plies, height = 96, title, split, aligned, o
   /** Player names for the two lines (the graph never says "me": GGS screens name everyone). */
   names: { mine: string; opp: string };
 }) {
+  const points = useMemo(() => sent.map(p => ({
+    ...p,
+    mine: p.mine == null ? null : wholeValue(p.mine),
+    opp: p.opp == null ? null : wholeValue(p.opp),
+  })), [sent]);
   // The next game of a series can start with fewer points while the pointer is still over the graph.
   const [hovered, setAt] = React.useState<number | null>(null);
   const at = hovered != null && hovered < points.length ? hovered : null;

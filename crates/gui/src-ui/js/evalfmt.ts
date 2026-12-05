@@ -1,6 +1,9 @@
-/** An eval as shown on screen: whole discs, halves away from zero (as the engine rounds), no sign on zero. */
+/** An eval as a whole number of discs, halves away from zero (as the engine rounds). */
+export const wholeValue = (v: number): number => Math.sign(v) * Math.round(Math.abs(v)) || 0;
+
+/** An eval as shown on screen: [`wholeValue`], no sign on zero. */
 export const wholeEval = (v: number, minus = '-'): string => {
-  const r = Math.sign(v) * Math.round(Math.abs(v));
+  const r = wholeValue(v);
   return r > 0 ? `+${r}` : r < 0 ? `${minus}${-r}` : '0';
 };
 
