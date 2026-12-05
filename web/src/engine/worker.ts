@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { KuroobiAI } from '../../../crates/web/kuroobi_ai.js';
 import { bits } from '../lib/othello';
-import { MODEL_INDEX, WASM_MT_URL, WASM_URL, type ModelFile, type ModelIndex, type Reply, type Request } from './protocol';
+import { MODEL_INDEX, WASM_MT_URL, WASM_URL, type Control, type ModelFile, type ModelIndex, type Reply, type Request } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 const post = (r: Reply) => self.postMessage(r);
@@ -77,13 +77,21 @@ function load({ model: m, order, book }: Model): Promise<KuroobiAI> {
 
 const ready: Promise<KuroobiAI> = model().then(load);
 ready.then(
-  () => post({ kind: 'ready', threads: THREADS }),
+  (ai) => post({ kind: 'ready', threads: THREADS, stop: ai.stopFlag() ?? undefined }),
   (e: unknown) => post({ kind: 'failed', message: String(e) }),
 );
 
-self.onmessage = async (e: MessageEvent<Request>) => {
+let cancelled: Int32Array | null = null;
+
+self.onmessage = async (e: MessageEvent<Request | Control>) => {
   const req = e.data;
+  if (req.kind === 'cancelled') {
+    cancelled = req.through;
+    return;
+  }
   const ai = await ready;
+  // A request the page dropped before it began still owes a reply: the shallowest search gives one at once.
+  const late = cancelled !== null && req.id <= Atomics.load(cancelled, 0);
   if (req.kind === 'newGame') {
     ai.newGame();
     post({ id: req.id, kind: 'newGame' });
@@ -94,18 +102,19 @@ self.onmessage = async (e: MessageEvent<Request>) => {
   const t0 = performance.now();
   if (req.kind === 'choose' || req.kind === 'clock') ai.useBook(req.book !== false);
   if (req.kind === 'choose') {
-    const c = ai.chooseLevel(req.level.depth, req.level.solve);
+    const c = late ? ai.chooseLevel(1, 0) : ai.chooseLevel(req.level.depth, req.level.solve);
     post({ id: req.id, kind: 'choose', choice: { ...c, budget: 0, ms: performance.now() - t0 } });
   }
   else if (req.kind === 'clock') {
-    post({ id: req.id, kind: 'budget', ms: ai.clockBudget(req.ms) });
-    const c = ai.choose(req.ms);
+    const ms = late ? 1 : req.ms;
+    post({ id: req.id, kind: 'budget', ms: ai.clockBudget(ms) });
+    const c = ai.choose(ms);
     post({ id: req.id, kind: 'choose', choice: { ...c, ms: performance.now() - t0 } });
   }
   else if (req.kind === 'book') post({ id: req.id, kind: 'book', moves: ai.bookMoves() });
-  else if (req.kind === 'evaluate') post({ id: req.id, kind: 'evaluate', value: ai.evaluate(req.level.depth, req.level.solve) });
+  else if (req.kind === 'evaluate') post({ id: req.id, kind: 'evaluate', value: late ? ai.evaluate(1, 0) : ai.evaluate(req.level.depth, req.level.solve) });
   else {
-    const moves = ai.analyze(req.depth);
+    const moves = ai.analyze(late ? 1 : req.depth);
     post({ id: req.id, kind: 'analyze', moves, nodes: ai.lastNodes(), ms: performance.now() - t0 });
   }
 };

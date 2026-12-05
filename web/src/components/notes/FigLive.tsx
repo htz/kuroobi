@@ -23,7 +23,8 @@ const CLOCKS = [60, 10, 3];
 const problem = (no: number) => FFO_SETS.flatMap((s) => s.problems.map((p) => ({ set: s.name, p }))).find((x) => x.p.no === no)!;
 
 /** A run, given the engine once it is ready. */
-type Job = (engine: Engine) => Promise<void>;
+/** `dropped` tells whether Stop was pressed since the job began: a stopped search still answers, cut short. */
+type Job = (engine: Engine, dropped: () => boolean) => Promise<void>;
 type Row = { label: string; cells: string[] };
 /** `live` while the search runs: `used` is then the time since the budget came. */
 type ClockRow = { s: number; budget: number; used: number; live?: boolean; move?: number; score?: number; depth?: number; nodes?: number };
@@ -47,6 +48,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
   const [rows, setRows] = React.useState<Row[]>([]);
   const [clockRows, setClockRows] = React.useState<ClockRow[]>([]);
   const tick = React.useRef(0);
+  const gen = React.useRef(0);
   const tt = React.useRef({ runs: 0, cleared: true });
   const [ttCleared, setTtCleared] = React.useState(true);
 
@@ -65,7 +67,8 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     if (!job || !ready || !engine) return;
     setJob(null);
     setRunning(true);
-    job(engine).catch((e: unknown) => console.error(e)).finally(() => setRunning(false));
+    const g = gen.current;
+    job(engine, () => g !== gen.current).catch((e: unknown) => console.error(e)).finally(() => setRunning(false));
   }, [job, ready, engine]);
 
   const start = (f: Job) => {
@@ -77,7 +80,8 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     setClockRows((rs) => rs.filter((r) => !r.live));
     setJob(null);
     setRunning(false);
-    void engine?.restart();
+    gen.current++;
+    engine?.cancel();
   };
   const pick = (v: number) => {
     setNo(v);
@@ -86,9 +90,10 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     setRows([]);
   };
 
-  const solve = () => start(async (e) => {
+  const solve = () => start(async (e, dropped) => {
     await e.newGame();
     const r = await e.analyzeTimed(pos.cells, pos.turn, empties);
+    if (dropped()) return;
     setEvals(Object.fromEntries(r.moves.map((m, i) => [m.move, { score: m.score, best: i === 0, src: 'solve' as const }])));
     setKv([
       [L('value'), fmt(Math.round(r.moves[0]?.score ?? 0), { sign: true })],
@@ -99,10 +104,11 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     ]);
   });
 
-  const selective = (exact: boolean) => start(async (e) => {
+  const selective = (exact: boolean) => start(async (e, dropped) => {
     await e.newGame();
     // One square short of the solve, the levels' rule reads it selectively at its mildest cut.
     const c = await e.choose(pos.cells, pos.turn, { depth: 60, solve: exact ? empties : empties - 1 }, false);
+    if (dropped()) return;
     const row: Row = {
       label: exact ? L('exact') : L('selective'),
       cells: [fmt(Math.round(c.score), { sign: true }), c.selective ? c.selective + '%' : '—', Math.round(c.nodes).toLocaleString('en'), sec(c.ms)],
@@ -111,9 +117,10 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     setRows((rs) => [L('selective'), L('exact')].flatMap((l) => (l === row.label ? [row] : rs.filter((r) => r.label === l))));
   });
 
-  const read = () => start(async (e) => {
+  const read = () => start(async (e, dropped) => {
     if (tt.current.runs === 0) await e.newGame();
     const c = await e.choose(pos.cells, pos.turn, { depth: TT_DEPTH, solve: 0 }, false);
+    if (dropped()) return;
     const n = ++tt.current.runs;
     const label = tt.current.cleared && n > 1 ? L('cleared', { n }) : L('nth', { n });
     tt.current.cleared = false;
@@ -126,7 +133,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     setTtCleared(true);
   });
 
-  const clock = () => start(async (e) => {
+  const clock = () => start(async (e, dropped) => {
     // Each move starts from an empty table, as a game's first move on this clock would.
     await e.newGame();
     const put = (row: ClockRow) => setClockRows((rs) => [...rs.filter((r) => r.s !== secs), row].sort((a, b) => b.s - a.s));
@@ -141,6 +148,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
       frame();
     }, false);
     cancelAnimationFrame(tick.current);
+    if (dropped()) return;
     // A hard position lengthens the budget while it reads; a move taken without a search has none and keeps the first.
     put({ s: secs, budget: c.budget || first, used: c.ms, move: c.move, score: c.score, depth: c.depth, nodes: c.nodes });
   });

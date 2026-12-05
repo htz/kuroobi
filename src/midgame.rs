@@ -388,6 +388,10 @@ impl StopHandle {
     pub fn reset(&self) {
         self.0.store(false, std::sync::atomic::Ordering::Relaxed);
     }
+    /// Where the flag sits, for a page on shared memory to stop a search the worker running it cannot hear.
+    pub fn flag_ptr(&self) -> *const std::sync::atomic::AtomicBool {
+        std::sync::Arc::as_ptr(&self.0)
+    }
     #[inline]
     pub fn is_stopped(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Relaxed)
@@ -646,6 +650,9 @@ mod single_thread_stop {
         pub fn reset(&self) {
             self.0.stopped.store(false, Relaxed);
             *self.0.watch.lock().unwrap() = None;
+        }
+        pub fn flag_ptr(&self) -> *const AtomicBool {
+            &self.0.stopped
         }
         #[inline]
         pub fn is_stopped(&self) -> bool {

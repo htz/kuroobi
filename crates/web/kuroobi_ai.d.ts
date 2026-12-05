@@ -47,4 +47,9 @@ export class KuroobiAI {
   /** The positions the last search or analysis took. */
   lastNodes(): number;
   stop(): void;
+  /**
+   * On shared memory, the flag `stop()` sets: storing 1 in `new Uint8Array(buffer)[at]` (with `Atomics.store`) from
+   * another thread ends the search running here. `null` on memory that is not shared.
+   */
+  stopFlag(): { buffer: SharedArrayBuffer; at: number } | null;
 }
