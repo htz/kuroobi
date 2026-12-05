@@ -105,6 +105,11 @@ export class KuroobiAI {
     this.x.set_use_book(on ? 1 : 0);
   }
 
+  /** How far below the best a book move may be and still be picked at random, in discs at the start (narrowing to none at move 30). */
+  bookTolerance(discs) {
+    this.x.set_book_tolerance(discs);
+  }
+
   newGame() {
     this.x.new_game();
   }

@@ -355,6 +355,15 @@ export const LEVELS: Levels[] = [
   { depth: 24, solve: 26 },
 ];
 export const LEVEL0 = LEVELS[6];
+
+/** How a level plays the book, by search depth: from it for the first `moves` moves only, and picking any book move
+ *  within `tolerance` discs of the best. The book's values would otherwise make the low levels flawless in the opening. */
+const BOOK_STYLES: { depth: number; moves: number; tolerance: number }[] = [
+  { depth: 1, moves: 2, tolerance: 0 }, { depth: 2, moves: 4, tolerance: 8 }, { depth: 4, moves: 8, tolerance: 6 },
+  { depth: 6, moves: 12, tolerance: 4 }, { depth: 8, moves: 16, tolerance: 3 }, { depth: 10, moves: 20, tolerance: 2 },
+  { depth: 12, moves: 24, tolerance: 1.5 }, { depth: 14, moves: 30, tolerance: 1 }, { depth: 16, moves: 60, tolerance: 1 },
+];
+export const bookStyle = (v: Levels) => [...BOOK_STYLES].reverse().find((s) => s.depth <= v.depth) ?? BOOK_STYLES[0];
 const SOLVE_MAX = 36;
 
 export function clampLevels(v: Levels): Levels {
@@ -367,18 +376,20 @@ export const levelLabel = (lang: Lang, v: Levels): string => {
   return i >= 0 ? 'Lv' + (i + 1) : t(lang, 'strength.custom');
 };
 
-export function Strength({ lang, label, value, onChange, disabled }: {
-  lang: Lang; label: string; value: Levels; onChange: (v: Levels) => void; disabled?: boolean;
+/** `book`: the level plays a game, so how it plays the book is listed too. */
+export function Strength({ lang, label, value, onChange, disabled, book }: {
+  lang: Lang; label: string; value: Levels; onChange: (v: Levels) => void; disabled?: boolean; book?: boolean;
 }) {
   const S = (key: string, vars?: Record<string, string | number>) => t(lang, 'strength.' + key, vars);
   const [picked, setPicked] = React.useState(false);
   const preset = LEVELS.findIndex((l) => l.depth === value.depth && l.solve === value.solve);
   const custom = picked || preset < 0;
+  const style = bookStyle(value);
   const numbers = (min: number) => Array.from({ length: SOLVE_MAX - min + 1 }, (_, i) => [String(min + i), String(min + i)] as [string, string]);
   return (
     <Field label={label}>
       <Select label={label} value={custom ? 'custom' : String(preset)} disabled={disabled}
-        options={[...LEVELS.map((l, i) => [String(i), S('preset', { n: i + 1, depth: l.depth, solve: l.solve })] as [string, string]),
+        options={[...LEVELS.map((l, i) => [String(i), S('preset', { n: i + 1 })] as [string, string]),
                   ['custom', S('custom')]]}
         onChange={(s) => {
           if (s === 'custom') { setPicked(true); return; }
@@ -397,6 +408,16 @@ export function Strength({ lang, label, value, onChange, disabled }: {
           </Field>
         </div>
       )}
+      <dl className="w-level">
+        <dt>{S('search')}</dt><dd>{S('searchValue', { n: value.depth })}</dd>
+        <dt>{S('solve')}</dt><dd>{S('solveValue', { n: value.solve })}</dd>
+        {book && (
+          <>
+            <dt>{S('book')}</dt><dd>{style.moves >= 60 ? S('bookAll') : S('bookValue', { n: style.moves })}</dd>
+            <dt>{S('tolerance')}</dt><dd>{S('toleranceValue', { n: style.tolerance })}</dd>
+          </>
+        )}
+      </dl>
     </Field>
   );
 }

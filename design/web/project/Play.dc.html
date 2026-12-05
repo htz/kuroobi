@@ -64,7 +64,7 @@ body{margin:0}
 <x-import component-from-global-scope="KuroobiWeb.Field" label="{{t.startAt}}"><span class="pa-value">{{startAtText}}</span></x-import>
 </sc-if>
 <x-import component-from-global-scope="KuroobiWeb.RadioCards" legend="{{t.side}}" name="side" value="{{coverSide}}" options="{{sides}}" on-change="{{noop}}"></x-import>
-<x-import component-from-global-scope="KuroobiWeb.Strength" lang="{{lang}}" label="{{t.strength}}" value="{{coverLevel}}" on-change="{{noop}}"></x-import>
+<x-import component-from-global-scope="KuroobiWeb.Strength" lang="{{lang}}" label="{{t.strength}}" value="{{coverLevel}}" book="{{yes}}" on-change="{{noop}}"></x-import>
 <div class="pa-cover-actions">
 <x-import component-from-global-scope="KuroobiWeb.Button" style="{{grow}}">{{t.cancel}}</x-import>
 <x-import component-from-global-scope="KuroobiWeb.Button" kind="primary" style="{{grow}}" disabled="{{notReady}}">{{coverGo}}</x-import>
@@ -111,7 +111,7 @@ body{margin:0}
 <x-import component-from-global-scope="KuroobiWeb.Toggle" label="{{t.showEvals}}" checked="{{evalsOn}}" on-change="{{noop}}"></x-import>
 <sc-if value="{{inGame}}" hint-placeholder-val="{{true}}">
 <x-import component-from-global-scope="KuroobiWeb.RadioCards" legend="{{t.side}}" name="side-now" value="{{one}}" options="{{sides}}" on-change="{{noop}}" disabled="{{yes}}"></x-import>
-<x-import component-from-global-scope="KuroobiWeb.Strength" lang="{{lang}}" label="{{t.strength}}" value="{{level}}" on-change="{{noop}}" disabled="{{yes}}"></x-import>
+<x-import component-from-global-scope="KuroobiWeb.Strength" lang="{{lang}}" label="{{t.strength}}" value="{{level}}" book="{{yes}}" on-change="{{noop}}" disabled="{{yes}}"></x-import>
 <x-import component-from-global-scope="KuroobiWeb.Button" disabled="{{noChange}}">{{t.change}}</x-import>
 </sc-if>
 </x-import>

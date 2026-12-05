@@ -176,10 +176,18 @@
     "empty": "Analyze the game to see evals"
   },
   "strength": {
-    "preset": "Lv{n} · depth {depth} · solve {solve}",
+    "preset": "Lv{n}",
     "custom": "Custom",
     "depth": "Depth",
-    "solve": "Solve"
+    "solve": "Solve",
+    "search": "Search",
+    "searchValue": "{n} moves",
+    "solveValue": "last {n} squares",
+    "book": "Book",
+    "bookValue": "to move {n}",
+    "bookAll": "no limit",
+    "tolerance": "Book margin",
+    "toleranceValue": "{n} discs"
   },
   "kifu": {
     "move": "Move",

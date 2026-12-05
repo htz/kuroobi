@@ -83,9 +83,9 @@ export class Engine {
     });
   }
 
-  /** `book: false` searches even where the book has the position. */
-  async choose(cells: Cell[], turn: Side, level: Level, book = true): Promise<Choice> {
-    const r = await this.ask({ kind: 'choose', cells, turn, level, book });
+  /** `book: false` searches even where the book has the position; `tolerance`: how far below the best a book move may be picked. */
+  async choose(cells: Cell[], turn: Side, level: Level, book = true, tolerance = 1): Promise<Choice> {
+    const r = await this.ask({ kind: 'choose', cells, turn, level, book, tolerance });
     return (r as Extract<Reply, { kind: 'choose' }>).choice;
   }
 

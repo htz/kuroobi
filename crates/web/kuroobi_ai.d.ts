@@ -34,6 +34,8 @@ export class KuroobiAI {
   ): Promise<KuroobiAI>;
   /** Whether moves are played from the book (as at the start) or always searched. */
   useBook(on: boolean): void;
+  /** How far below the best a book move may be and still be picked at random, in discs at the start (narrowing to none at move 30). */
+  bookTolerance(discs: number): void;
   newGame(): void;
   setPosition(black: bigint, white: bigint, blackToMove: boolean): void;
   /** The ms `choose(clockMs)` would start its search with here, before it runs. */

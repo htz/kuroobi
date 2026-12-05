@@ -9,7 +9,7 @@ import { Board, BoardDefs, EvalLegend, FLIP_MS, type EvalInfo } from './Board';
 import { EvalGraph, type GraphPoint } from './EvalGraph';
 import { LoadRecord } from './LoadRecord';
 import {
-  Busy, Button, BoardCover, CandidateList, Field, KifuTable, LEVEL0, MenuButton, Panel, Progress, RadioCards, Scoreboard, Segmented, StepNav, Strength, Toast, Toggle,
+  bookStyle, Busy, Button, BoardCover, CandidateList, Field, KifuTable, LEVEL0, MenuButton, Panel, Progress, RadioCards, Scoreboard, Segmented, StepNav, Strength, Toast, Toggle,
   type Levels, type Move, type Reading, type ScoreSide,
 } from './ui';
 
@@ -166,7 +166,8 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     setThinkingSince(performance.now());
     const ply = positions.length - 1;
     const t0 = performance.now();
-    engine.choose(p.cells, p.turn, game.level)
+    const style = bookStyle(game.level);
+    engine.choose(p.cells, p.turn, game.level, 60 - empties(p) < style.moves, style.tolerance)
       .then((c) => new Promise<typeof c>((done) => setTimeout(() => done(c), Math.max(0, REPLY_MIN_MS - (performance.now() - t0)))))
       .then((c) => {
         if (g !== gen.current) return;
@@ -526,7 +527,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
                 )}
                 <RadioCards legend={L('side')} name="side" value={setup.you} onChange={(you) => setSetup({ ...setup, you })}
                   options={[{ value: 1 as Side, label: L('sideBlack'), stone: 'b', hint: L('sideFirst') }, { value: 2 as Side, label: L('sideWhite'), stone: 'w', hint: L('sideSecond') }]} />
-                <Strength lang={lang} label={L('strength')} value={setup.level} onChange={(level) => setSetup({ ...setup, level })} />
+                <Strength lang={lang} label={L('strength')} value={setup.level} book onChange={(level) => setSetup({ ...setup, level })} />
                 <div className="pa-cover-actions">
                   <Button onClick={cancelCover}>{L('cancel')}</Button>
                   {cover.kind === 'change'
@@ -579,7 +580,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
                 {playing && <>
                   <RadioCards legend={L('side')} name="side-now" value={game.you} disabled onChange={() => {}}
                     options={[{ value: 1 as Side, label: L('sideBlack'), stone: 'b', hint: L('sideFirst') }, { value: 2 as Side, label: L('sideWhite'), stone: 'w', hint: L('sideSecond') }]} />
-                  <Strength lang={lang} label={L('strength')} value={game.level} disabled onChange={() => {}} />
+                  <Strength lang={lang} label={L('strength')} value={game.level} book disabled onChange={() => {}} />
                   <Button disabled={!changeable} onClick={openChange}>{L('change')}</Button>
                 </>}
               </Panel>
