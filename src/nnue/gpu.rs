@@ -137,6 +137,8 @@ const TILE_L2: u32 = {tile_l2}u;
 const REC: u32 = {rec}u;
 const R_DRAW: u32 = {r_draw}u;
 const R_DPA: u32 = {r_dpa}u;
+const GQ: u32 = {gq}u;
+const G_PA: u32 = {g_pa}u;
 const R_XIN: u32 = {r_xin}u;
 const R_A1: u32 = {r_a1}u;
 const R_V2: u32 = {r_v2}u;
@@ -245,6 +247,8 @@ fn q8_pack(a: vec2<f32>, b: vec2<f32>, r: u32) -> u32 {{
         rec = D::REC,
         r_draw = D::R_DRAW,
         r_dpa = D::R_DPA,
+        gq = (D::ACC + D::PA) / 4,
+        g_pa = D::ACC / 4,
         r_xin = D::R_XIN,
         r_a1 = D::R_A1,
         r_v2 = D::R_V2,
@@ -460,6 +464,7 @@ const K_DENSE_FB: &str = r#"
 @group(0) @binding(2) var<storage, read> dt: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> rec: array<vec4<f32>>;
 @group(0) @binding(4) var<uniform> P: Params;
+@group(0) @binding(5) var<storage, read_write> gq: array<u32>;
 
 fn rd(i: u32) -> f32 {
     return rec[i / 4u][i % 4u];
@@ -570,9 +575,9 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         for (var c = 0u; c < 4u; c++) {
             g[c] = unpack2x16float(bitcast<u32>(o[c])) * dx[c];
         }
-        let qi = rb + R_DRAW + 2u * kb;
-        wr(qi, bitcast<f32>(q8_pack(g[0], g[1], q8_mix(seed + 2u * kb))));
-        wr(qi + 1u, bitcast<f32>(q8_pack(g[2], g[3], q8_mix(seed + 2u * kb + 1u))));
+        let qi = x * GQ + 2u * kb;
+        gq[qi] = q8_pack(g[0], g[1], q8_mix(seed + 2u * kb));
+        gq[qi + 1u] = q8_pack(g[2], g[3], q8_mix(seed + 2u * kb + 1u));
     }
     // Phase-adaptive pair words pair columns j and j + PAD / 2.
     for (var jb = 0u; jb < PAD / 8u; jb++) {
@@ -583,10 +588,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         for (var c = 0u; c < 4u; c++) {
             g[c] = unpack2x16float(bitcast<u32>(o[c])) * vec2<f32>(lo[c], hi[c]);
         }
-        let qi = rb + R_DPA + 2u * jb;
+        let qi = x * GQ + G_PA + 2u * jb;
         let r = seed + HH + 2u * jb;
-        wr(qi, bitcast<f32>(q8_pack(g[0], g[1], q8_mix(r))));
-        wr(qi + 1u, bitcast<f32>(q8_pack(g[2], g[3], q8_mix(r + 1u))));
+        gq[qi] = q8_pack(g[0], g[1], q8_mix(r));
+        gq[qi + 1u] = q8_pack(g[2], g[3], q8_mix(r + 1u));
     }
 }
 
@@ -618,28 +623,50 @@ fn bf16_sr(x: f32, r: u32) -> u32 {
     return (bitcast<u32>(x) + r) >> 16u;
 }
 
-fn adam(cell: u32, g_in: f32, lastv: u32) -> f32 {
+/// What a row's skipped steps do to each of its cells, the same for all of them.
+struct Catchup {
+    miss: bool,
+    // Step size and denominator factors of the skipped steps summed as a series, the denominator taken where that series has its weight.
+    gain: f32,
+    b2m: f32,
+    inv_c2: f32,
+    b1r: f32,
+    b2r: f32,
+    wdr: f32,
+}
+
+fn catchup(lastv: u32) -> Catchup {
+    var c: Catchup;
+    c.miss = P.t_now > lastv + 1u;
+    if (!c.miss) {
+        return c;
+    }
+    let fn_ = f32(P.t_now - lastv - 1u);
+    let p1 = pow(P.b1, f32(lastv));
+    let p2 = pow(P.b2, f32(lastv));
+    c.b1r = pow(P.b1, fn_);
+    c.b2r = pow(P.b2, fn_);
+    c.wdr = pow(1.0 - P.wd * P.lr, fn_);
+    let mid = min(0.5 * (fn_ + 1.0), P.b1 / (1.0 - P.b1));
+    let b1m = pow(P.b1, mid);
+    c.b2m = pow(P.b2, mid);
+    c.inv_c2 = 1.0 / sqrt(1.0 - p2 * c.b2m);
+    c.gain = (P.lr / (1.0 - p1 * b1m)) * (P.b1 * (1.0 - c.b1r) / (1.0 - P.b1));
+    return c;
+}
+
+fn adam(cell: u32, g_in: f32, cu: Catchup) -> f32 {
     let packed = mv[cell];
     var mm = bitcast<f32>(packed << 16u);
     var vv = bitcast<f32>(packed & 0xffff0000u);
     var ww = w[cell];
-    var miss = 0u;
-    if (P.t_now > lastv + 1u) {
-        miss = P.t_now - lastv - 1u;
-    }
-    var k = 0u;
-    loop {
-        if (k >= miss || abs(mm) <= 1e-12) { break; }
-        k = k + 1u;
-        let st = f32(lastv + k);
-        let bc1 = 1.0 - pow(P.b1, st);
-        let bc2s = sqrt(1.0 - pow(P.b2, st));
-        mm = mm * P.b1;
-        vv = vv * P.b2;
-        ww = ww * (1.0 - P.wd * P.lr) - (P.lr / bc1) * mm / (sqrt(vv) / bc2s + P.eps);
-    }
-    if (k < miss && P.wd != 0.0) {
-        ww = ww * pow(1.0 - P.wd * P.lr, f32(miss - k));
+    if (cu.miss) {
+        if (abs(mm) > 1e-12) {
+            ww = ww - cu.gain * mm / (sqrt(vv * cu.b2m) * cu.inv_c2 + P.eps);
+        }
+        mm = mm * cu.b1r;
+        vv = vv * cu.b2r;
+        ww = ww * cu.wdr;
     }
     let g = g_in;
     mm = P.b1 * mm + (1.0 - P.b1) * g;
@@ -695,19 +722,19 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         var sb = vec2<f32>(0.0);
         var e = lo;
         for (; e + 8u <= hi; e += 8u) {
-            let u0 = bitcast<u32>(rec[exids[e] * REC + at]);
-            let u1 = bitcast<u32>(rec[exids[e + 1u] * REC + at]);
-            let u2 = bitcast<u32>(rec[exids[e + 2u] * REC + at]);
-            let u3 = bitcast<u32>(rec[exids[e + 3u] * REC + at]);
-            let u4 = bitcast<u32>(rec[exids[e + 4u] * REC + at]);
-            let u5 = bitcast<u32>(rec[exids[e + 5u] * REC + at]);
-            let u6 = bitcast<u32>(rec[exids[e + 6u] * REC + at]);
-            let u7 = bitcast<u32>(rec[exids[e + 7u] * REC + at]);
+            let u0 = bitcast<u32>(rec[exids[e] * GQ + at]);
+            let u1 = bitcast<u32>(rec[exids[e + 1u] * GQ + at]);
+            let u2 = bitcast<u32>(rec[exids[e + 2u] * GQ + at]);
+            let u3 = bitcast<u32>(rec[exids[e + 3u] * GQ + at]);
+            let u4 = bitcast<u32>(rec[exids[e + 4u] * GQ + at]);
+            let u5 = bitcast<u32>(rec[exids[e + 5u] * GQ + at]);
+            let u6 = bitcast<u32>(rec[exids[e + 6u] * GQ + at]);
+            let u7 = bitcast<u32>(rec[exids[e + 7u] * GQ + at]);
             sa += ((q8_lo(u0) + q8_lo(u1)) + (q8_lo(u2) + q8_lo(u3))) + ((q8_lo(u4) + q8_lo(u5)) + (q8_lo(u6) + q8_lo(u7)));
             sb += ((q8_hi(u0) + q8_hi(u1)) + (q8_hi(u2) + q8_hi(u3))) + ((q8_hi(u4) + q8_hi(u5)) + (q8_hi(u6) + q8_hi(u7)));
         }
         for (; e < hi; e++) {
-            let u = bitcast<u32>(rec[exids[e] * REC + at]);
+            let u = bitcast<u32>(rec[exids[e] * GQ + at]);
             sa += q8_lo(u);
             sb += q8_hi(u);
         }
@@ -724,12 +751,12 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
             gg = dot(ga, ga) + dot(gb, gb);
             if ((P.flags & 1u) == 0u) {
                 let row = touched[ti];
-                let lastv = last[row];
+                let cu = catchup(last[row]);
                 let f = step[0];
-                let w0 = adam(row * W + c0, ga.x * f, lastv);
-                let w1 = adam(row * W + HALF + c0, ga.y * f, lastv);
-                let w2 = adam(row * W + c1, gb.x * f, lastv);
-                let w3 = adam(row * W + HALF + c1, gb.y * f, lastv);
+                let w0 = adam(row * W + c0, ga.x * f, cu);
+                let w1 = adam(row * W + HALF + c0, ga.y * f, cu);
+                let w2 = adam(row * W + c1, gb.x * f, cu);
+                let w3 = adam(row * W + HALF + c1, gb.y * f, cu);
                 w16[row * HALF + c0] = pack2x16float(vec2<f32>(w0, w1));
                 w16[row * HALF + c1] = pack2x16float(vec2<f32>(w2, w3));
             }
@@ -809,10 +836,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         gg = dot(g, g);
         if ((P.flags & 1u) == 0u) {
             let row = touched[ti];
-            let lastv = last[row];
+            let cu = catchup(last[row]);
             let f = step[0];
-            let w0 = adam(row * P.width + h, g.x * f, lastv);
-            let w1 = adam(row * P.width + half + h, g.y * f, lastv);
+            let w0 = adam(row * P.width + h, g.x * f, cu);
+            let w1 = adam(row * P.width + half + h, g.y * f, cu);
             w16[row * half + h] = pack2x16float(vec2<f32>(w0, w1));
         }
     }
@@ -838,6 +865,7 @@ const K_BIAS_PART: &str = r#"
 @group(0) @binding(2) var<storage, read_write> part: array<f32>;
 @group(0) @binding(3) var<storage, read_write> sqe: array<f32>;
 @group(0) @binding(4) var<uniform> P: Params;
+@group(0) @binding(5) var<storage, read> gq: array<u32>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>,
@@ -855,7 +883,7 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     if (h < ACC) {
         var s = 0.0;
         for (var e = lo; e < hi; e++) {
-            let u = bitcast<u32>(rec[e * REC + R_DRAW + slot / 2u]);
+            let u = gq[e * GQ + slot / 2u];
             let v = select(q8_lo(u), q8_hi(u), (slot & 1u) == 1u);
             s += select(v.y, v.x, lo_half);
         }
@@ -870,7 +898,7 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
             let stage = inp[e * (P.n_masks + 3u) + P.n_masks];
             let b = min(stage / (NST / PAB), PAB - 1u);
             let ps = h % (PAD / 2u);
-            let u = bitcast<u32>(rec[e * REC + R_DPA + ps / 2u]);
+            let u = gq[e * GQ + G_PA + ps / 2u];
             let v = select(q8_lo(u), q8_hi(u), (ps & 1u) == 1u);
             sb[b] += select(v.y, v.x, h < PAD / 2u);
         }
@@ -1250,6 +1278,49 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     w[c0] = s0;
     w[c1] = s1;
     w16[i] = pack2x16float(vec2<f32>(s0, s1));
+}
+"#;
+
+/// `K_LA_FOLD_PAIRS`'s `ROWS` with a workgroup per 64 rows: the rows stepped since the last fold are listed first, then folded by the whole workgroup, so the untouched majority costs one read each.
+const K_LA_FOLD_ROWS: &str = r#"
+@group(0) @binding(0) var<storage, read_write> w: array<f32>;
+@group(0) @binding(1) var<storage, read_write> slow: array<f32>;
+@group(0) @binding(2) var<storage, read> last: array<u32>;
+@group(0) @binding(3) var<uniform> P: Params;
+@group(0) @binding(4) var<storage, read_write> w16: array<u32>;
+
+var<workgroup> list: array<u32, 64>;
+var<workgroup> count: atomic<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>,
+        @builtin(workgroup_id) wg: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {
+    if (lid.x == 0u) {
+        atomicStore(&count, 0u);
+    }
+    workgroupBarrier();
+    let rows = P.n_items / P.width;
+    let row = linear_wg(wg, nwg) * 64u + lid.x;
+    if (row < rows && last[row] > P.n_a) {
+        list[atomicAdd(&count, 1u)] = row;
+    }
+    let n = workgroupUniformLoad(&count);
+    let half = P.width / 2u;
+    for (var k = 0u; k < n; k++) {
+        let r = list[k];
+        for (var j = lid.x; j < half; j += 64u) {
+            let c0 = r * P.width + j;
+            let c1 = c0 + half;
+            let s0 = slow[c0] + P.alpha * (w[c0] - slow[c0]);
+            let s1 = slow[c1] + P.alpha * (w[c1] - slow[c1]);
+            slow[c0] = s0;
+            slow[c1] = s1;
+            w[c0] = s0;
+            w[c1] = s1;
+            w16[r * half + j] = pack2x16float(vec2<f32>(s0, s1));
+        }
+    }
 }
 "#;
 
@@ -1638,7 +1709,7 @@ struct Kernel {
     layout: wgpu::BindGroupLayout,
 }
 
-/// Per-kernel GPU time under `KUROOBI_GPU_PROF=1`: every `PROF_EVERY`th batch runs each kernel in its own pass bracketed by timestamps and is drained on the spot, so the sampled batches cost a little extra and the rest run untouched.
+/// Per-kernel GPU time under `KUROOBI_GPU_PROF=1`: every `prof_every()`th batch runs each kernel in its own pass bracketed by timestamps and is drained on the spot, so the sampled batches cost a little extra and the rest run untouched.
 struct Prof {
     qs: wgpu::QuerySet,
     resolve: wgpu::Buffer,
@@ -1652,7 +1723,17 @@ struct Prof {
 /// Low bits of a batch-order key that hold the example's position in the minibatch.
 const KEY_EX_BITS: u32 = 20;
 
-const PROF_EVERY: u32 = 32;
+/// Sampling interval in batches; `KUROOBI_GPU_PROF=<n>` overrides it.
+fn prof_every() -> u32 {
+    static EVERY: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("KUROOBI_GPU_PROF")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&n| n > 1)
+            .unwrap_or(32)
+    })
+}
 const PROF_NAMES: [&str; PROF_N] = [
     "gather",
     "row_ft",
@@ -1699,6 +1780,7 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     /// Full fold, then the rows-only fold.
     k_fold_pairs: [Kernel; 2],
     k_pack16: Kernel,
+    k_fold_rows: Kernel,
     k_step_dense: Kernel,
     k_factor: Kernel,
     factors: Factors,
@@ -1726,6 +1808,7 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     la_slow: [wgpu::Buffer; 3],
     b_inp: wgpu::Buffer,
     b_rec: wgpu::Buffer,
+    b_gq: wgpu::Buffer,
     b_stage_off: wgpu::Buffer,
     b_ft_segs: wgpu::Buffer,
     b_ft_multi: wgpu::Buffer,
@@ -1925,6 +2008,7 @@ impl<D: Dims> GpuTrainer<D> {
             )
         };
         let k_fold_pairs = [fold_pairs(false, false), fold_pairs(true, false)];
+        let k_fold_rows = make(K_LA_FOLD_ROWS, "la_fold_rows");
         let k_pack16 = fold_pairs(false, true);
         let k_step_dense = make(K_STEP_DENSE, "step_dense");
         let k_factor = make(K_FACTOR, "factor");
@@ -2036,6 +2120,7 @@ impl<D: Dims> GpuTrainer<D> {
         let sd = st | wgpu::BufferUsages::COPY_DST;
         let b_inp = zeros("inp", batch * in_stride, sd);
         let b_rec = zeros("rec", batch * D::REC, st);
+        let b_gq = zeros("gq", batch * (D::ACC + D::PA) / 4, st);
         let b_stage_off = zeros("stage_off", SO_STAGES + 1, sd);
         let b_dense_t = zeros("dense_t", SO_STAGES * D::T_STAGE * 4, st);
         let seg_max = |touch_max: usize| touch_max + max_occ / SEG as usize;
@@ -2152,6 +2237,7 @@ impl<D: Dims> GpuTrainer<D> {
             k_la_fold,
             k_fold_pairs,
             k_pack16,
+            k_fold_rows,
             k_step_dense,
             k_factor,
             factors,
@@ -2173,6 +2259,7 @@ impl<D: Dims> GpuTrainer<D> {
             la_slow,
             b_inp,
             b_rec,
+            b_gq,
             b_stage_off,
             b_ft_segs,
             b_ft_multi,
@@ -2474,7 +2561,7 @@ impl<D: Dims> GpuTrainer<D> {
             &Params {
                 n_items: b.ft.n_segs() as u32,
                 width: D::ACC as u32,
-                rec_off: D::R_DRAW as u32,
+                rec_off: 0,
                 flags: self.heads_only as u32,
                 ..base
             }
@@ -2497,7 +2584,7 @@ impl<D: Dims> GpuTrainer<D> {
             &Params {
                 n_items: b.pa.n_segs() as u32,
                 width: D::PA as u32,
-                rec_off: D::R_DPA as u32,
+                rec_off: (D::ACC / 4) as u32,
                 ..base
             }
             .bytes(),
@@ -2595,6 +2682,7 @@ impl<D: Dims> GpuTrainer<D> {
                     &self.b_dense_t,
                     &self.b_rec,
                     &self.u_fwd,
+                    &self.b_gq,
                 ],
             ),
             fwd: self.bind(
@@ -2611,7 +2699,7 @@ impl<D: Dims> GpuTrainer<D> {
             row_ft: self.bind(
                 &self.k_row_step[0],
                 &[
-                    &self.b_rec,
+                    &self.b_gq,
                     &self.b_ft_segs,
                     &self.b_ft_exids,
                     &self.b_ft_touch,
@@ -2643,7 +2731,7 @@ impl<D: Dims> GpuTrainer<D> {
             row_pa: self.bind(
                 &self.k_row_step[1],
                 &[
-                    &self.b_rec,
+                    &self.b_gq,
                     &self.b_pa_segs,
                     &self.b_pa_exids,
                     &self.b_pa_touch,
@@ -2680,6 +2768,7 @@ impl<D: Dims> GpuTrainer<D> {
                     &self.b_part,
                     &self.b_sqe,
                     &self.u_bias,
+                    &self.b_gq,
                 ],
             ),
             dense_tiled: self.bind(
@@ -2760,7 +2849,7 @@ impl<D: Dims> GpuTrainer<D> {
                     ],
                 ),
                 self.bind(
-                    &self.k_fold_pairs[1],
+                    &self.k_fold_rows,
                     &[
                         &self.b_pa,
                         &self.la_slow[1],
@@ -2812,7 +2901,7 @@ impl<D: Dims> GpuTrainer<D> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("step"),
             });
-        let sampled = self.prof.is_some() && self.t.is_multiple_of(PROF_EVERY);
+        let sampled = self.prof.is_some() && self.t.is_multiple_of(prof_every());
         let qs = self.prof.as_ref().map(|p| &p.qs);
         let timestamps = |i: usize| {
             qs.filter(|_| sampled)
@@ -2911,7 +3000,12 @@ impl<D: Dims> GpuTrainer<D> {
                     (&self.k_fold_pairs[0], &bg.fold[0], &bg.fold[1])
                 };
                 run(st, k, ft, (self.ft_rows * D::ACC / 2).div_ceil(WG));
-                run(st + 1, k, pa, (self.pa_rows * D::PA / 2).div_ceil(WG));
+                // The phase-adaptive table is mostly rows not stepped since the last fold: those are skipped a row at a time.
+                if self.la_folded_at.is_some() {
+                    run(st + 1, &self.k_fold_rows, pa, self.pa_rows.div_ceil(64));
+                } else {
+                    run(st + 1, k, pa, (self.pa_rows * D::PA / 2).div_ceil(WG));
+                }
                 run(st + 2, &self.k_la_fold, &bg.fold[2], n_dense_wg);
             }
         }

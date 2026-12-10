@@ -87,17 +87,20 @@ rows. Walking all of them every batch applies a zero gradient to most of
 the table — the volume, not the bandwidth, is the limit.
 
 `K_ROW_STEP` walks only the touched rows: it sums each row's gradient over
-the examples that used it and steps the row in the same pass, replaying
-what the row missed since it last moved, as the CPU trainer does
-(`nnue::catch_up`). The step's gradient norm is known only once every row
+the examples that used it and steps the row in the same pass, first
+catching up what the row missed since it last moved. The CPU trainer
+replays those steps one by one (`nnue::catch_up`); the GPU sums them in
+closed form, m's decay as a series with the denominator taken where that
+series has its weight. The step's gradient norm is known only once every row
 is summed, so table rows are clipped with the previous step's factor, on
 both trainers; a trainer's first step, which has none, leaves the rows
 where they are rather than step them unclipped. A
 Lookahead sync folds only the rows stepped since the previous sync (the
-rest still hold fast == slow); a trainer's first sync sweeps every row.
+rest still hold fast == slow), the phase table a row at a time; a
+trainer's first sync sweeps every row.
 Within the kernels, a batch is ordered by stage and leading pattern index,
-both tables' per-example gradients are kept as the top byte of each half,
-rounded stochastically so sums over examples stay unbiased, and the
+both tables' per-example gradients are kept, packed in a buffer of their
+own, as the top byte of each half, rounded stochastically so sums over examples stay unbiased, and the
 narrower table takes two segments per workgroup.
 
 The forward pass gathers from half-precision copies of both tables, which
@@ -111,7 +114,8 @@ The CPU builds each batch's sparse rows on a worker thread while the GPU
 runs the previous one, each table split into row ranges built in
 parallel, and the next shard loads and shuffles behind the current pass.
 
-`KUROOBI_GPU_PROF=1` prints the per-kernel breakdown; `KUROOBI_TRAIN_PROF=1`
+`KUROOBI_GPU_PROF=1` prints the per-kernel breakdown, sampled every 32nd
+batch (`KUROOBI_GPU_PROF=<n>` samples every n-th); `KUROOBI_TRAIN_PROF=1`
 splits an epoch into load / shuffle / pass / val.
 
 ## The endgame network (`nnue_train --endgame`)
