@@ -1,0 +1,124 @@
+---
+title: KUROOBI's patterns
+summary: The 9 shapes, 32 with their orientations, that every KUROOBI evaluation function reads the board through. Their shapes and indices, three ways of laying out the tables, and which layout the GUI, the browser build and the CodinGame bot each use.
+date: 2026-12-05
+tags: [eval]
+---
+
+import { FigBars } from '../../../components/notes/FigBars';
+import { FigMasks } from '../../../components/notes/FigBoard';
+
+Every KUROOBI evaluation function reads the board through **the same 32 patterns**. What differs is only
+**how the tables** the indices look up are laid out, and how the rows looked up are read. The
+[NNUE](/en/notes/nnue/) is one way of reading these patterns.
+
+## Shapes
+
+<FigMasks
+  caption="KUROOBI's patterns (9 shapes, 32 with their orientations)"
+  keys={['Orientation drawn', 'Other orientations']}
+  masks={[
+    ['Inner 2×4', '8 squares × 4', '..........2222...122221..11..11..11..11..111111...1111..........'],
+    ['Main diagonal', '8 squares × 2', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
+    ['Center 2×4 (horizontal)', '8 squares × 1', '..........................2222....2222..........................'],
+    ['Center 2×4 (vertical)', '8 squares × 1', '...................22......22......22......22...................'],
+    ['Edge', '8 squares × 4', '222222221......11......11......11......11......11......111111111'],
+    ['Edge 2×4', '8 squares × 8', '.222211.1222211111....1111....1111....1111....1111111111.111111.'],
+    ['Corner 3×3', '9 squares × 4', '222..111222..111222..111................111..111111..111111..111'],
+    ['Near-center 3×3', '9 squares × 4', '.........222111..222111..222111..111111..111111..111111.........'],
+    ['Diagonal 7', '7 squares × 4', '.2....1.1.2..1.1.1.21.1...1121....1112...1.11.2.1.1..1.2.1....1.'],
+  ]}
+/>
+
+| Shape | Squares | Orientations | Rows per table |
+| --- | ---: | ---: | ---: |
+| Inner 2×4 | 8 | 4 | 6,561 |
+| Main diagonal | 8 | 2 | 6,561 |
+| Center 2×4 (horizontal, vertical) | 8 | 1 each | 6,561 |
+| Edge | 8 | 4 | 6,561 |
+| Edge 2×4 | 8 | 8 | 6,561 |
+| Corner 3×3 | 9 | 4 | 19,683 |
+| Near-center 3×3 | 9 | 4 | 19,683 |
+| Diagonal 7 | 7 | 4 | 2,187 |
+
+- **Every position yields exactly 32** indices
+- **No shape has more than 9 squares.** The network behind the tables learns how shapes combine, so no
+  single shape has to grow
+
+## Indices
+
+Each square of a shape is **a base-3 digit**, and the digits in a row make the index (3ⁿ for n squares).
+
+- **Indices are kept in colors, not sides to move** (black 0, white 1, empty 2). Reading for White goes
+  through a table that swaps the digits 0 and 1
+- **They are updated incrementally, move by move.** Each square played or flipped adds "difference × 3^digit",
+  and a child starts as a copy of its parent ([NNUE](/en/notes/nnue/#incremental-indices-sums-at-the-leaves))
+- **Every evaluation function keeps the patterns and their squares in the same order.** However its tables
+  are laid out, it looks up the very indices the search already holds
+
+## Table layouts
+
+The same 32 indices look up tables laid out in three ways. The more is shared, the smaller the tables.
+
+| Layout | Tables | Rows |
+| --- | ---: | ---: |
+| One table per orientation | 32 | 297,432 |
+| Symmetric orientations share a table | 9 | 80,919 |
+| The horizontal and vertical center 2×4 also share, and symmetric arrangements within a table share a row | 8 | 39,771 |
+
+- **Symmetric arrangements share a row** — indices that become the same when the board is turned, such as an
+  edge read from the other end, use one row
+- **Sharing raises the error.** When there is room, keep one table per orientation and give symmetry through
+  the training data ([Training the evaluation function](/en/notes/training/#board-symmetry))
+
+<FigBars
+  caption="Sharing orientation tables in the NNUE or not (validation MSE at epoch 16 of 40, lower is better)"
+  unit=" discs²"
+  digits={2}
+  rows={[
+    ['Shared by symmetry', 18.44],
+    ['One per orientation', 16.52],
+  ]}
+/>
+
+## The GUI, the browser build and CodinGame compared
+
+The shapes are the same everywhere; **the table layout and width are chosen to fit the room the weights have.**
+
+| | Room for the weights |
+| --- | --- |
+| GUI | No limit (whatever fits in the machine's memory) |
+| Browser build | Within 30 MB, what a page should fetch |
+| CodinGame bot | One source file of 100,000 characters, with the weights embedded as text |
+
+| Used by | Table layout | Row width | Weights |
+| --- | --- | --- | ---: |
+| The GUI's NNUE | One per orientation (32 tables) | 256, phase table 128 × 6 buckets | 611 MB |
+| The GUI's endgame network | One per orientation (32 tables) | 128 × 3 buckets (i8) | 114 MB |
+| The browser's main network | One per orientation (32 tables) | 128, phase table 16 | 43.7 MB |
+| The browser's ordering network | Shared by symmetric orientations (9 tables) | 16, phase table 8 | 2.0 MB |
+| The CodinGame bot | Symmetric arrangements shared too (8 tables) | 8, plus 1 value added straight to the output | 55,584 characters |
+
+- **The GUI's NNUE and the browser's main network differ only in row width.** The layout is the same, so
+  incremental updates and the search carry over unchanged ([Running in the browser (wasm)](/en/notes/wasm/#evaluation-models))
+- **The browser's two networks look up the same indices in different tables.** The ordering network's
+  tables start from the main network's first columns, averaged over the orientations that share a table
+- **The GUI's endgame network keeps the indices seen from Black and from White side by side.** It needs no
+  swap for White
+- **The CodinGame bot packs its tables before turning them into text.** Row values are rounded to integers,
+  and behind the tables is a small network with 96 hidden units
+
+## Guidelines for building one
+
+- **Settle on one set of shapes, and fit the size through the table layout and width.** Incremental updates
+  and the search are then shared
+- **When there is room, keep one table per orientation.** Give symmetry through the data
+- **Even when tables are shared, keep the patterns and their squares in the same order.** The same indices
+  then look up different tables
+
+## Related
+
+- [Evaluation function basics](/en/notes/eval-basics/) — what a pattern is
+- [NNUE](/en/notes/nnue/) — reading these patterns with a network
+- [Running in the browser (wasm)](/en/notes/wasm/) — the narrower main network and the ordering network
+- [Training the evaluation function](/en/notes/training/) — giving board symmetry through the data

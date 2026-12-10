@@ -7,7 +7,6 @@ tags: [eval]
 
 import { FigBars } from '../../../components/notes/FigBars';
 import { FigLines } from '../../../components/notes/FigAxis';
-import { FigMasks } from '../../../components/notes/FigBoard';
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigLanes } from '../../../components/notes/FigLanes';
 
@@ -54,52 +53,10 @@ The current form adds **a product, mobility, and small per-stage layers** to tha
 
 ## Input patterns
 
-Each square of a shape is black, white or empty, making a **base-3 index**; one index is one
-feature (3ⁿ for n squares).
-
-<FigMasks
-  caption="The NNUE input patterns (9 shapes, 32 with their orientations)"
-  keys={['Orientation drawn', 'Other orientations']}
-  masks={[
-    ['Inner 2×4', '8 squares × 4', '..........2222...122221..11..11..11..11..111111...1111..........'],
-    ['Main diagonal', '8 squares × 2', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
-    ['Center 2×4 (horizontal)', '8 squares × 1', '..........................2222....2222..........................'],
-    ['Center 2×4 (vertical)', '8 squares × 1', '...................22......22......22......22...................'],
-    ['Edge', '8 squares × 4', '222222221......11......11......11......11......11......111111111'],
-    ['Edge 2×4', '8 squares × 8', '.222211.1222211111....1111....1111....1111....1111111111.111111.'],
-    ['Corner 3×3', '9 squares × 4', '222..111222..111222..111................111..111111..111111..111'],
-    ['Near-center 3×3', '9 squares × 4', '.........222111..222111..222111..111111..111111..111111.........'],
-    ['Diagonal 7', '7 squares × 4', '.2....1.1.2..1.1.1.21.1...1121....1112...1.11.2.1.1..1.2.1....1.'],
-  ]}
-/>
-
-| Shape | Squares | Orientations | Rows per table |
-| --- | ---: | ---: | ---: |
-| Inner 2×4 | 8 | 4 | 6,561 |
-| Main diagonal | 8 | 2 | 6,561 |
-| Center 2×4 (horizontal, vertical) | 8 | 1 each | 6,561 |
-| Edge | 8 | 4 | 6,561 |
-| Edge 2×4 | 8 | 8 | 6,561 |
-| Corner 3×3 | 9 | 4 | 19,683 |
-| Near-center 3×3 | 9 | 4 | 19,683 |
-| Diagonal 7 | 7 | 4 | 2,187 |
-
-- Every position yields **exactly 32** features, from 297,432 rows in all
-- The network learns how shapes combine, so the shapes need not be fine
-- **Each orientation has its own table.** Sharing one among symmetric orientations raises the error
-
-<FigBars
-  caption="Sharing orientation tables or not (validation MSE at epoch 16 of 40, lower is better)"
-  unit=" discs²"
-  digits={2}
-  rows={[
-    ['Shared by symmetry', 18.44],
-    ['One per orientation', 16.52],
-  ]}
-/>
-
-In exchange, the evals of a board's 8 rotations and reflections do not agree. **Symmetry comes
-from the training data** ([Training the evaluation function](/en/notes/training/#board-symmetry)).
+The input is the 32 indices of [KUROOBI's patterns](/en/notes/patterns/). **Each orientation has its own
+table**, 297,432 rows in all. Sharing tables among symmetric orientations raises the error, so the evals of
+a board's 8 rotations and reflections do not agree. **Symmetry comes from the training data**
+([Training the evaluation function](/en/notes/training/#board-symmetry)).
 
 ## Incremental indices, sums at the leaves
 
@@ -339,6 +296,7 @@ measured before the midgame transposition table took its current form).
 
 ## Related
 
+- [KUROOBI's patterns](/en/notes/patterns/) — the input shapes and table layouts
 - [Training the evaluation function](/en/notes/training/) — data, optimization and validation
 - [Faster training on the GPU](/en/notes/gpu-training/) — updating sparse tables
 - [Running in the browser (wasm)](/en/notes/wasm/) — a narrower NNUE and wasm SIMD
