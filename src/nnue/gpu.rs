@@ -13,14 +13,24 @@ trait Layout: Dims {
     const R_DRAW: usize = 0;
     const R_DPA: usize = Self::R_DRAW + Self::ACC / 2;
     /// `xin` followed by the mobility input, so L1's inputs are contiguous.
-    const R_XIN: usize = Self::R_DPA + Self::PA;
-    const R_A1: usize = Self::R_XIN + Self::L1_IN;
+    const R_XIN: usize = Self::R_DPA + Self::PA / 2;
+    /// From here on every slot starts on a vec4, which `K_DENSE_FB` reads and writes in.
+    const R_A1: usize = (Self::R_XIN + Self::L1_IN).div_ceil(4) * 4;
     const R_V2: usize = Self::R_A1 + Self::L1 * 2;
     const R_DL1: usize = Self::R_V2 + Self::L2;
     const R_DL2: usize = Self::R_DL1 + Self::L1;
     const R_ERR: usize = Self::R_DL2 + Self::L2;
     const R_SQ: usize = Self::R_ERR + 1;
     const REC: usize = (Self::R_SQ + 1).div_ceil(16) * 16;
+    /// vec4s per stage in `dense_t` (`TS` in `T_LAYOUT`).
+    const T_STAGE: usize = (Self::L1_IN * Self::L1
+        + Self::SKIP
+        + Self::L2 * Self::L1 * 2
+        + Self::L2
+        + Self::L1
+        + Self::L2)
+        / 4
+        + 1;
 
     /// The dense parameter vector: the six read-out tables in `apply_adamw_batch`'s order, then the transformer bias, then the phase-adaptive biases.
     const D_L1W: usize = 0;
@@ -58,6 +68,43 @@ trait Layout: Dims {
 
 impl<D: Dims> Layout for D {}
 
+/// The dense buffer: the read-out's tables in `SO_SIZES` order, then the two biases.
+fn pack_dense<D: Dims, T: AsRef<[f32]>>(so: &[T], ft_bias: &[f32], pa_bias: &[f32]) -> Vec<f32> {
+    let mut v = Vec::with_capacity(D::N_DENSE);
+    for t in so {
+        v.extend_from_slice(t.as_ref());
+    }
+    v.extend_from_slice(ft_bias);
+    v.extend_from_slice(pa_bias);
+    v.resize(D::N_DENSE, 0.0);
+    v
+}
+
+/// The inverse of [`pack_dense`].
+fn unpack_dense<'a, D: Dims>(
+    d: &[f32],
+    so: impl IntoIterator<Item = &'a mut [f32]>,
+    ft_bias: &mut [f32],
+    pa_bias: &mut [f32],
+) {
+    for (t, (lo, hi)) in so.into_iter().zip(D::so_ranges()) {
+        t.copy_from_slice(&d[lo..hi]);
+    }
+    ft_bias.copy_from_slice(&d[D::D_FTB..D::D_PAB]);
+    pa_bias.copy_from_slice(&d[D::D_PAB..D::N_DENSE]);
+}
+
+fn net_so<D: Dims>(nn: &NnueOf<D>) -> [&[f32]; 6] {
+    [
+        &nn.so_l1_w,
+        &nn.so_l1_b,
+        &nn.so_l2_w,
+        &nn.so_l2_b,
+        &nn.so_out_w,
+        &nn.so_out_b,
+    ]
+}
+
 /// Examples per workgroup in the bias-partial kernel.
 const CHUNK: usize = 256;
 
@@ -76,12 +123,6 @@ fn prelude<D: Dims>() -> String {
         r#"
 const ACC: u32 = {acc}u;
 const NSG_MAX: u32 = 32u;
-/// The middle layers' threads per output: L2's 256 threads split each L2 lane QL2 ways, dA1's each A1 lane QA1 ways,
-/// in contiguous runs where the widths divide (MID_CONTIG) and strided otherwise.
-const QL2: u32 = 256u / L2;
-const QA1: u32 = 256u / (L1 * 2u);
-const MID_CONTIG: bool = {mid_contig};
-const PARTN: u32 = {partn}u;
 const HH: u32 = {h}u;
 const PAD: u32 = {pad}u;
 const PAB: u32 = {pab}u;
@@ -91,6 +132,8 @@ const L1IN: u32 = {l1in}u;
 const L2: u32 = {l2}u;
 const OUTIN: u32 = {outin}u;
 const NST: u32 = {nst}u;
+const TILE_L1: u32 = {tile_l1}u;
+const TILE_L2: u32 = {tile_l2}u;
 const REC: u32 = {rec}u;
 const R_DRAW: u32 = {r_draw}u;
 const R_DPA: u32 = {r_dpa}u;
@@ -141,7 +184,7 @@ struct Params {{
     n_b: u32,
     n_c: u32,
     flags: u32,
-    /// The optimizer step this batch is; `K_STEP_SPARSE` replays the gap between it and each row's `last`.
+    /// The optimizer step this batch is; `K_ROW_STEP` replays the gap between it and each row's `last`.
     t_now: u32,
     scale: f32,
     lr: f32,
@@ -160,6 +203,32 @@ struct Params {{
 fn linear_wg(wg: vec3<u32>, nwg: vec3<u32>) -> u32 {{
     return wg.x + wg.y * nwg.x;
 }}
+
+/// A gradient word holds two half pairs (words 2q and 2q + 1 of the pair layout) as the top bytes of their halves.
+fn q8_lo(u: u32) -> vec2<f32> {{
+    return unpack2x16float(((u & 0xffu) << 8u) | ((u & 0xff00u) << 16u));
+}}
+
+fn q8_hi(u: u32) -> vec2<f32> {{
+    return unpack2x16float(((u >> 8u) & 0xff00u) | (u & 0xff000000u));
+}}
+
+fn q8_mix(x: u32) -> u32 {{
+    var h = x * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return (h >> 22u) ^ h;
+}}
+
+/// Each half keeps its top byte, rounded up with the probability of the dropped one, so sums over examples stay unbiased.
+fn q8_pack(a: vec2<f32>, b: vec2<f32>, r: u32) -> u32 {{
+    let x = pack2x16float(a);
+    let y = pack2x16float(b);
+    let a0 = (((x & 0xffffu) + (r & 0xffu)) >> 8u) & 0xffu;
+    let a1 = (((x >> 16u) + ((r >> 8u) & 0xffu)) >> 8u) & 0xffu;
+    let b0 = (((y & 0xffffu) + ((r >> 16u) & 0xffu)) >> 8u) & 0xffu;
+    let b1 = (((y >> 16u) + (r >> 24u)) >> 8u) & 0xffu;
+    return a0 | (a1 << 8u) | (b0 << 16u) | (b1 << 24u);
+}}
 "#,
         acc = D::ACC,
         h = D::H,
@@ -171,9 +240,8 @@ fn linear_wg(wg: vec3<u32>, nwg: vec3<u32>) -> u32 {{
         l2 = D::L2,
         outin = D::OUT_IN,
         nst = SO_STAGES,
-        mid_contig =
-            (D::L1 * 2).is_multiple_of(256 / D::L2) && D::L2.is_multiple_of(256 / (D::L1 * 2)),
-        partn = (D::L1 * 32).max(256),
+        tile_l1 = DENSE_TILE.0,
+        tile_l2 = DENSE_TILE.1,
         rec = D::REC,
         r_draw = D::R_DRAW,
         r_dpa = D::R_DPA,
@@ -202,35 +270,52 @@ fn linear_wg(wg: vec3<u32>, nwg: vec3<u32>) -> u32 {{
     )
 }
 
-/// Forward and backward for one example per workgroup.
-const K_FWD_BWD: &str = r#"
+/// Sums one example's rows per workgroup from the half-precision copies, a word (two columns) of each table per thread and pass; leaves the activation derivatives in the record's gradient slots for `K_DENSE_FB` to scale.
+const K_GATHER: &str = r#"
 @group(0) @binding(0) var<storage, read> inp: array<u32>;
-@group(0) @binding(1) var<storage, read> ft: array<f32>;
-@group(0) @binding(2) var<storage, read> pa: array<f32>;
+@group(0) @binding(1) var<storage, read> ft16: array<u32>;
+@group(0) @binding(2) var<storage, read> pa16: array<u32>;
 @group(0) @binding(3) var<storage, read> dense: array<f32>;
 @group(0) @binding(4) var<storage, read_write> rec: array<f32>;
 @group(0) @binding(5) var<uniform> P: Params;
 
-var<workgroup> raw: array<f32, ACC>;
-var<workgroup> xin: array<f32, SKIP>;
-var<workgroup> paz: array<f32, PAD>;
-var<workgroup> l1: array<f32, L1>;
-var<workgroup> a1: array<f32, L1 * 2u>;
-var<workgroup> l2: array<f32, L2>;
-var<workgroup> v2: array<f32, L2>;
-var<workgroup> dl2: array<f32, L2>;
-var<workgroup> da1: array<f32, L1 * 2u>;
-var<workgroup> dl1: array<f32, L1>;
-var<workgroup> part: array<f32, PARTN>;
-var<workgroup> sh_err: f32;
+const GW: u32 = 64u;
+const PW: u32 = PAD / 2u;
+const FT_PER: u32 = (HH + GW - 1u) / GW;
+const PA_PER: u32 = (PW + GW - 1u) / GW;
 
-@compute @workgroup_size(256)
+fn ft_out(rb: u32, j: u32, s: vec2<f32>) {
+    let a = s.x;
+    let b = s.y;
+    let ca = clamp(a, 0.0, 1.0);
+    let cb = clamp(b, 0.0, 1.0);
+    let acc = ca * cb * ACT_SCALE;
+    rec[rb + R_XIN + j] = clamp(acc, 0.0, 1.0);
+    var g = vec2<f32>(0.0, 0.0);
+    if (acc > 0.0 && acc < 1.0) {
+        if (a > 0.0 && a < 1.0) {
+            g.x = cb * ACT_SCALE;
+        }
+        if (b > 0.0 && b < 1.0) {
+            g.y = ca * ACT_SCALE;
+        }
+    }
+    rec[rb + R_DRAW + j] = bitcast<f32>(pack2x16float(g));
+}
+
+fn pa_out(rb: u32, j: u32, z: vec2<f32>) {
+    let zc = clamp(z, vec2<f32>(0.0), vec2<f32>(1.0));
+    let x = zc * zc * ACT_SCALE;
+    rec[rb + R_XIN + HH + j] = x.x;
+    rec[rb + R_XIN + HH + PW + j] = x.y;
+    let gp = select(vec2<f32>(0.0), 2.0 * z * ACT_SCALE, z > vec2<f32>(0.0) & z < vec2<f32>(1.0));
+    rec[rb + R_DPA + j] = bitcast<f32>(pack2x16float(gp));
+}
+
+@compute @workgroup_size(GW)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         @builtin(workgroup_id) wg: vec3<u32>,
-        @builtin(num_workgroups) nwg: vec3<u32>,
-        @builtin(subgroup_id) sg_id: u32,
-        @builtin(subgroup_invocation_id) sg_inv: u32,
-        @builtin(num_subgroups) n_sg: u32) {
+        @builtin(num_workgroups) nwg: vec3<u32>) {
     let ex = linear_wg(wg, nwg);
     if (ex >= P.n_ex) {
         return;
@@ -238,259 +323,352 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     let h = lid.x;
     let ib = ex * (P.n_masks + 3u);
     let stage = inp[ib + P.n_masks];
-    let mob = bitcast<f32>(inp[ib + P.n_masks + 1u]);
-    let tgt = bitcast<f32>(inp[ib + P.n_masks + 2u]);
-    let st = min(stage, NST - 1u);
     let bucket = min(stage / (NST / PAB), PAB - 1u);
-    let rb = ex * REC;
-
-    if (h < ACC) {
-    var s = dense[D_FTB + h];
+    let base = bucket * P.nfb;
+    let pb = D_PAB + bucket * PAD;
+    // Columns past the table's width read word 0 and are never written out.
+    var fj: array<u32, FT_PER>;
+    var s: array<vec2<f32>, FT_PER>;
+    for (var q = 0u; q < FT_PER; q++) {
+        let j = h + GW * q;
+        fj[q] = select(0u, j, j < HH);
+        s[q] = vec2<f32>(dense[D_FTB + fj[q]], dense[D_FTB + HH + fj[q]]);
+    }
+    var pj: array<u32, PA_PER>;
+    var z: array<vec2<f32>, PA_PER>;
+    for (var q = 0u; q < PA_PER; q++) {
+        let j = h + GW * q;
+        pj[q] = select(0u, j, j < PW);
+        z[q] = vec2<f32>(dense[pb + pj[q]], dense[pb + PW + pj[q]]);
+    }
     var m = 0u;
-    for (; m + 8u <= P.n_masks; m += 8u) {
-        let r0 = ft[inp[ib + m + 0u] * ACC + h];
-        let r1 = ft[inp[ib + m + 1u] * ACC + h];
-        let r2 = ft[inp[ib + m + 2u] * ACC + h];
-        let r3 = ft[inp[ib + m + 3u] * ACC + h];
-        let r4 = ft[inp[ib + m + 4u] * ACC + h];
-        let r5 = ft[inp[ib + m + 5u] * ACC + h];
-        let r6 = ft[inp[ib + m + 6u] * ACC + h];
-        let r7 = ft[inp[ib + m + 7u] * ACC + h];
-        s += r0; s += r1; s += r2; s += r3; s += r4; s += r5; s += r6; s += r7;
+    for (; m + 4u <= P.n_masks; m += 4u) {
+        let f0 = inp[ib + m];
+        let f1 = inp[ib + m + 1u];
+        let f2 = inp[ib + m + 2u];
+        let f3 = inp[ib + m + 3u];
+        for (var q = 0u; q < FT_PER; q++) {
+            let w0 = ft16[f0 * HH + fj[q]];
+            let w1 = ft16[f1 * HH + fj[q]];
+            let w2 = ft16[f2 * HH + fj[q]];
+            let w3 = ft16[f3 * HH + fj[q]];
+            s[q] += (unpack2x16float(w0) + unpack2x16float(w1)) + (unpack2x16float(w2) + unpack2x16float(w3));
+        }
+        for (var q = 0u; q < PA_PER; q++) {
+            let w0 = pa16[(base + f0) * PW + pj[q]];
+            let w1 = pa16[(base + f1) * PW + pj[q]];
+            let w2 = pa16[(base + f2) * PW + pj[q]];
+            let w3 = pa16[(base + f3) * PW + pj[q]];
+            z[q] += (unpack2x16float(w0) + unpack2x16float(w1)) + (unpack2x16float(w2) + unpack2x16float(w3));
+        }
     }
     for (; m < P.n_masks; m++) {
-        s += ft[inp[ib + m] * ACC + h];
-    }
-    raw[h] = s;
-    }
-    if (h < PAD) {
-        var z = dense[D_PAB + bucket * PAD + h];
-        let base = bucket * P.nfb;
-        {
-            var m = 0u;
-            for (; m + 8u <= P.n_masks; m += 8u) {
-                let r0 = pa[(base + inp[ib + m + 0u]) * PAD + h];
-                let r1 = pa[(base + inp[ib + m + 1u]) * PAD + h];
-                let r2 = pa[(base + inp[ib + m + 2u]) * PAD + h];
-                let r3 = pa[(base + inp[ib + m + 3u]) * PAD + h];
-                let r4 = pa[(base + inp[ib + m + 4u]) * PAD + h];
-                let r5 = pa[(base + inp[ib + m + 5u]) * PAD + h];
-                let r6 = pa[(base + inp[ib + m + 6u]) * PAD + h];
-                let r7 = pa[(base + inp[ib + m + 7u]) * PAD + h];
-                z += r0; z += r1; z += r2; z += r3; z += r4; z += r5; z += r6; z += r7;
-            }
-            for (; m < P.n_masks; m++) {
-                z += pa[(base + inp[ib + m]) * PAD + h];
-            }
+        let f = inp[ib + m];
+        for (var q = 0u; q < FT_PER; q++) {
+            s[q] += unpack2x16float(ft16[f * HH + fj[q]]);
         }
-        paz[h] = z;
-    }
-    workgroupBarrier();
-    if (h < HH) {
-        let a = clamp(raw[h], 0.0, 1.0);
-        let b = clamp(raw[h + HH], 0.0, 1.0);
-        xin[h] = clamp(a * b * ACT_SCALE, 0.0, 1.0);
-    }
-    if (h < PAD) {
-        let zc = clamp(paz[h], 0.0, 1.0);
-        xin[HH + h] = zc * zc * ACT_SCALE;
-    }
-    workgroupBarrier();
-    var xh = 0.0;
-    if (h < SKIP) {
-        xh = xin[h];
-    }
-    for (var i = 0u; i < L1; i++) {
-        var wv = 0.0;
-        if (h < SKIP) {
-            wv = dense[D_L1W + (st * L1 + i) * L1IN + h];
-        }
-        let p = subgroupAdd(wv * xh);
-        if (sg_inv == 0u) {
-            part[i * NSG_MAX + sg_id] = p;
+        for (var q = 0u; q < PA_PER; q++) {
+            z[q] += unpack2x16float(pa16[(base + f) * PW + pj[q]]);
         }
     }
-    workgroupBarrier();
-    if (h < L1) {
-        var x = dense[D_L1B + st * L1 + h];
-        for (var g = 0u; g < n_sg; g++) {
-            x += part[h * NSG_MAX + g];
-        }
-        x += dense[D_L1W + (st * L1 + h) * L1IN + SKIP] * mob;
-        l1[h] = x;
-        a1[h] = clamp(x * x * ACT_SCALE, 0.0, 1.0);
-        a1[L1 + h] = clamp(x, 0.0, 1.0);
-    }
-    workgroupBarrier();
-    {
-        let o = h % L2;
-        let q = h / L2;
-        if (MID_CONTIG) {
-            let row = D_L2W + (st * L2 + o) * (L1 * 2u) + q * (L1 * 2u / QL2);
-            var x = 0.0;
-            for (var i = 0u; i < L1 * 2u / QL2; i++) {
-                x += dense[row + i] * a1[q * (L1 * 2u / QL2) + i];
-            }
-            part[q * L2 + o] = x;
-        } else if (q < QL2) {
-            let row = D_L2W + (st * L2 + o) * (L1 * 2u);
-            var x = 0.0;
-            for (var i = q; i < L1 * 2u; i += QL2) {
-                x += dense[row + i] * a1[i];
-            }
-            part[q * L2 + o] = x;
+    let rb = ex * REC;
+    for (var q = 0u; q < FT_PER; q++) {
+        if (h + GW * q < HH) {
+            ft_out(rb, h + GW * q, s[q]);
         }
     }
-    workgroupBarrier();
-    if (h < L2) {
-        var x = dense[D_L2B + st * L2 + h];
-        for (var q = 0u; q < QL2; q++) {
-            x += part[q * L2 + h];
+    for (var q = 0u; q < PA_PER; q++) {
+        if (h + GW * q < PW) {
+            pa_out(rb, h + GW * q, z[q]);
         }
-        l2[h] = x;
-        let c = clamp(x, 0.0, 1.0);
-        v2[h] = c * c * ACT_SCALE;
-    }
-    workgroupBarrier();
-    let ow = D_OW + st * OUTIN;
-    var t = 0.0;
-    if (h < SKIP) {
-        t = dense[ow + L2 + h] * xin[h];
-    }
-    if (h < L2) {
-        t += dense[ow + h] * v2[h];
-    }
-    let ts = subgroupAdd(t);
-    if (sg_inv == 0u) {
-        part[sg_id] = ts;
-    }
-    workgroupBarrier();
-    if (h == 0u) {
-        var sum = 0.0;
-        for (var g = 0u; g < n_sg; g++) {
-            sum += part[g];
-        }
-        let unit = dense[D_OB + st] + sum;
-        let ed = unit * SO_SCORE - tgt;
-        sh_err = 2.0 * ed / SO_SCORE;
-        rec[rb + R_ERR] = sh_err;
-        rec[rb + R_SQ] = ed * ed;
-    }
-    workgroupBarrier();
-    let err = sh_err;
-
-    if (h < L2) {
-        let dv2 = err * dense[ow + h];
-        var d = 0.0;
-        if (l2[h] > 0.0 && l2[h] < 1.0) {
-            d = dv2 * 2.0 * l2[h] * ACT_SCALE;
-        }
-        dl2[h] = d;
-    }
-    workgroupBarrier();
-    {
-        let i = h % (L1 * 2u);
-        let q = h / (L1 * 2u);
-        if (MID_CONTIG) {
-            var d = 0.0;
-            for (var j = q * (L2 / QA1); j < (q + 1u) * (L2 / QA1); j++) {
-                d += dl2[j] * dense[D_L2W + (st * L2 + j) * (L1 * 2u) + i];
-            }
-            part[q * (L1 * 2u) + i] = d;
-        } else if (q < QA1) {
-            var d = 0.0;
-            for (var j = q; j < L2; j += QA1) {
-                d += dl2[j] * dense[D_L2W + (st * L2 + j) * (L1 * 2u) + i];
-            }
-            part[q * (L1 * 2u) + i] = d;
-        }
-    }
-    workgroupBarrier();
-    if (h < L1 * 2u) {
-        var d = 0.0;
-        for (var q = 0u; q < QA1; q++) {
-            d += part[q * (L1 * 2u) + h];
-        }
-        da1[h] = d;
-    }
-    workgroupBarrier();
-    if (h < L1) {
-        let x = l1[h];
-        let sq = x * x * ACT_SCALE;
-        var d = 0.0;
-        if (sq > 0.0 && sq < 1.0) {
-            d += da1[h] * 2.0 * x * ACT_SCALE;
-        }
-        if (x > 0.0 && x < 1.0) {
-            d += da1[L1 + h];
-        }
-        dl1[h] = d;
-    }
-    workgroupBarrier();
-    var dx = 0.0;
-    if (h < SKIP) {
-        dx = err * dense[ow + L2 + h];
-        for (var i = 0u; i < L1; i++) {
-            dx += dl1[i] * dense[D_L1W + (st * L1 + i) * L1IN + h];
-        }
-    }
-    if (h < HH) {
-        let a = raw[h];
-        let b = raw[h + HH];
-        let ca = clamp(a, 0.0, 1.0);
-        let cb = clamp(b, 0.0, 1.0);
-        let acc = ca * cb * ACT_SCALE;
-        var dacc = 0.0;
-        if (acc > 0.0 && acc < 1.0) {
-            dacc = dx;
-        }
-        var d0 = 0.0;
-        var d1 = 0.0;
-        if (a > 0.0 && a < 1.0) {
-            d0 = dacc * cb * ACT_SCALE;
-        }
-        if (b > 0.0 && b < 1.0) {
-            d1 = dacc * ca * ACT_SCALE;
-        }
-        rec[rb + R_DRAW + h] = bitcast<f32>(pack2x16float(vec2<f32>(d0, d1)));
-    } else if (h < HH + PAD) {
-        let j = h - HH;
-        let z = paz[j];
-        var d = 0.0;
-        if (z > 0.0 && z < 1.0) {
-            d = dx * 2.0 * z * ACT_SCALE;
-        }
-        rec[rb + R_DPA + j] = d;
-    }
-    if (h < SKIP) {
-        rec[rb + R_XIN + h] = xin[h];
     }
     if (h == 0u) {
-        rec[rb + R_XIN + SKIP] = mob;
-    }
-    if (h < L1 * 2u) {
-        rec[rb + R_A1 + h] = a1[h];
-    }
-    if (h < L2) {
-        rec[rb + R_V2 + h] = v2[h];
-        rec[rb + R_DL2 + h] = dl2[h];
-    }
-    if (h < L1) {
-        rec[rb + R_DL1 + h] = dl1[h];
+        rec[rb + R_XIN + SKIP] = bitcast<f32>(inp[ib + P.n_masks + 1u]);
     }
 }
 "#;
 
-/// `PER` row segments per workgroup (one or more, by the row's width): each sums the lane gradients of up to `SEG` examples that used the row (CSR order).
-const K_ROW_GRAD: &str = r#"
+/// One stage's heads in `dense_t`, in vec4s: L1's weights by input (all of L1's outputs for one input in `L1 / 4` vec4s, the mobility input last), the read-out's skip weights, L2's rows, the read-out's L2 weights, then the biases.
+const T_LAYOUT: &str = r#"
+const A1W: u32 = L1 * 2u;
+const T_W1: u32 = 0u;
+const T_OWS: u32 = T_W1 + L1IN * (L1 / 4u);
+const T_W2: u32 = T_OWS + SKIP / 4u;
+const T_OW2: u32 = T_W2 + L2 * (A1W / 4u);
+const T_B1: u32 = T_OW2 + L2 / 4u;
+const T_B2: u32 = T_B1 + L1 / 4u;
+const T_OB: u32 = T_B2 + L2 / 4u;
+const TS: u32 = T_OB + 1u;
+"#;
+
+/// Rewrites the heads into `dense_t` before each forward pass.
+const K_DENSE_T: &str = r#"
+@group(0) @binding(0) var<storage, read> dense: array<f32>;
+@group(0) @binding(1) var<storage, read_write> dt: array<vec4<f32>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>,
+        @builtin(workgroup_id) wg: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {
+    let idx = linear_wg(wg, nwg) * 256u + lid.x;
+    if (idx >= NST * TS) {
+        return;
+    }
+    let st = idx / TS;
+    let r = idx - st * TS;
+    var v = vec4<f32>(0.0);
+    if (r < T_OWS) {
+        let k = r / (L1 / 4u);
+        let q = r - k * (L1 / 4u);
+        for (var c = 0u; c < 4u; c++) {
+            v[c] = dense[D_L1W + (st * L1 + 4u * q + c) * L1IN + k];
+        }
+    } else if (r < T_W2) {
+        for (var c = 0u; c < 4u; c++) {
+            v[c] = dense[D_OW + st * OUTIN + L2 + 4u * (r - T_OWS) + c];
+        }
+    } else if (r < T_OW2) {
+        let j = r - T_W2;
+        let o = j / (A1W / 4u);
+        let q = j - o * (A1W / 4u);
+        for (var c = 0u; c < 4u; c++) {
+            v[c] = dense[D_L2W + (st * L2 + o) * A1W + 4u * q + c];
+        }
+    } else if (r < T_B1) {
+        for (var c = 0u; c < 4u; c++) {
+            v[c] = dense[D_OW + st * OUTIN + 4u * (r - T_OW2) + c];
+        }
+    } else if (r < T_B2) {
+        for (var c = 0u; c < 4u; c++) {
+            v[c] = dense[D_L1B + st * L1 + 4u * (r - T_B1) + c];
+        }
+    } else if (r < T_OB) {
+        for (var c = 0u; c < 4u; c++) {
+            v[c] = dense[D_L2B + st * L2 + 4u * (r - T_B2) + c];
+        }
+    } else {
+        v.x = dense[D_OB + st];
+    }
+    dt[idx] = v;
+}
+"#;
+
+/// The heads forward and backward, one example per thread; a workgroup holds 64 examples of one stage so every weight load is the same address across it.
+const K_DENSE_FB: &str = r#"
+@group(0) @binding(0) var<storage, read> inp: array<u32>;
+@group(0) @binding(1) var<storage, read> stage_off: array<u32>;
+@group(0) @binding(2) var<storage, read> dt: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> rec: array<vec4<f32>>;
+@group(0) @binding(4) var<uniform> P: Params;
+
+fn rd(i: u32) -> f32 {
+    return rec[i / 4u][i % 4u];
+}
+
+fn wr(i: u32, v: f32) {
+    rec[i / 4u][i % 4u] = v;
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>,
+        @builtin(workgroup_id) wg: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {
+    let w = linear_wg(wg, nwg);
+    var st = 0u;
+    var first = 0u;
+    loop {
+        if (st >= NST) {
+            return;
+        }
+        let tiles = (stage_off[st + 1u] - stage_off[st] + 63u) / 64u;
+        if (w < first + tiles) {
+            break;
+        }
+        first += tiles;
+        st++;
+    }
+    let x = stage_off[st] + (w - first) * 64u + lid.x;
+    if (x >= stage_off[st + 1u]) {
+        return;
+    }
+    let rb = x * REC;
+    let rv = rb / 4u;
+    let tgt = bitcast<f32>(inp[x * (P.n_masks + 3u) + P.n_masks + 2u]);
+    let mob = rd(rb + R_XIN + SKIP);
+    let tb = st * TS;
+
+    var h1: array<vec4<f32>, L1 / 4u>;
+    for (var q = 0u; q < L1 / 4u; q++) {
+        h1[q] = dt[tb + T_B1 + q] + dt[tb + T_W1 + SKIP * (L1 / 4u) + q] * mob;
+    }
+    var t = dt[tb + T_OB].x;
+    for (var kb = 0u; kb < SKIP / 4u; kb++) {
+        let xv = rec[rv + R_XIN / 4u + kb];
+        t += dot(dt[tb + T_OWS + kb], xv);
+        for (var c = 0u; c < 4u; c++) {
+            let k = 4u * kb + c;
+            for (var q = 0u; q < L1 / 4u; q++) {
+                h1[q] += dt[tb + T_W1 + k * (L1 / 4u) + q] * xv[c];
+            }
+        }
+    }
+    var a1: array<vec4<f32>, A1W / 4u>;
+    for (var q = 0u; q < L1 / 4u; q++) {
+        let v = h1[q];
+        a1[q] = clamp(v * v * ACT_SCALE, vec4<f32>(0.0), vec4<f32>(1.0));
+        a1[L1 / 4u + q] = clamp(v, vec4<f32>(0.0), vec4<f32>(1.0));
+    }
+    for (var q = 0u; q < A1W / 4u; q++) {
+        rec[rv + R_A1 / 4u + q] = a1[q];
+    }
+    var l2: array<f32, L2>;
+    for (var o = 0u; o < L2; o++) {
+        var v = dt[tb + T_B2 + o / 4u][o % 4u];
+        for (var q = 0u; q < A1W / 4u; q++) {
+            v += dot(dt[tb + T_W2 + o * (A1W / 4u) + q], a1[q]);
+        }
+        l2[o] = v;
+    }
+    for (var ob = 0u; ob < L2 / 4u; ob++) {
+        let c = clamp(vec4<f32>(l2[4u * ob], l2[4u * ob + 1u], l2[4u * ob + 2u], l2[4u * ob + 3u]), vec4<f32>(0.0), vec4<f32>(1.0));
+        let v2 = c * c * ACT_SCALE;
+        rec[rv + R_V2 / 4u + ob] = v2;
+        t += dot(dt[tb + T_OW2 + ob], v2);
+    }
+    let ed = t * SO_SCORE - tgt;
+    let err = 2.0 * ed / SO_SCORE;
+    wr(rb + R_ERR, err);
+    wr(rb + R_SQ, ed * ed);
+
+    var da1: array<vec4<f32>, A1W / 4u>;
+    for (var o = 0u; o < L2; o++) {
+        let v = l2[o];
+        var d = 0.0;
+        if (v > 0.0 && v < 1.0) {
+            d = err * dt[tb + T_OW2 + o / 4u][o % 4u] * 2.0 * v * ACT_SCALE;
+        }
+        wr(rb + R_DL2 + o, d);
+        for (var q = 0u; q < A1W / 4u; q++) {
+            da1[q] += d * dt[tb + T_W2 + o * (A1W / 4u) + q];
+        }
+    }
+    var dl1: array<vec4<f32>, L1 / 4u>;
+    for (var q = 0u; q < L1 / 4u; q++) {
+        let v = h1[q];
+        let sq = v * v * ACT_SCALE;
+        let d = select(vec4<f32>(0.0), da1[q] * 2.0 * v * ACT_SCALE, sq > vec4<f32>(0.0) & sq < vec4<f32>(1.0))
+            + select(vec4<f32>(0.0), da1[L1 / 4u + q], v > vec4<f32>(0.0) & v < vec4<f32>(1.0));
+        dl1[q] = d;
+        rec[rv + R_DL1 / 4u + q] = d;
+    }
+    // Four pair words in, two gradient words out, written below the words still to be read.
+    let seed = q8_mix(x ^ (P.t_now * 0x9e3779b9u));
+    for (var kb = 0u; kb < HH / 4u; kb++) {
+        let dx = dx4(tb, err, &dl1, kb);
+        let o = rec[rv + (R_DRAW / 4u) + kb];
+        var g: array<vec2<f32>, 4>;
+        for (var c = 0u; c < 4u; c++) {
+            g[c] = unpack2x16float(bitcast<u32>(o[c])) * dx[c];
+        }
+        let qi = rb + R_DRAW + 2u * kb;
+        wr(qi, bitcast<f32>(q8_pack(g[0], g[1], q8_mix(seed + 2u * kb))));
+        wr(qi + 1u, bitcast<f32>(q8_pack(g[2], g[3], q8_mix(seed + 2u * kb + 1u))));
+    }
+    // Phase-adaptive pair words pair columns j and j + PAD / 2.
+    for (var jb = 0u; jb < PAD / 8u; jb++) {
+        let lo = dx4(tb, err, &dl1, HH / 4u + jb);
+        let hi = dx4(tb, err, &dl1, HH / 4u + PAD / 8u + jb);
+        let o = rec[rv + (R_DPA / 4u) + jb];
+        var g: array<vec2<f32>, 4>;
+        for (var c = 0u; c < 4u; c++) {
+            g[c] = unpack2x16float(bitcast<u32>(o[c])) * vec2<f32>(lo[c], hi[c]);
+        }
+        let qi = rb + R_DPA + 2u * jb;
+        let r = seed + HH + 2u * jb;
+        wr(qi, bitcast<f32>(q8_pack(g[0], g[1], q8_mix(r))));
+        wr(qi + 1u, bitcast<f32>(q8_pack(g[2], g[3], q8_mix(r + 1u))));
+    }
+}
+
+/// The gradient reaching L1's inputs 4 * kb .. 4 * kb + 3.
+fn dx4(tb: u32, err: f32, dl1: ptr<function, array<vec4<f32>, L1 / 4u>>, kb: u32) -> vec4<f32> {
+    var dx = err * dt[tb + T_OWS + kb];
+    for (var c = 0u; c < 4u; c++) {
+        let k = 4u * kb + c;
+        var s = 0.0;
+        for (var q = 0u; q < L1 / 4u; q++) {
+            s += dot((*dl1)[q], dt[tb + T_W1 + k * (L1 / 4u) + q]);
+        }
+        dx[c] += s;
+    }
+    return dx;
+}
+"#;
+
+/// AdamW on one cell, catching it up over the steps since its row last moved; Adam's moments are bfloat16 `m | v << 16`.
+const ADAM_FNS: &str = r#"
+fn hash(x: u32) -> u32 {
+    var h = x * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return (h >> 22u) ^ h;
+}
+
+/// bfloat16, rounded up with the probability of the dropped fraction: nearest rounding would lose `v`'s 0.1% steps under bf16's 0.4% spacing.
+fn bf16_sr(x: f32, r: u32) -> u32 {
+    return (bitcast<u32>(x) + r) >> 16u;
+}
+
+fn adam(cell: u32, g_in: f32, lastv: u32) -> f32 {
+    let packed = mv[cell];
+    var mm = bitcast<f32>(packed << 16u);
+    var vv = bitcast<f32>(packed & 0xffff0000u);
+    var ww = w[cell];
+    var miss = 0u;
+    if (P.t_now > lastv + 1u) {
+        miss = P.t_now - lastv - 1u;
+    }
+    var k = 0u;
+    loop {
+        if (k >= miss || abs(mm) <= 1e-12) { break; }
+        k = k + 1u;
+        let st = f32(lastv + k);
+        let bc1 = 1.0 - pow(P.b1, st);
+        let bc2s = sqrt(1.0 - pow(P.b2, st));
+        mm = mm * P.b1;
+        vv = vv * P.b2;
+        ww = ww * (1.0 - P.wd * P.lr) - (P.lr / bc1) * mm / (sqrt(vv) / bc2s + P.eps);
+    }
+    if (k < miss && P.wd != 0.0) {
+        ww = ww * pow(1.0 - P.wd * P.lr, f32(miss - k));
+    }
+    let g = g_in;
+    mm = P.b1 * mm + (1.0 - P.b1) * g;
+    vv = P.b2 * vv + (1.0 - P.b2) * g * g;
+    let r = hash(cell ^ (P.t_now * 0x9e3779b9u));
+    mv[cell] = bf16_sr(mm, r & 0xffffu) | (bf16_sr(vv, r >> 16u) << 16u);
+    ww = ww * (1.0 - P.wd * P.lr) - (P.lr / P.bc1) * mm / (sqrt(vv) / P.bc2s + P.eps);
+    w[cell] = ww;
+    return ww;
+}
+"#;
+
+/// `PER` row segments per workgroup, a thread per gradient word (column pairs 2h and 2h + 1): each sums the gradients of up to `SEG` examples that used the row (CSR order); a row of one segment then takes its Adam step here, with the clipping factor the step before left.
+const K_ROW_STEP: &str = r#"
 @group(0) @binding(0) var<storage, read> rec: array<f32>;
 @group(0) @binding(1) var<storage, read> segs: array<u32>;
 @group(0) @binding(2) var<storage, read> exids: array<u32>;
-@group(0) @binding(3) var<storage, read_write> grad: array<f32>;
-@group(0) @binding(4) var<storage, read_write> sq: array<f32>;
-@group(0) @binding(5) var<storage, read_write> part: array<f32>;
-@group(0) @binding(6) var<uniform> P: Params;
+@group(0) @binding(3) var<storage, read> touched: array<u32>;
+@group(0) @binding(4) var<storage, read_write> w: array<f32>;
+@group(0) @binding(5) var<storage, read_write> mv: array<u32>;
+@group(0) @binding(6) var<storage, read> last: array<u32>;
+@group(0) @binding(7) var<storage, read> step: array<f32>;
+@group(0) @binding(8) var<storage, read_write> w16: array<u32>;
+@group(0) @binding(9) var<storage, read_write> sq: array<f32>;
+@group(0) @binding(10) var<storage, read_write> part: array<f32>;
+@group(0) @binding(11) var<uniform> P: Params;
 
+const HALF: u32 = W / 2u;
+const QW: u32 = W / 4u;
 var<workgroup> red: array<f32, 256>;
 
 @compute @workgroup_size(256)
@@ -500,83 +678,80 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         @builtin(subgroup_id) sg_id: u32,
         @builtin(subgroup_invocation_id) sg_inv: u32,
         @builtin(num_subgroups) n_sg: u32) {
-    let sub = lid.x / W;
-    let h = lid.x - sub * W;
+    let sub = lid.x / QW;
+    let h = lid.x - sub * QW;
     let t = linear_wg(wg, nwg) * PER + sub;
-    let live = t < P.n_items;
-    var row = 0u;
+    let live = sub < PER && t < P.n_items;
+    var ti = 0u;
     var pi = NO_PART;
-    var g = 0.0;
+    var gg = 0.0;
     if (live) {
-        row = segs[4u * t];
+        ti = segs[4u * t];
         let lo = segs[4u * t + 1u];
         let hi = segs[4u * t + 2u];
         pi = segs[4u * t + 3u];
-        let half = W / 2u;
-        let slot = h % half;
-        let lo_half = h < half;
-        var s = 0.0;
-        if (PACKED) {
-            var e = lo;
-            for (; e + 4u <= hi; e += 4u) {
-                let x0 = exids[e];
-                let x1 = exids[e + 1u];
-                let x2 = exids[e + 2u];
-                let x3 = exids[e + 3u];
-                let v0 = unpack2x16float(bitcast<u32>(rec[x0 * REC + P.rec_off + slot]));
-                let v1 = unpack2x16float(bitcast<u32>(rec[x1 * REC + P.rec_off + slot]));
-                let v2 = unpack2x16float(bitcast<u32>(rec[x2 * REC + P.rec_off + slot]));
-                let v3 = unpack2x16float(bitcast<u32>(rec[x3 * REC + P.rec_off + slot]));
-                s += select(v0.y, v0.x, lo_half);
-                s += select(v1.y, v1.x, lo_half);
-                s += select(v2.y, v2.x, lo_half);
-                s += select(v3.y, v3.x, lo_half);
-            }
-            for (; e < hi; e++) {
-                let v = unpack2x16float(bitcast<u32>(rec[exids[e] * REC + P.rec_off + slot]));
-                s += select(v.y, v.x, lo_half);
-            }
-        } else {
-            var e = lo;
-            for (; e + 4u <= hi; e += 4u) {
-                let x0 = exids[e];
-                let x1 = exids[e + 1u];
-                let x2 = exids[e + 2u];
-                let x3 = exids[e + 3u];
-                let v0 = rec[x0 * REC + P.rec_off + h];
-                let v1 = rec[x1 * REC + P.rec_off + h];
-                let v2 = rec[x2 * REC + P.rec_off + h];
-                let v3 = rec[x3 * REC + P.rec_off + h];
-                s += v0; s += v1; s += v2; s += v3;
-            }
-            for (; e < hi; e++) {
-                s += rec[exids[e] * REC + P.rec_off + h];
-            }
+        let at = P.rec_off + h;
+        var sa = vec2<f32>(0.0);
+        var sb = vec2<f32>(0.0);
+        var e = lo;
+        for (; e + 8u <= hi; e += 8u) {
+            let u0 = bitcast<u32>(rec[exids[e] * REC + at]);
+            let u1 = bitcast<u32>(rec[exids[e + 1u] * REC + at]);
+            let u2 = bitcast<u32>(rec[exids[e + 2u] * REC + at]);
+            let u3 = bitcast<u32>(rec[exids[e + 3u] * REC + at]);
+            let u4 = bitcast<u32>(rec[exids[e + 4u] * REC + at]);
+            let u5 = bitcast<u32>(rec[exids[e + 5u] * REC + at]);
+            let u6 = bitcast<u32>(rec[exids[e + 6u] * REC + at]);
+            let u7 = bitcast<u32>(rec[exids[e + 7u] * REC + at]);
+            sa += ((q8_lo(u0) + q8_lo(u1)) + (q8_lo(u2) + q8_lo(u3))) + ((q8_lo(u4) + q8_lo(u5)) + (q8_lo(u6) + q8_lo(u7)));
+            sb += ((q8_hi(u0) + q8_hi(u1)) + (q8_hi(u2) + q8_hi(u3))) + ((q8_hi(u4) + q8_hi(u5)) + (q8_hi(u6) + q8_hi(u7)));
         }
+        for (; e < hi; e++) {
+            let u = bitcast<u32>(rec[exids[e] * REC + at]);
+            sa += q8_lo(u);
+            sb += q8_hi(u);
+        }
+        let c0 = 2u * h;
+        let c1 = c0 + 1u;
         if (pi != NO_PART) {
-            part[pi * W + h] = s;
+            part[pi * W + c0] = sa.x;
+            part[pi * W + HALF + c0] = sa.y;
+            part[pi * W + c1] = sb.x;
+            part[pi * W + HALF + c1] = sb.y;
         } else {
-            g = s * P.scale;
-            grad[row * W + h] = g;
+            let ga = sa * P.scale;
+            let gb = sb * P.scale;
+            gg = dot(ga, ga) + dot(gb, gb);
+            if ((P.flags & 1u) == 0u) {
+                let row = touched[ti];
+                let lastv = last[row];
+                let f = step[0];
+                let w0 = adam(row * W + c0, ga.x * f, lastv);
+                let w1 = adam(row * W + HALF + c0, ga.y * f, lastv);
+                let w2 = adam(row * W + c1, gb.x * f, lastv);
+                let w3 = adam(row * W + HALF + c1, gb.y * f, lastv);
+                w16[row * HALF + c0] = pack2x16float(vec2<f32>(w0, w1));
+                w16[row * HALF + c1] = pack2x16float(vec2<f32>(w2, w3));
+            }
         }
     }
     if (PER == 1u && (!live || pi != NO_PART)) {
         return;
     }
     if (TREE) {
-        red[lid.x] = g * g;
+        red[lid.x] = gg;
         workgroupBarrier();
-        for (var v = W / 2u; v > 0u; v = v / 2u) {
+        for (var v = QW / 2u; v > 0u; v = v / 2u) {
             if (h < v) {
                 red[lid.x] += red[lid.x + v];
             }
             workgroupBarrier();
         }
         if (h == 0u && live && pi == NO_PART) {
-            sq[row] = red[lid.x];
+            sq[ti] = red[lid.x];
         }
     } else {
-        let gs = subgroupAdd(g * g);
+        let gs = subgroupAdd(gg);
         if (sg_inv == 0u) {
             red[sg_id] = gs;
         }
@@ -587,19 +762,24 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
             for (var i = sub * mine; i < (sub + 1u) * mine; i++) {
                 sum += red[i];
             }
-            sq[row] = sum;
+            sq[ti] = sum;
         }
     }
 }
 "#;
 
-/// One long row per workgroup: add up the partial sums its segments left.
+/// One long row per workgroup: add up the partial sums its segments left, then take the row's Adam step.
 const K_ROW_FINISH: &str = r#"
 @group(0) @binding(0) var<storage, read> multi: array<u32>;
 @group(0) @binding(1) var<storage, read> part: array<f32>;
-@group(0) @binding(2) var<storage, read_write> grad: array<f32>;
-@group(0) @binding(3) var<storage, read_write> sq: array<f32>;
-@group(0) @binding(4) var<uniform> P: Params;
+@group(0) @binding(2) var<storage, read> touched: array<u32>;
+@group(0) @binding(3) var<storage, read_write> w: array<f32>;
+@group(0) @binding(4) var<storage, read_write> mv: array<u32>;
+@group(0) @binding(5) var<storage, read> last: array<u32>;
+@group(0) @binding(6) var<storage, read> step: array<f32>;
+@group(0) @binding(7) var<storage, read_write> w16: array<u32>;
+@group(0) @binding(8) var<storage, read_write> sq: array<f32>;
+@group(0) @binding(9) var<uniform> P: Params;
 
 var<workgroup> red: array<f32, NSG_MAX>;
 
@@ -615,19 +795,28 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         return;
     }
     let h = lid.x;
-    let row = multi[3u * t];
+    let ti = multi[3u * t];
     let plo = multi[3u * t + 1u];
     let phi = multi[3u * t + 2u];
-    var g = 0.0;
-    if (h < P.width) {
-        var s = 0.0;
+    let half = P.width / 2u;
+    var gg = 0.0;
+    if (h < half) {
+        var s = vec2<f32>(0.0);
         for (var p = plo; p < phi; p++) {
-            s += part[p * P.width + h];
+            s += vec2<f32>(part[p * P.width + h], part[p * P.width + half + h]);
         }
-        g = s * P.scale;
-        grad[row * P.width + h] = g;
+        let g = s * P.scale;
+        gg = dot(g, g);
+        if ((P.flags & 1u) == 0u) {
+            let row = touched[ti];
+            let lastv = last[row];
+            let f = step[0];
+            let w0 = adam(row * P.width + h, g.x * f, lastv);
+            let w1 = adam(row * P.width + half + h, g.y * f, lastv);
+            w16[row * half + h] = pack2x16float(vec2<f32>(w0, w1));
+        }
     }
-    let gs = subgroupAdd(g * g);
+    let gs = subgroupAdd(gg);
     if (sg_inv == 0u) {
         red[sg_id] = gs;
     }
@@ -637,7 +826,7 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         for (var i = 0u; i < n_sg; i++) {
             sum += red[i];
         }
-        sq[row] = sum;
+        sq[ti] = sum;
     }
 }
 "#;
@@ -666,7 +855,8 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     if (h < ACC) {
         var s = 0.0;
         for (var e = lo; e < hi; e++) {
-            let v = unpack2x16float(bitcast<u32>(rec[e * REC + R_DRAW + slot]));
+            let u = bitcast<u32>(rec[e * REC + R_DRAW + slot / 2u]);
+            let v = select(q8_lo(u), q8_hi(u), (slot & 1u) == 1u);
             s += select(v.y, v.x, lo_half);
         }
         part[c * PART + h] = s;
@@ -679,7 +869,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         for (var e = lo; e < hi; e++) {
             let stage = inp[e * (P.n_masks + 3u) + P.n_masks];
             let b = min(stage / (NST / PAB), PAB - 1u);
-            sb[b] += rec[e * REC + R_DPA + h];
+            let ps = h % (PAD / 2u);
+            let u = bitcast<u32>(rec[e * REC + R_DPA + ps / 2u]);
+            let v = select(q8_lo(u), q8_hi(u), (ps & 1u) == 1u);
+            sb[b] += select(v.y, v.x, h < PAD / 2u);
         }
         for (var b = 0u; b < PAB; b++) {
             part[c * PART + ACC + b * PAD + h] = sb[b];
@@ -696,6 +889,62 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
 "#;
 
 /// One thread per dense parameter: its gradient summed over the examples of its stage (the read-out) or over the chunk partials (the biases).
+/// The L1 and L2 weights' gradients, a thread per (stage, input, block of output rows), so an input is read once per block rather than once per row; each sum still runs over the stage's examples in order.
+const K_DENSE_TILED: &str = r#"
+@group(0) @binding(0) var<storage, read> rec: array<f32>;
+@group(0) @binding(1) var<storage, read> stage_off: array<u32>;
+@group(0) @binding(2) var<storage, read_write> grad: array<f32>;
+@group(0) @binding(3) var<uniform> P: Params;
+
+const A1W: u32 = L1 * 2u;
+const N1: u32 = (D_L1B - D_L1W) / TILE_L1;
+const N2: u32 = (D_L2B - D_L2W) / TILE_L2;
+
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>,
+        @builtin(workgroup_id) wg: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {
+    let t = linear_wg(wg, nwg) * 64u + lid.x;
+    if (t < N1) {
+        let per = (L1 / TILE_L1) * L1IN;
+        let st = t / per;
+        let rem = t - st * per;
+        let g = rem / L1IN;
+        let k = rem - g * L1IN;
+        var s: array<f32, TILE_L1>;
+        for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
+            let xk = rec[x * REC + R_XIN + k];
+            for (var r = 0u; r < TILE_L1; r++) {
+                s[r] += rec[x * REC + R_DL1 + g * TILE_L1 + r] * xk;
+            }
+        }
+        for (var r = 0u; r < TILE_L1; r++) {
+            grad[D_L1W + (st * L1 + g * TILE_L1 + r) * L1IN + k] = s[r] * P.scale;
+        }
+        return;
+    }
+    let t2 = t - N1;
+    let per = (L2 / TILE_L2) * A1W;
+    if (t2 >= N2) {
+        return;
+    }
+    let st = t2 / per;
+    let rem = t2 - st * per;
+    let g = rem / A1W;
+    let i = rem - g * A1W;
+    var s: array<f32, TILE_L2>;
+    for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
+        let ai = rec[x * REC + R_A1 + i];
+        for (var r = 0u; r < TILE_L2; r++) {
+            s[r] += rec[x * REC + R_DL2 + g * TILE_L2 + r] * ai;
+        }
+    }
+    for (var r = 0u; r < TILE_L2; r++) {
+        grad[D_L2W + (st * L2 + g * TILE_L2 + r) * A1W + i] = s[r] * P.scale;
+    }
+}
+"#;
+
 const K_DENSE_GRAD: &str = r#"
 @group(0) @binding(0) var<storage, read> rec: array<f32>;
 @group(0) @binding(1) var<storage, read> stage_off: array<u32>;
@@ -706,6 +955,43 @@ const K_DENSE_GRAD: &str = r#"
 
 var<workgroup> red: array<f32, 256>;
 
+/// Sum over stage `st`'s examples of `rec[a]`, times `rec[b]` when `two`; eight loads go ahead of their adds, which keep example order (a factor of 1.0 is exact).
+fn stage_sum(st: u32, a: u32, b: u32, two: bool) -> f32 {
+    var s = 0.0;
+    let hi = stage_off[st + 1u];
+    var x = stage_off[st];
+    for (; x + 8u <= hi; x += 8u) {
+        let a0 = rec[(x + 0u) * REC + a];
+        let a1 = rec[(x + 1u) * REC + a];
+        let a2 = rec[(x + 2u) * REC + a];
+        let a3 = rec[(x + 3u) * REC + a];
+        let a4 = rec[(x + 4u) * REC + a];
+        let a5 = rec[(x + 5u) * REC + a];
+        let a6 = rec[(x + 6u) * REC + a];
+        let a7 = rec[(x + 7u) * REC + a];
+        let b0 = select(1.0, rec[(x + 0u) * REC + b], two);
+        let b1 = select(1.0, rec[(x + 1u) * REC + b], two);
+        let b2 = select(1.0, rec[(x + 2u) * REC + b], two);
+        let b3 = select(1.0, rec[(x + 3u) * REC + b], two);
+        let b4 = select(1.0, rec[(x + 4u) * REC + b], two);
+        let b5 = select(1.0, rec[(x + 5u) * REC + b], two);
+        let b6 = select(1.0, rec[(x + 6u) * REC + b], two);
+        let b7 = select(1.0, rec[(x + 7u) * REC + b], two);
+        s += a0 * b0;
+        s += a1 * b1;
+        s += a2 * b2;
+        s += a3 * b3;
+        s += a4 * b4;
+        s += a5 * b5;
+        s += a6 * b6;
+        s += a7 * b7;
+    }
+    for (; x < hi; x++) {
+        s += rec[x * REC + a] * select(1.0, rec[x * REC + b], two);
+    }
+    return s;
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>,
         @builtin(workgroup_id) wg: vec3<u32>,
@@ -713,58 +999,25 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     let w = linear_wg(wg, nwg);
     let e = w * 256u + lid.x;
     var g = 0.0;
-    if (e < N_DENSE) {
+    if (e < D_L1B || (e >= D_L2W && e < D_L2B)) {
+        g = grad[e];
+    } else if (e < N_DENSE) {
         var s = 0.0;
-        if (e < D_L1B) {
-            let r = e - D_L1W;
-            let st = r / (L1 * L1IN);
-            let rr = r - st * (L1 * L1IN);
-            let i = rr / L1IN;
-            let k = rr - i * L1IN;
-            for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                s += rec[x * REC + R_DL1 + i] * rec[x * REC + R_XIN + k];
-            }
-        } else if (e < D_L2W) {
+        if (e < D_L2W) {
             let r = e - D_L1B;
             let st = r / L1;
-            let i = r - st * L1;
-            for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                s += rec[x * REC + R_DL1 + i];
-            }
-        } else if (e < D_L2B) {
-            let r = e - D_L2W;
-            let st = r / (L2 * L1 * 2u);
-            let rr = r - st * (L2 * L1 * 2u);
-            let j = rr / (L1 * 2u);
-            let i = rr - j * (L1 * 2u);
-            for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                s += rec[x * REC + R_DL2 + j] * rec[x * REC + R_A1 + i];
-            }
+            s = stage_sum(st, R_DL1 + r - st * L1, 0u, false);
         } else if (e < D_OW) {
             let r = e - D_L2B;
             let st = r / L2;
-            let j = r - st * L2;
-            for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                s += rec[x * REC + R_DL2 + j];
-            }
+            s = stage_sum(st, R_DL2 + r - st * L2, 0u, false);
         } else if (e < D_OB) {
             let r = e - D_OW;
             let st = r / OUTIN;
             let q = r - st * OUTIN;
-            if (q < L2) {
-                for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                    s += rec[x * REC + R_ERR] * rec[x * REC + R_V2 + q];
-                }
-            } else {
-                for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                    s += rec[x * REC + R_ERR] * rec[x * REC + R_XIN + q - L2];
-                }
-            }
+            s = stage_sum(st, R_ERR, select(R_XIN + q - L2, R_V2 + q, q < L2), true);
         } else if (e < D_FTB) {
-            let st = e - D_OB;
-            for (var x = stage_off[st]; x < stage_off[st + 1u]; x++) {
-                s += rec[x * REC + R_ERR];
-            }
+            s = stage_sum(e - D_OB, R_ERR, 0u, false);
         } else {
             let k = e - D_FTB;
             for (var c = 0u; c < P.n_chunks; c++) {
@@ -803,14 +1056,72 @@ var<workgroup> red: array<f32, 256>;
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     let h = lid.x;
+    // Eight loads ahead of their adds, which keep the order of a plain strided loop.
     var s = 0.0;
-    for (var i = h; i < P.n_a; i += 256u) {
+    var i = h;
+    for (; i + 1792u < P.n_a; i += 2048u) {
+        let v0 = sq_a[i + 0u];
+        let v1 = sq_a[i + 256u];
+        let v2 = sq_a[i + 512u];
+        let v3 = sq_a[i + 768u];
+        let v4 = sq_a[i + 1024u];
+        let v5 = sq_a[i + 1280u];
+        let v6 = sq_a[i + 1536u];
+        let v7 = sq_a[i + 1792u];
+        s += v0;
+        s += v1;
+        s += v2;
+        s += v3;
+        s += v4;
+        s += v5;
+        s += v6;
+        s += v7;
+    }
+    for (; i < P.n_a; i += 256u) {
         s += sq_a[i];
     }
-    for (var i = h; i < P.n_b; i += 256u) {
+    i = h;
+    for (; i + 1792u < P.n_b; i += 2048u) {
+        let v0 = sq_b[i + 0u];
+        let v1 = sq_b[i + 256u];
+        let v2 = sq_b[i + 512u];
+        let v3 = sq_b[i + 768u];
+        let v4 = sq_b[i + 1024u];
+        let v5 = sq_b[i + 1280u];
+        let v6 = sq_b[i + 1536u];
+        let v7 = sq_b[i + 1792u];
+        s += v0;
+        s += v1;
+        s += v2;
+        s += v3;
+        s += v4;
+        s += v5;
+        s += v6;
+        s += v7;
+    }
+    for (; i < P.n_b; i += 256u) {
         s += sq_b[i];
     }
-    for (var i = h; i < P.n_c; i += 256u) {
+    i = h;
+    for (; i + 1792u < P.n_c; i += 2048u) {
+        let v0 = sq_c[i + 0u];
+        let v1 = sq_c[i + 256u];
+        let v2 = sq_c[i + 512u];
+        let v3 = sq_c[i + 768u];
+        let v4 = sq_c[i + 1024u];
+        let v5 = sq_c[i + 1280u];
+        let v6 = sq_c[i + 1536u];
+        let v7 = sq_c[i + 1792u];
+        s += v0;
+        s += v1;
+        s += v2;
+        s += v3;
+        s += v4;
+        s += v5;
+        s += v6;
+        s += v7;
+    }
+    for (; i < P.n_c; i += 256u) {
         s += sq_c[i];
     }
     red[h] = s;
@@ -831,7 +1142,26 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     }
     workgroupBarrier();
     var q = 0.0;
-    for (var i = h; i < P.n_chunks; i += 256u) {
+    i = h;
+    for (; i + 1792u < P.n_chunks; i += 2048u) {
+        let v0 = sqe[i + 0u];
+        let v1 = sqe[i + 256u];
+        let v2 = sqe[i + 512u];
+        let v3 = sqe[i + 768u];
+        let v4 = sqe[i + 1024u];
+        let v5 = sqe[i + 1280u];
+        let v6 = sqe[i + 1536u];
+        let v7 = sqe[i + 1792u];
+        q += v0;
+        q += v1;
+        q += v2;
+        q += v3;
+        q += v4;
+        q += v5;
+        q += v6;
+        q += v7;
+    }
+    for (; i < P.n_chunks; i += 256u) {
         q += sqe[i];
     }
     red[h] = q;
@@ -848,104 +1178,7 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
 }
 "#;
 
-/// AdamW over every cell of a sparse table; a row the batch touched reads its gradient through `slot`, every other row steps with a zero gradient -- decay and momentum still move it, as in a dense optimizer.
-const K_STEP_ROWS: &str = r#"
-@group(0) @binding(0) var<storage, read_write> w: array<f32>;
-@group(0) @binding(1) var<storage, read_write> m: array<f32>;
-@group(0) @binding(2) var<storage, read_write> v: array<f32>;
-@group(0) @binding(3) var<storage, read> slot: array<u32>;
-@group(0) @binding(4) var<storage, read> grad: array<f32>;
-@group(0) @binding(5) var<storage, read> step: array<f32>;
-@group(0) @binding(6) var<storage, read_write> slow: array<f32>;
-@group(0) @binding(7) var<uniform> P: Params;
-
-@compute @workgroup_size(256)
-fn main(@builtin(local_invocation_id) lid: vec3<u32>,
-        @builtin(workgroup_id) wg: vec3<u32>,
-        @builtin(num_workgroups) nwg: vec3<u32>) {
-    let i = linear_wg(wg, nwg) * 256u + lid.x;
-    if (i >= P.n_items) {
-        return;
-    }
-    let row = i / P.width;
-    let h = i - row * P.width;
-    let s = slot[row];
-    var g = 0.0;
-    if (s > 0u) {
-        g = grad[(s - 1u) * P.width + h] * step[0];
-    }
-    let mm = P.b1 * m[i] + (1.0 - P.b1) * g;
-    let vv = P.b2 * v[i] + (1.0 - P.b2) * g * g;
-    m[i] = mm;
-    v[i] = vv;
-    var nw = w[i] * (1.0 - P.wd * P.lr) - (P.lr / P.bc1) * mm / (sqrt(vv) / P.bc2s + P.eps);
-    if ((P.flags & 1u) != 0u) {
-        let s = slow[i] + P.alpha * (nw - slow[i]);
-        slow[i] = s;
-        nw = s;
-    }
-    w[i] = nw;
-}
-"#;
-
-/// AdamW over the rows this batch touched, catching each up over the steps since it last moved.
-const K_STEP_SPARSE: &str = r#"
-@group(0) @binding(0) var<storage, read_write> w: array<f32>;
-@group(0) @binding(1) var<storage, read_write> m: array<f32>;
-@group(0) @binding(2) var<storage, read_write> v: array<f32>;
-@group(0) @binding(3) var<storage, read> touched: array<u32>;
-@group(0) @binding(4) var<storage, read> grad: array<f32>;
-@group(0) @binding(5) var<storage, read> step: array<f32>;
-@group(0) @binding(6) var<storage, read> last: array<u32>;
-@group(0) @binding(7) var<uniform> P: Params;
-
-@compute @workgroup_size(256)
-fn main(@builtin(local_invocation_id) lid: vec3<u32>,
-        @builtin(workgroup_id) wg: vec3<u32>,
-        @builtin(num_workgroups) nwg: vec3<u32>) {
-    let i = linear_wg(wg, nwg) * 256u + lid.x;
-    if (i >= P.n_items) {
-        return;
-    }
-    let idx = i / P.width;          // position in the touched list
-    let h = i - idx * P.width;
-    let row = touched[idx];
-    let cell = row * P.width + h;
-
-    var mm = m[cell];
-    var vv = v[cell];
-    var ww = w[cell];
-
-    let lastv = last[row];
-    var miss = 0u;
-    if (P.t_now > lastv + 1u) {
-        miss = P.t_now - lastv - 1u;
-    }
-    var k = 0u;
-    loop {
-        if (k >= miss || abs(mm) <= 1e-12) { break; }
-        k = k + 1u;
-        let st = f32(lastv + k);
-        let bc1 = 1.0 - pow(P.b1, st);
-        let bc2s = sqrt(1.0 - pow(P.b2, st));
-        mm = mm * P.b1;
-        vv = vv * P.b2;
-        ww = ww * (1.0 - P.wd * P.lr) - (P.lr / bc1) * mm / (sqrt(vv) / bc2s + P.eps);
-    }
-    if (k < miss && P.wd != 0.0) {
-        ww = ww * pow(1.0 - P.wd * P.lr, f32(miss - k));
-    }
-
-    let g = grad[idx * P.width + h] * step[0];
-    mm = P.b1 * mm + (1.0 - P.b1) * g;
-    vv = P.b2 * vv + (1.0 - P.b2) * g * g;
-    m[cell] = mm;
-    v[cell] = vv;
-    w[cell] = ww * (1.0 - P.wd * P.lr) - (P.lr / P.bc1) * mm / (sqrt(vv) / P.bc2s + P.eps);
-}
-"#;
-
-/// Runs after `K_STEP_SPARSE`: stamping inside it races with the row's other cells still reading `last`.
+/// Runs after `K_ROW_STEP` and `K_ROW_FINISH`: stamping inside them races with the row's other cells still reading `last`.
 const K_STAMP_ROWS: &str = r#"
 @group(0) @binding(0) var<storage, read> touched: array<u32>;
 @group(0) @binding(1) var<storage, read_write> last: array<u32>;
@@ -980,6 +1213,43 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     let s = slow[i] + P.alpha * (w[i] - slow[i]);
     slow[i] = s;
     w[i] = s;
+}
+"#;
+
+/// `K_LA_FOLD` for a table with a half-precision copy, one thread per column pair; `ROWS` folds only the rows stepped since the last fold (`last` past `n_a`: the rest hold fast == slow), `PACK` only writes the copy.
+const K_LA_FOLD_PAIRS: &str = r#"
+@group(0) @binding(0) var<storage, read_write> w: array<f32>;
+@group(0) @binding(1) var<storage, read_write> slow: array<f32>;
+@group(0) @binding(2) var<storage, read> last: array<u32>;
+@group(0) @binding(3) var<uniform> P: Params;
+@group(0) @binding(4) var<storage, read_write> w16: array<u32>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>,
+        @builtin(workgroup_id) wg: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {
+    let i = linear_wg(wg, nwg) * 256u + lid.x;
+    if (2u * i >= P.n_items) {
+        return;
+    }
+    let half = P.width / 2u;
+    let row = i / half;
+    let c0 = row * P.width + (i - row * half);
+    let c1 = c0 + half;
+    if (PACK) {
+        w16[i] = pack2x16float(vec2<f32>(w[c0], w[c1]));
+        return;
+    }
+    if (ROWS && last[row] <= P.n_a) {
+        return;
+    }
+    let s0 = slow[c0] + P.alpha * (w[c0] - slow[c0]);
+    let s1 = slow[c1] + P.alpha * (w[c1] - slow[c1]);
+    slow[c0] = s0;
+    slow[c1] = s1;
+    w[c0] = s0;
+    w[c1] = s1;
+    w16[i] = pack2x16float(vec2<f32>(s0, s1));
 }
 "#;
 
@@ -1028,9 +1298,8 @@ const K_STEP_DENSE: &str = r#"
 @group(0) @binding(2) var<storage, read_write> v: array<f32>;
 @group(0) @binding(3) var<storage, read> grad: array<f32>;
 @group(0) @binding(4) var<storage, read> step: array<f32>;
-@group(0) @binding(5) var<storage, read_write> slow: array<f32>;
-@group(0) @binding(6) var<uniform> P: Params;
-@group(0) @binding(7) var<storage, read> fd: array<f32>;
+@group(0) @binding(5) var<uniform> P: Params;
+@group(0) @binding(6) var<storage, read> fd: array<f32>;
 
 fn factor_index(i: u32) -> u32 {
     if (i < D_L1B) { return (i - D_L1W) % SZ0; }
@@ -1069,11 +1338,6 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
     }
     if (hidden) {
         nw = clamp(nw, -SO_MAX_W, SO_MAX_W);
-    }
-    if ((P.flags & 1u) != 0u) {
-        let s = slow[i] + P.alpha * (nw - slow[i]);
-        slow[i] = s;
-        nw = s;
     }
     w[i] = nw;
 }
@@ -1150,6 +1414,15 @@ impl Params {
     }
 }
 
+/// Output rows per thread in `K_DENSE_TILED`, L1 then L2: 4/8 and 16/32 were slower (1.2-1.35 ms against 1.0 per batch).
+const DENSE_TILE: (usize, usize) = (8, 16);
+
+/// Bytes per read-back: the staging buffer is this size, not the largest table (2 GB).
+const RB_CHUNK: usize = 64 << 20;
+
+/// Threads per table when building a batch's CSRs.
+const CSR_PARTS: usize = 4;
+
 /// A CSR over one sparse table for one batch: which rows the batch touched, and which examples touched each.
 struct Csr {
     counts: Vec<u32>,
@@ -1159,10 +1432,13 @@ struct Csr {
     segs: Vec<u32>,
     /// Rows of more than one segment, three words each: touched row and its partial-sum slot range.
     multi: Vec<u32>,
-    /// `slot[row]` is one past the row's index in the touched list, zero for an untouched row.
-    slot: Vec<u32>,
-    /// The inverse of `slot`: `touched[slot[row] - 1] == row`.
+    /// The rows the batch touched, ascending.
     touched: Vec<u32>,
+    /// `(row << 32) | example` pairs, binned by the thread that read them and the row range that owns them (`parts * parts`).
+    bins: Vec<Vec<u64>>,
+    /// Per row range: the rows it touched and their running example counts.
+    part_rows: Vec<Vec<u32>>,
+    part_ends: Vec<Vec<u32>>,
 }
 
 impl Csr {
@@ -1173,46 +1449,88 @@ impl Csr {
             exids: Vec::new(),
             segs: Vec::new(),
             multi: Vec::new(),
-            slot: vec![0; n_rows],
             touched: Vec::new(),
+            bins: Vec::new(),
+            part_rows: Vec::new(),
+            part_ends: Vec::new(),
         }
     }
 
     /// Build from `(row, example)` pairs given as a row per `(example, mask)` cell of `rows`, `stride` per example.
+    /// Each of `parts` threads bins its slice of the examples by row range, then each range counts and fills from the bins in example order, so every row's examples stay ascending whatever `parts` is.
     fn build(
         &mut self,
         rows: &[u32],
         n_ex: usize,
         stride: usize,
         n_masks: usize,
-        row_off: impl Fn(usize) -> u32,
+        row_off: impl Fn(usize) -> u32 + Sync,
+        parts: usize,
     ) {
-        for &r in &self.touched {
-            self.counts[r as usize] = 0;
-        }
-        for e in 0..n_ex {
-            let off = row_off(e);
-            for m in 0..n_masks {
-                self.counts[(rows[e * stride + m] + off) as usize] += 1;
+        let parts = parts.max(1);
+        let span = self.counts.len().div_ceil(parts);
+        self.bins.resize_with(parts * parts, Vec::new);
+        self.part_rows.resize_with(parts, Vec::new);
+        self.part_ends.resize_with(parts, Vec::new);
+        let per_ex = n_ex.div_ceil(parts).max(1);
+        std::thread::scope(|scope| {
+            for (t, bins) in self.bins.chunks_mut(parts).enumerate() {
+                let row_off = &row_off;
+                scope.spawn(move || {
+                    for b in bins.iter_mut() {
+                        b.clear();
+                    }
+                    for e in t * per_ex..((t + 1) * per_ex).min(n_ex) {
+                        let off = row_off(e);
+                        for &f in &rows[e * stride..e * stride + n_masks] {
+                            let r = f + off;
+                            bins[r as usize / span].push((r as u64) << 32 | e as u64);
+                        }
+                    }
+                });
             }
-        }
+        });
+        let bins = &self.bins;
+        std::thread::scope(|scope| {
+            for (((b, cnt), touched), ends) in self
+                .counts
+                .chunks_mut(span)
+                .enumerate()
+                .zip(self.part_rows.iter_mut())
+                .zip(self.part_ends.iter_mut())
+            {
+                scope.spawn(move || {
+                    let lo = b * span;
+                    for t in 0..parts {
+                        for &p in &bins[t * parts + b] {
+                            cnt[(p >> 32) as usize - lo] += 1;
+                        }
+                    }
+                    touched.clear();
+                    ends.clear();
+                    let mut total = 0u32;
+                    for (i, c) in cnt.iter_mut().enumerate() {
+                        if *c == 0 {
+                            continue;
+                        }
+                        touched.push((lo + i) as u32);
+                        total += *c;
+                        ends.push(total);
+                        *c = total - *c;
+                    }
+                });
+            }
+        });
+        self.touched.clear();
         self.rowptr.clear();
         self.rowptr.push(0);
+        let mut bases = Vec::with_capacity(parts);
         let mut total = 0u32;
-        let mut t = 0u32;
-        self.touched.clear();
-        for r in 0..self.counts.len() {
-            let c = self.counts[r];
-            if c == 0 {
-                self.slot[r] = 0;
-                continue;
-            }
-            t += 1;
-            self.slot[r] = t;
-            self.touched.push(r as u32);
-            total += c;
-            self.rowptr.push(total);
-            self.counts[r] = total - c;
+        for (rows, ends) in self.part_rows.iter().zip(&self.part_ends) {
+            bases.push(total as usize);
+            self.touched.extend_from_slice(rows);
+            self.rowptr.extend(ends.iter().map(|&e| total + e));
+            total += ends.last().copied().unwrap_or(0);
         }
         self.segs.clear();
         self.multi.clear();
@@ -1232,15 +1550,32 @@ impl Csr {
             self.multi.extend_from_slice(&[t as u32, first, n_part]);
         }
         self.exids.resize(total as usize, 0);
-        for e in 0..n_ex {
-            let off = row_off(e);
-            for m in 0..n_masks {
-                let r = (rows[e * stride + m] + off) as usize;
-                let k = self.counts[r] as usize;
-                self.exids[k] = e as u32;
-                self.counts[r] += 1;
+        std::thread::scope(|scope| {
+            let mut rest = &mut self.exids[..];
+            for (b, (cnt, touched)) in self
+                .counts
+                .chunks_mut(span)
+                .zip(self.part_rows.iter())
+                .enumerate()
+            {
+                let end = bases.get(b + 1).copied().unwrap_or(total as usize);
+                let (mine, tail) = rest.split_at_mut(end - bases[b]);
+                rest = tail;
+                scope.spawn(move || {
+                    let lo = b * span;
+                    for t in 0..parts {
+                        for &p in &bins[t * parts + b] {
+                            let c = &mut cnt[(p >> 32) as usize - lo];
+                            mine[*c as usize] = p as u32;
+                            *c += 1;
+                        }
+                    }
+                    for &r in touched {
+                        cnt[r as usize - lo] = 0;
+                    }
+                });
             }
-        }
+        });
     }
 
     fn n_segs(&self) -> usize {
@@ -1268,20 +1603,20 @@ struct Batch {
 struct Binds {
     factor: wgpu::BindGroup,
     fwd: wgpu::BindGroup,
+    dense_fb: wgpu::BindGroup,
+    dense_t: wgpu::BindGroup,
     row_ft: wgpu::BindGroup,
     fin_ft: wgpu::BindGroup,
     row_pa: wgpu::BindGroup,
     fin_pa: wgpu::BindGroup,
     bias: wgpu::BindGroup,
+    dense_tiled: wgpu::BindGroup,
     dense: wgpu::BindGroup,
     fin: wgpu::BindGroup,
-    step_ft: wgpu::BindGroup,
-    step_pa: wgpu::BindGroup,
-    sparse_ft: wgpu::BindGroup,
-    sparse_pa: wgpu::BindGroup,
     stamp_ft: wgpu::BindGroup,
     stamp_pa: wgpu::BindGroup,
     fold: [wgpu::BindGroup; 3],
+    fold_rows: [wgpu::BindGroup; 2],
     step_dense: wgpu::BindGroup,
 }
 
@@ -1294,7 +1629,6 @@ struct Sizes {
 
 #[derive(Clone, Copy)]
 struct Steps {
-    dense_now: bool,
     la_fold: bool,
     la_prime: bool,
 }
@@ -1315,14 +1649,18 @@ struct Prof {
     samples: [u32; PROF_N],
 }
 
+/// Low bits of a batch-order key that hold the example's position in the minibatch.
+const KEY_EX_BITS: u32 = 20;
+
 const PROF_EVERY: u32 = 32;
 const PROF_NAMES: [&str; PROF_N] = [
-    "fwd_bwd",
+    "gather",
     "row_ft",
     "row_pa",
     "fin_ft",
     "fin_pa",
     "bias_part",
+    "dense_tiled",
     "dense_grad",
     "finalize",
     "step_ft",
@@ -1331,10 +1669,11 @@ const PROF_NAMES: [&str; PROF_N] = [
     "step_ft_la",
     "step_pa_la",
     "step_dense_la",
+    "dense_fb",
 ];
-const PROF_N: usize = 14;
+const PROF_N: usize = 16;
 /// Pass index of the first step kernel, and the offset to its Lookahead-sync twin.
-const PROF_STEP: usize = 8;
+const PROF_STEP: usize = 9;
 const UNTIMED: usize = PROF_N;
 const PROF_LA: usize = 3;
 
@@ -1344,27 +1683,29 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     heads_only: bool,
     prof: Option<Prof>,
     queue: wgpu::Queue,
-    k_fwd_bwd: Kernel,
-    k_row_grad: Kernel,
-    k_row_grad_pair: Kernel,
+    k_gather: Kernel,
+    k_dense_fb: Kernel,
+    k_dense_t: Kernel,
+    b_dense_t: wgpu::Buffer,
+    /// `K_ROW_STEP` for the accumulator, then the phase-adaptive table.
+    k_row_step: [Kernel; 2],
     k_row_finish: Kernel,
     k_bias_part: Kernel,
+    k_dense_tiled: Kernel,
     k_dense_grad: Kernel,
     k_finalize: Kernel,
-    k_step_rows: Kernel,
-    k_step_sparse: Kernel,
     k_stamp_rows: Kernel,
     k_la_fold: Kernel,
+    /// Full fold, then the rows-only fold.
+    k_fold_pairs: [Kernel; 2],
+    k_pack16: Kernel,
     k_step_dense: Kernel,
     k_factor: Kernel,
     factors: Factors,
     /// Adam moments and the latest step of the shared read-out; zero and unused without `factors.heads`.
     b_factor: [wgpu::Buffer; 3],
     /// Force the dense step (measurement; see the dispatch).
-    dense_step: bool,
     /// Seconds spent building the CSRs (measurement).
-    t_csr: f64,
-
     n_masks: usize,
     nfb: usize,
     ft_rows: usize,
@@ -1372,11 +1713,13 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     batch: usize,
 
     b_ft: wgpu::Buffer,
-    b_ft_m: wgpu::Buffer,
-    b_ft_v: wgpu::Buffer,
+    /// Adam's moments of `b_ft`, bfloat16 `m | v << 16` per cell.
+    b_ft_mv: wgpu::Buffer,
     b_pa: wgpu::Buffer,
-    b_pa_m: wgpu::Buffer,
-    b_pa_v: wgpu::Buffer,
+    /// Half-precision copies of `b_ft`/`b_pa` the forward pass reads, a word per column pair (h, h + width / 2).
+    b_ft16: wgpu::Buffer,
+    b_pa16: wgpu::Buffer,
+    b_pa_mv: wgpu::Buffer,
     b_dense: wgpu::Buffer,
     b_dense_m: wgpu::Buffer,
     b_dense_v: wgpu::Buffer,
@@ -1388,19 +1731,15 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     b_ft_multi: wgpu::Buffer,
     b_ft_part: wgpu::Buffer,
     b_ft_exids: wgpu::Buffer,
-    b_ft_slot: wgpu::Buffer,
     b_ft_touch: wgpu::Buffer,
     b_ft_last: wgpu::Buffer,
-    b_ft_grad: wgpu::Buffer,
     b_ft_sq: wgpu::Buffer,
     b_pa_segs: wgpu::Buffer,
     b_pa_multi: wgpu::Buffer,
     b_pa_part: wgpu::Buffer,
     b_pa_exids: wgpu::Buffer,
-    b_pa_slot: wgpu::Buffer,
     b_pa_touch: wgpu::Buffer,
     b_pa_last: wgpu::Buffer,
-    b_pa_grad: wgpu::Buffer,
     b_pa_sq: wgpu::Buffer,
     b_part: wgpu::Buffer,
     b_sqe: wgpu::Buffer,
@@ -1408,7 +1747,8 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     b_dense_sq: wgpu::Buffer,
     b_step: wgpu::Buffer,
     b_stats: wgpu::Buffer,
-    b_stats_read: wgpu::Buffer,
+    /// Staging for every read-back, `RB_CHUNK` at a time.
+    rb: wgpu::Buffer,
     u_fwd: wgpu::Buffer,
     u_row_ft: wgpu::Buffer,
     u_row_pa: wgpu::Buffer,
@@ -1424,9 +1764,6 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     u_fold_pa: wgpu::Buffer,
     u_fold_dense: wgpu::Buffer,
     u_step_dense: wgpu::Buffer,
-    rb_ft: wgpu::Buffer,
-    rb_pa: wgpu::Buffer,
-    rb_dense: wgpu::Buffer,
 
     beta1: f32,
     beta2: f32,
@@ -1436,8 +1773,11 @@ pub struct GpuTrainer<D: Dims = MainDims> {
     la_alpha: f32,
     la_step: u32,
     la_primed: bool,
+    /// The step of this trainer's last fold; before the first, a fold covers every row (it also turns a loaded -0.0 into +0.0, as every later full fold would).
+    la_folded_at: Option<u32>,
     pending: std::collections::VecDeque<wgpu::SubmissionIndex>,
-    batches: [Batch; 2],
+    /// Prepared on a worker thread while the GPU runs; three so the worker never waits on the submit loop.
+    batches: Vec<Batch>,
     scratch: Vec<u32>,
 }
 
@@ -1478,8 +1818,20 @@ impl<D: Dims> GpuTrainer<D> {
                 "a workgroup holds a whole number of rows of either table"
             );
             assert!(
-                D::L2 <= WG && D::L1 * 2 <= WG,
-                "fwd_bwd gives each middle-layer lane a thread"
+                D::PA.is_multiple_of(2),
+                "the half-precision copies pack column pairs"
+            );
+            assert!(
+                D::L1.is_multiple_of(4)
+                    && D::L2.is_multiple_of(4)
+                    && D::SKIP.is_multiple_of(4)
+                    && D::R_DPA.is_multiple_of(4)
+                    && D::PA.is_multiple_of(8)
+                    && D::R_XIN.is_multiple_of(4)
+                    && D::R_A1.is_multiple_of(4)
+                    && D::R_V2.is_multiple_of(4)
+                    && D::R_DL1.is_multiple_of(4),
+                "K_DENSE_FB reads and writes these in vec4s"
             );
         }
         assert_eq!(nn.pa.len(), D::PA_BUCKETS * nn.n_features * D::PA);
@@ -1543,24 +1895,37 @@ impl<D: Dims> GpuTrainer<D> {
             let layout = pipeline.get_bind_group_layout(0);
             Kernel { pipeline, layout }
         };
-        let k_fwd_bwd = make(K_FWD_BWD, "fwd_bwd");
-        let row_grad_src = |w: usize, packed: bool| {
+        let k_gather = make(K_GATHER, "gather");
+        let k_dense_t = make(&format!("{T_LAYOUT}{K_DENSE_T}"), "dense_t");
+        let k_dense_fb = make(&format!("{T_LAYOUT}{K_DENSE_FB}"), "dense_fb");
+        let row_step_src = |w: usize| {
             format!(
-                "const PER: u32 = {}u;\nconst W: u32 = {w}u;\nconst PACKED: bool = {packed};\nconst TREE: bool = {};\n{K_ROW_GRAD}",
-                WG / w,
-                w < 64
+                "const PER: u32 = {}u;\nconst W: u32 = {w}u;\nconst TREE: bool = {};\n{ADAM_FNS}{K_ROW_STEP}",
+                WG / (w / 4),
+                w / 4 < 64
             )
         };
-        let k_row_grad = make(&row_grad_src(D::ACC, true), "row_grad");
-        let k_row_grad_pair = make(&row_grad_src(D::PA, false), "row_grad_pair");
-        let k_row_finish = make(K_ROW_FINISH, "row_finish");
+        let k_row_step = [
+            make(&row_step_src(D::ACC), "row_step_ft"),
+            make(&row_step_src(D::PA), "row_step_pa"),
+        ];
+        let k_row_finish = make(&format!("{ADAM_FNS}{K_ROW_FINISH}"), "row_finish");
         let k_bias_part = make(K_BIAS_PART, "bias_part");
+        let k_dense_tiled = make(K_DENSE_TILED, "dense_tiled");
         let k_dense_grad = make(K_DENSE_GRAD, "dense_grad");
         let k_finalize = make(K_FINALIZE, "finalize");
-        let k_step_rows = make(K_STEP_ROWS, "step_rows");
-        let k_step_sparse = make(K_STEP_SPARSE, "step_sparse");
         let k_stamp_rows = make(K_STAMP_ROWS, "stamp_rows");
         let k_la_fold = make(K_LA_FOLD, "la_fold");
+        let fold_pairs = |rows: bool, pack: bool| {
+            make(
+                &format!(
+                    "const ROWS: bool = {rows};\nconst PACK: bool = {pack};\n{K_LA_FOLD_PAIRS}"
+                ),
+                "la_fold_pairs",
+            )
+        };
+        let k_fold_pairs = [fold_pairs(false, false), fold_pairs(true, false)];
+        let k_pack16 = fold_pairs(false, true);
         let k_step_dense = make(K_STEP_DENSE, "step_dense");
         let k_factor = make(K_FACTOR, "factor");
 
@@ -1591,64 +1956,62 @@ impl<D: Dims> GpuTrainer<D> {
                 mapped_at_creation: false,
             })
         };
-        let mut dense = Vec::with_capacity(D::N_DENSE);
-        dense.extend_from_slice(&nn.so_l1_w);
-        dense.extend_from_slice(&nn.so_l1_b);
-        dense.extend_from_slice(&nn.so_l2_w);
-        dense.extend_from_slice(&nn.so_l2_b);
-        dense.extend_from_slice(&nn.so_out_w);
-        dense.extend_from_slice(&nn.so_out_b);
-        dense.extend_from_slice(&nn.ft_bias);
-        dense.extend_from_slice(&nn.pa_bias);
-        assert_eq!(dense.len(), D::N_DENSE);
+        let so = net_so(nn);
+        assert_eq!(
+            so.iter().map(|t| t.len()).sum::<usize>() + nn.ft_bias.len() + nn.pa_bias.len(),
+            D::N_DENSE
+        );
+        let dense = pack_dense::<D, _>(&so, &nn.ft_bias, &nn.pa_bias);
 
         let wu = st | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
         let b_ft = upload("ft", &nn.ft, wu);
         let b_pa = upload("pa", &nn.pa, wu);
+        let b_ft16 = zeros("ft16", nn.ft.len() / 2, st);
+        let b_pa16 = zeros("pa16", nn.pa.len() / 2, st);
         let b_dense = upload("dense", &dense, wu);
         let sr = st | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
-        let b_ft_m = upload("ft_m", &adam.m_ft, sr);
-        let b_ft_v = upload("ft_v", &adam.v_ft, sr);
-        let b_pa_m = upload("pa_m", &adam.m_pa, sr);
-        let b_pa_v = upload("pa_v", &adam.v_pa, sr);
-        let pack = |so: &[Vec<f32>], bft: &[f32], bpa: &[f32]| {
-            let mut v: Vec<f32> = Vec::with_capacity(D::N_DENSE);
-            for t in so {
-                v.extend_from_slice(t);
+        let upload_mv = |label: &str, m: &[f32], v: &[f32]| {
+            let b = zeros(label, m.len(), sr);
+            const PER: usize = 16 << 20;
+            for (i, (m, v)) in m.chunks(PER).zip(v.chunks(PER)).enumerate() {
+                let words: Vec<u32> = m.iter().zip(v).map(|(&m, &v)| pack_mv(m, v)).collect();
+                queue.write_buffer(&b, (i * PER * 4) as u64, bytemuck::cast_slice(&words));
+                queue.submit([]);
             }
-            v.extend_from_slice(bft);
-            v.extend_from_slice(bpa);
-            v.resize(D::N_DENSE, 0.0);
-            v
+            b
         };
+        let b_ft_mv = upload_mv("ft_mv", &adam.m_ft, &adam.v_ft);
+        let b_pa_mv = upload_mv("pa_mv", &adam.m_pa, &adam.v_pa);
         let b_dense_m = upload(
             "dense_m",
-            &pack(&adam.m_so, &adam.m_ft_bias, &adam.m_pa_bias),
+            &pack_dense::<D, _>(&adam.m_so, &adam.m_ft_bias, &adam.m_pa_bias),
             sr,
         );
         let b_dense_v = upload(
             "dense_v",
-            &pack(&adam.v_so, &adam.v_ft_bias, &adam.v_pa_bias),
+            &pack_dense::<D, _>(&adam.v_so, &adam.v_ft_bias, &adam.v_pa_bias),
             sr,
         );
         let mut la_primed = false;
         let la_slow = if lookahead.0 > 0 {
             let dst = st | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
-            let (ft, pa, dense) = match &adam.la_slow[..] {
+            let held: Option<(&[f32], &[f32], Vec<f32>)> = match &adam.la_slow[..] {
                 // `NnueOf::trainable_tables` order.
                 [ft, ft_bias, pa, pa_bias, so @ ..] => {
-                    (ft.clone(), pa.clone(), pack(so, ft_bias, pa_bias))
+                    Some((ft, pa, pack_dense::<D, _>(so, ft_bias, pa_bias)))
                 }
                 // Checkpoints from before the GPU's state took the CPU's shape.
-                [ft, pa, dense] => (ft.clone(), pa.clone(), dense.clone()),
-                _ => Default::default(),
+                [ft, pa, dense] => Some((ft, pa, dense.clone())),
+                _ => None,
             };
-            la_primed =
-                ft.len() == nn.ft.len() && pa.len() == nn.pa.len() && dense.len() == D::N_DENSE;
-            if la_primed {
+            let held = held.filter(|(ft, pa, dense)| {
+                ft.len() == nn.ft.len() && pa.len() == nn.pa.len() && dense.len() == D::N_DENSE
+            });
+            la_primed = held.is_some();
+            if let Some((ft, pa, dense)) = held {
                 [
-                    upload("ft_slow", &ft, dst),
-                    upload("pa_slow", &pa, dst),
+                    upload("ft_slow", ft, dst),
+                    upload("pa_slow", pa, dst),
                     upload("dense_slow", &dense, dst),
                 ]
             } else {
@@ -1674,41 +2037,38 @@ impl<D: Dims> GpuTrainer<D> {
         let b_inp = zeros("inp", batch * in_stride, sd);
         let b_rec = zeros("rec", batch * D::REC, st);
         let b_stage_off = zeros("stage_off", SO_STAGES + 1, sd);
+        let b_dense_t = zeros("dense_t", SO_STAGES * D::T_STAGE * 4, st);
         let seg_max = |touch_max: usize| touch_max + max_occ / SEG as usize;
         let part_max = 2 * max_occ / SEG as usize;
         let b_ft_segs = zeros("ft_segs", 4 * seg_max(ft_touch_max), sd);
         let b_ft_multi = zeros("ft_multi", 3 * part_max, sd);
         let b_ft_part = zeros("ft_part", part_max * D::ACC, st);
         let b_ft_exids = zeros("ft_exids", max_occ, sd);
-        let b_ft_slot = zeros("ft_slot", ft_rows, sd);
         let b_ft_touch = zeros("ft_touch", ft_touch_max, sd);
         let b_ft_last = upload_u32("ft_last", &adam.ft_last, sd | wgpu::BufferUsages::COPY_SRC);
-        let b_ft_grad = zeros("ft_grad", ft_touch_max * D::ACC, st);
         let b_ft_sq = zeros("ft_sq", ft_touch_max, st);
         let b_pa_segs = zeros("pa_segs", 4 * seg_max(pa_touch_max), sd);
         let b_pa_multi = zeros("pa_multi", 3 * part_max, sd);
         let b_pa_part = zeros("pa_part", part_max * D::PA, st);
         let b_pa_exids = zeros("pa_exids", max_occ, sd);
-        let b_pa_slot = zeros("pa_slot", pa_rows, sd);
         let b_pa_touch = zeros("pa_touch", pa_touch_max, sd);
         let b_pa_last = upload_u32("pa_last", &adam.pa_last, sd | wgpu::BufferUsages::COPY_SRC);
-        let b_pa_grad = zeros("pa_grad", pa_touch_max * D::PA, st);
         let b_pa_sq = zeros("pa_sq", pa_touch_max, st);
         let n_chunks_max = batch.div_ceil(CHUNK);
         let b_part = zeros("part", n_chunks_max * D::PART, st);
         let b_sqe = zeros("sqe", n_chunks_max, st);
         let b_dense_grad = zeros("dense_grad", D::N_DENSE, st);
         let b_dense_sq = zeros("dense_sq", D::N_DENSE.div_ceil(WG), st);
-        let b_step = zeros("step", 4, st);
+        // The row kernels read the factor the step before left (`AdamState::clip`); K_FINALIZE then overwrites it for the dense step.
+        let b_step = upload(
+            "step",
+            &[adam.clip, 0.0, 0.0, 0.0],
+            st | wgpu::BufferUsages::COPY_SRC,
+        );
         let b_stats = zeros(
             "stats",
             4,
             st | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-        );
-        let b_stats_read = zeros(
-            "stats_read",
-            4,
-            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
         let uni = || {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -1718,16 +2078,12 @@ impl<D: Dims> GpuTrainer<D> {
                 mapped_at_creation: false,
             })
         };
-        let rb = |label: &str, n: usize| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: (n * 4) as u64,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let rb_ft = rb("rb_ft", nn.ft.len());
-        let rb_pa = rb("rb_pa", nn.pa.len());
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: RB_CHUNK as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let moment = |label: &str, held: &[f32]| {
             if factors.heads && held.len() == D::FACTOR_LEN {
                 upload(label, held, st | wgpu::BufferUsages::COPY_SRC)
@@ -1740,7 +2096,6 @@ impl<D: Dims> GpuTrainer<D> {
             moment("factor_v", &adam.v_factor),
             zeros("factor_step", D::FACTOR_LEN, st),
         ];
-        let rb_dense = rb("rb_dense", D::N_DENSE);
 
         let mk_batch = || Batch {
             n: 0,
@@ -1778,39 +2133,40 @@ impl<D: Dims> GpuTrainer<D> {
                 samples: [0; PROF_N],
             }
         });
-        GpuTrainer {
+        let me = GpuTrainer {
             dims: std::marker::PhantomData,
             device,
             prof,
             queue,
-            k_fwd_bwd,
-            k_row_grad,
-            k_row_grad_pair,
+            k_gather,
+            k_dense_fb,
+            k_dense_t,
+            b_dense_t,
+            k_row_step,
             k_row_finish,
             k_bias_part,
+            k_dense_tiled,
             k_dense_grad,
             k_finalize,
-            k_step_rows,
-            k_step_sparse,
             k_stamp_rows,
             k_la_fold,
+            k_fold_pairs,
+            k_pack16,
             k_step_dense,
             k_factor,
             factors,
             b_factor,
-            dense_step: std::env::var_os("KUROOBI_GPU_DENSE_STEP").is_some(),
-            t_csr: 0.0,
             n_masks,
             nfb,
             ft_rows,
             pa_rows,
             batch,
             b_ft,
-            b_ft_m,
-            b_ft_v,
+            b_ft_mv,
             b_pa,
-            b_pa_m,
-            b_pa_v,
+            b_ft16,
+            b_pa16,
+            b_pa_mv,
             b_dense,
             b_dense_m,
             b_dense_v,
@@ -1822,19 +2178,15 @@ impl<D: Dims> GpuTrainer<D> {
             b_ft_multi,
             b_ft_part,
             b_ft_exids,
-            b_ft_slot,
             b_ft_touch,
             b_ft_last,
-            b_ft_grad,
             b_ft_sq,
             b_pa_segs,
             b_pa_multi,
             b_pa_part,
             b_pa_exids,
-            b_pa_slot,
             b_pa_touch,
             b_pa_last,
-            b_pa_grad,
             b_pa_sq,
             b_part,
             b_sqe,
@@ -1842,7 +2194,7 @@ impl<D: Dims> GpuTrainer<D> {
             b_dense_sq,
             b_step,
             b_stats,
-            b_stats_read,
+            rb,
             u_fwd,
             u_row_ft,
             u_row_pa,
@@ -1858,9 +2210,6 @@ impl<D: Dims> GpuTrainer<D> {
             u_fold_pa,
             u_fold_dense,
             u_step_dense,
-            rb_ft,
-            rb_pa,
-            rb_dense,
             beta1: adam.beta1,
             beta2: adam.beta2,
             eps: adam.eps,
@@ -1869,10 +2218,60 @@ impl<D: Dims> GpuTrainer<D> {
             la_alpha: lookahead.1,
             la_step: adam.la_step,
             la_primed,
+            la_folded_at: None,
             pending: Default::default(),
-            batches: [mk_batch(), mk_batch()],
+            batches: (0..3).map(|_| mk_batch()).collect(),
             scratch: vec![0; batch * in_stride],
+        };
+        me.pack_copies();
+        me
+    }
+
+    /// Fill the half-precision copies from the tables, once; the step and fold kernels keep them in step after.
+    fn pack_copies(&self) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let tables = [
+            (
+                &self.b_ft,
+                &self.b_ft_mv,
+                &self.b_ft_last,
+                &self.b_ft16,
+                self.ft_rows,
+                D::ACC,
+            ),
+            (
+                &self.b_pa,
+                &self.b_pa_mv,
+                &self.b_pa_last,
+                &self.b_pa16,
+                self.pa_rows,
+                D::PA,
+            ),
+        ];
+        let mut keep = Vec::new();
+        for (w, unused, last, w16, rows, width) in tables {
+            let u = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("params"),
+                    contents: &Params {
+                        n_items: (rows * width) as u32,
+                        width: width as u32,
+                        ..Default::default()
+                    }
+                    .bytes(),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+            let bg = self.bind(&self.k_pack16, &[w, unused, last, &u, w16]);
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            let (x, y) = dispatch_dims((rows * width / 2).div_ceil(WG));
+            pass.set_pipeline(&self.k_pack16.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(x, y, 1);
+            drop(pass);
+            keep.push(u);
         }
+        self.queue.submit([enc.finish()]);
     }
 
     /// Steps only the per-stage head and the phase-adaptive layer; the transformer and its bias stay as loaded.
@@ -1896,31 +2295,37 @@ impl<D: Dims> GpuTrainer<D> {
         })
     }
 
-    /// Fill `batches[slot]` from `examples`: symmetry draw, feature rows, stage sort, both CSRs.
+    /// Fill `b` from `examples`: symmetry draw, feature rows, stage sort, both CSRs. Returns the seconds the CSRs took.
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
-        &mut self,
         nn: &NnueOf<D>,
         examples: &[Example],
-        slot: usize,
+        b: &mut Batch,
+        scratch: &mut [u32],
+        (nm, nfb): (usize, u32),
         threads: usize,
         sym: SymPlan,
         bno: u64,
-    ) {
+    ) -> f64 {
         let n = examples.len();
-        let nm = self.n_masks;
         let stride = nm + 3;
-        let scratch = &mut self.scratch[..n * stride];
+        let scratch = &mut scratch[..n * stride];
         let threads = threads.max(1);
         let per = n.div_ceil(threads).max(1);
+        assert!(n <= 1 << KEY_EX_BITS, "minibatch over {}", 1 << KEY_EX_BITS);
+        let mut keys = vec![0u128; n];
         std::thread::scope(|scope| {
-            for (ti, (exs, out)) in examples
+            for (ti, ((exs, out), ks)) in examples
                 .chunks(per)
                 .zip(scratch.chunks_mut(per * stride))
+                .zip(keys.chunks_mut(per))
                 .enumerate()
             {
                 scope.spawn(move || {
                     let mut rs = sym.stream((ti as u64 + 1) * 0x1000 + bno + 1);
-                    for (ex, o) in exs.iter().zip(out.chunks_mut(stride)) {
+                    for (i, ((ex, o), k)) in
+                        exs.iter().zip(out.chunks_mut(stride)).zip(ks).enumerate()
+                    {
                         let ex = sym.apply(ex, &mut rs);
                         let board = ex.board();
                         let stage = crate::nnue::stage(&board);
@@ -1930,53 +2335,78 @@ impl<D: Dims> GpuTrainer<D> {
                         o[nm] = stage as u32;
                         o[nm + 1] = mob_unit(NnueOf::<D>::mob_index(&board)).to_bits();
                         o[nm + 2] = ex.score.to_bits();
+                        let e = (ti * per + i) as u128;
+                        *k = (so_stage(stage) as u128) << (KEY_EX_BITS + 96)
+                            | u128::from(o[0]) << (KEY_EX_BITS + 64)
+                            | u128::from(o[1]) << (KEY_EX_BITS + 32)
+                            | u128::from(o[2]) << KEY_EX_BITS
+                            | e;
                     }
                 });
             }
         });
-        let b = &mut self.batches[slot];
         b.n = n;
         let mut cnt = [0u32; SO_STAGES + 1];
-        for e in 0..n {
-            cnt[so_stage(scratch[e * stride + nm] as usize) + 1] += 1;
+        for k in &keys {
+            cnt[(k >> (KEY_EX_BITS + 96)) as usize + 1] += 1;
         }
         for s in 0..SO_STAGES {
             cnt[s + 1] += cnt[s];
         }
         b.stage_off.copy_from_slice(&cnt);
-        let mut order: Vec<u32> = (0..n as u32).collect();
-        order.sort_unstable_by_key(|&e| {
-            let o = e as usize * stride;
-            (
-                so_stage(scratch[o + nm] as usize) as u32,
-                scratch[o],
-                scratch[o + 1],
-                scratch[o + 2],
-            )
-        });
-        for (k, &e) in order.iter().enumerate() {
-            let e = e as usize;
-            b.inp[k * stride..k * stride + stride]
-                .copy_from_slice(&scratch[e * stride..e * stride + stride]);
+        let mut order = vec![0u128; n];
+        let mut fill = cnt;
+        for &k in &keys {
+            let s = (k >> (KEY_EX_BITS + 96)) as usize;
+            order[fill[s] as usize] = k;
+            fill[s] += 1;
         }
+        // Stages never straddle a chunk, so sorting each chunk sorts the whole.
+        let mut cuts = vec![0usize];
+        for &at in &cnt[1..SO_STAGES] {
+            let at = at as usize;
+            if at >= cuts.last().unwrap() + per && at < n {
+                cuts.push(at);
+            }
+        }
+        cuts.push(n);
+        let scratch = &*scratch;
+        std::thread::scope(|scope| {
+            let mut rest = &mut order[..];
+            let mut out = &mut b.inp[..n * stride];
+            for w in cuts.windows(2) {
+                let (ks, r) = rest.split_at_mut(w[1] - w[0]);
+                let (os, ro) = out.split_at_mut((w[1] - w[0]) * stride);
+                rest = r;
+                out = ro;
+                scope.spawn(move || {
+                    ks.sort_unstable();
+                    for (k, o) in ks.iter().zip(os.chunks_mut(stride)) {
+                        let e = (*k as usize) & ((1 << KEY_EX_BITS) - 1);
+                        o.copy_from_slice(&scratch[e * stride..e * stride + stride]);
+                    }
+                });
+            }
+        });
         let inp = &b.inp[..n * stride];
         let t_csr = std::time::Instant::now();
-        let nfb = self.nfb as u32;
         let (ft, pa) = (&mut b.ft, &mut b.pa);
         std::thread::scope(|scope| {
-            scope.spawn(|| ft.build(inp, n, stride, nm, |_| 0));
-            pa.build(inp, n, stride, nm, |e| {
-                D::pa_bucket(inp[e * stride + nm] as usize) as u32 * nfb
-            });
+            scope.spawn(|| ft.build(inp, n, stride, nm, |_| 0, CSR_PARTS));
+            pa.build(
+                inp,
+                n,
+                stride,
+                nm,
+                |e| D::pa_bucket(inp[e * stride + nm] as usize) as u32 * nfb,
+                CSR_PARTS,
+            );
         });
-        if std::env::var_os("KUROOBI_GPU_PROF").is_some() {
-            self.t_csr += t_csr.elapsed().as_secs_f64();
-        }
+        t_csr.elapsed().as_secs_f64()
     }
 
-    /// Upload `batches[slot]` and record one optimizer step.
-    fn submit(&mut self, slot: usize, lr: f32, wd: f32) -> wgpu::SubmissionIndex {
-        let b = &self.batches[slot];
+    /// Upload `b` and record one optimizer step.
+    fn submit(&mut self, b: &Batch, lr: f32, wd: f32) -> wgpu::SubmissionIndex {
         let n = b.n;
         let stride = self.n_masks + 3;
         let q = &self.queue;
@@ -2003,23 +2433,18 @@ impl<D: Dims> GpuTrainer<D> {
             }
         }
         let n_chunks = n.div_ceil(CHUNK);
-        let (n_dense_wg, dense_now) = self.upload_uniforms(slot, lr, wd, la_fold);
+        let n_dense_wg = self.upload_uniforms(b, lr, wd, la_fold);
         let bg = self.binds();
         let dims = Sizes {
             n,
             chunks: n_chunks,
             dense_wg: n_dense_wg,
         };
-        let steps = Steps {
-            dense_now,
-            la_fold,
-            la_prime,
-        };
-        self.encode(slot, &bg, dims, steps)
+        let steps = Steps { la_fold, la_prime };
+        self.encode(b, &bg, dims, steps)
     }
 
-    fn upload_uniforms(&self, slot: usize, lr: f32, wd: f32, la_fold: bool) -> (usize, bool) {
-        let b = &self.batches[slot];
+    fn upload_uniforms(&self, b: &Batch, lr: f32, wd: f32, la_fold: bool) -> usize {
         let n = b.n;
         let q = &self.queue;
         let bc1 = 1.0 - self.beta1.powi(self.t as i32);
@@ -2039,6 +2464,7 @@ impl<D: Dims> GpuTrainer<D> {
             b1: self.beta1,
             b2: self.beta2,
             eps: self.eps,
+            t_now: self.t,
             ..Default::default()
         };
         q.write_buffer(&self.u_fwd, 0, &base.bytes());
@@ -2049,6 +2475,7 @@ impl<D: Dims> GpuTrainer<D> {
                 n_items: b.ft.n_segs() as u32,
                 width: D::ACC as u32,
                 rec_off: D::R_DRAW as u32,
+                flags: self.heads_only as u32,
                 ..base
             }
             .bytes(),
@@ -2059,6 +2486,7 @@ impl<D: Dims> GpuTrainer<D> {
             &Params {
                 n_items: b.ft.n_multi() as u32,
                 width: D::ACC as u32,
+                flags: self.heads_only as u32,
                 ..base
             }
             .bytes(),
@@ -2104,16 +2532,7 @@ impl<D: Dims> GpuTrainer<D> {
             t_now: self.t,
             ..base
         };
-        let dense_now = self.dense_step;
-        if dense_now {
-            q.write_buffer(&self.b_ft_slot, 0, u32s(&b.ft.slot));
-            q.write_buffer(&self.b_pa_slot, 0, u32s(&b.pa.slot));
-        }
-        let (ft_items, pa_items) = if dense_now {
-            (self.ft_rows * D::ACC, self.pa_rows * D::PA)
-        } else {
-            (b.ft.n_touched() * D::ACC, b.pa.n_touched() * D::PA)
-        };
+        let (ft_items, pa_items) = (b.ft.n_touched() * D::ACC, b.pa.n_touched() * D::PA);
         q.write_buffer(
             &self.u_step_ft,
             0,
@@ -2155,35 +2574,52 @@ impl<D: Dims> GpuTrainer<D> {
                     &Params {
                         n_items: n as u32,
                         width: w as u32,
+                        n_a: self.la_folded_at.unwrap_or(0),
                         ..step_base
                     }
                     .bytes(),
                 );
             }
         }
-        (n_dense_wg, dense_now)
+        n_dense_wg
     }
 
     fn binds(&self) -> Binds {
         Binds {
-            fwd: self.bind(
-                &self.k_fwd_bwd,
+            dense_t: self.bind(&self.k_dense_t, &[&self.b_dense, &self.b_dense_t]),
+            dense_fb: self.bind(
+                &self.k_dense_fb,
                 &[
                     &self.b_inp,
-                    &self.b_ft,
-                    &self.b_pa,
+                    &self.b_stage_off,
+                    &self.b_dense_t,
+                    &self.b_rec,
+                    &self.u_fwd,
+                ],
+            ),
+            fwd: self.bind(
+                &self.k_gather,
+                &[
+                    &self.b_inp,
+                    &self.b_ft16,
+                    &self.b_pa16,
                     &self.b_dense,
                     &self.b_rec,
                     &self.u_fwd,
                 ],
             ),
             row_ft: self.bind(
-                &self.k_row_grad,
+                &self.k_row_step[0],
                 &[
                     &self.b_rec,
                     &self.b_ft_segs,
                     &self.b_ft_exids,
-                    &self.b_ft_grad,
+                    &self.b_ft_touch,
+                    &self.b_ft,
+                    &self.b_ft_mv,
+                    &self.b_ft_last,
+                    &self.b_step,
+                    &self.b_ft16,
                     &self.b_ft_sq,
                     &self.b_ft_part,
                     &self.u_row_ft,
@@ -2194,18 +2630,28 @@ impl<D: Dims> GpuTrainer<D> {
                 &[
                     &self.b_ft_multi,
                     &self.b_ft_part,
-                    &self.b_ft_grad,
+                    &self.b_ft_touch,
+                    &self.b_ft,
+                    &self.b_ft_mv,
+                    &self.b_ft_last,
+                    &self.b_step,
+                    &self.b_ft16,
                     &self.b_ft_sq,
                     &self.u_fin_ft,
                 ],
             ),
             row_pa: self.bind(
-                &self.k_row_grad_pair,
+                &self.k_row_step[1],
                 &[
                     &self.b_rec,
                     &self.b_pa_segs,
                     &self.b_pa_exids,
-                    &self.b_pa_grad,
+                    &self.b_pa_touch,
+                    &self.b_pa,
+                    &self.b_pa_mv,
+                    &self.b_pa_last,
+                    &self.b_step,
+                    &self.b_pa16,
                     &self.b_pa_sq,
                     &self.b_pa_part,
                     &self.u_row_pa,
@@ -2216,7 +2662,12 @@ impl<D: Dims> GpuTrainer<D> {
                 &[
                     &self.b_pa_multi,
                     &self.b_pa_part,
-                    &self.b_pa_grad,
+                    &self.b_pa_touch,
+                    &self.b_pa,
+                    &self.b_pa_mv,
+                    &self.b_pa_last,
+                    &self.b_step,
+                    &self.b_pa16,
                     &self.b_pa_sq,
                     &self.u_fin_pa,
                 ],
@@ -2229,6 +2680,15 @@ impl<D: Dims> GpuTrainer<D> {
                     &self.b_part,
                     &self.b_sqe,
                     &self.u_bias,
+                ],
+            ),
+            dense_tiled: self.bind(
+                &self.k_dense_tiled,
+                &[
+                    &self.b_rec,
+                    &self.b_stage_off,
+                    &self.b_dense_grad,
+                    &self.u_dense,
                 ],
             ),
             dense: self.bind(
@@ -2254,58 +2714,6 @@ impl<D: Dims> GpuTrainer<D> {
                     &self.u_fin,
                 ],
             ),
-            step_ft: self.bind(
-                &self.k_step_rows,
-                &[
-                    &self.b_ft,
-                    &self.b_ft_m,
-                    &self.b_ft_v,
-                    &self.b_ft_slot,
-                    &self.b_ft_grad,
-                    &self.b_step,
-                    &self.la_slow[0],
-                    &self.u_step_ft,
-                ],
-            ),
-            step_pa: self.bind(
-                &self.k_step_rows,
-                &[
-                    &self.b_pa,
-                    &self.b_pa_m,
-                    &self.b_pa_v,
-                    &self.b_pa_slot,
-                    &self.b_pa_grad,
-                    &self.b_step,
-                    &self.la_slow[1],
-                    &self.u_step_pa,
-                ],
-            ),
-            sparse_ft: self.bind(
-                &self.k_step_sparse,
-                &[
-                    &self.b_ft,
-                    &self.b_ft_m,
-                    &self.b_ft_v,
-                    &self.b_ft_touch,
-                    &self.b_ft_grad,
-                    &self.b_step,
-                    &self.b_ft_last,
-                    &self.u_step_ft,
-                ],
-            ),
-            sparse_pa: self.bind(
-                &self.k_step_sparse,
-                &[
-                    &self.b_pa,
-                    &self.b_pa_m,
-                    &self.b_pa_v,
-                    &self.b_pa_touch,
-                    &self.b_pa_grad,
-                    &self.b_step,
-                    &self.b_pa_last,
-                    &self.u_step_pa,
-                ],
-            ),
             stamp_ft: self.bind(
                 &self.k_stamp_rows,
                 &[&self.b_ft_touch, &self.b_ft_last, &self.u_step_ft],
@@ -2316,16 +2724,50 @@ impl<D: Dims> GpuTrainer<D> {
             ),
             fold: [
                 self.bind(
-                    &self.k_la_fold,
-                    &[&self.b_ft, &self.la_slow[0], &self.u_fold_ft],
+                    &self.k_fold_pairs[0],
+                    &[
+                        &self.b_ft,
+                        &self.la_slow[0],
+                        &self.b_ft_last,
+                        &self.u_fold_ft,
+                        &self.b_ft16,
+                    ],
                 ),
                 self.bind(
-                    &self.k_la_fold,
-                    &[&self.b_pa, &self.la_slow[1], &self.u_fold_pa],
+                    &self.k_fold_pairs[0],
+                    &[
+                        &self.b_pa,
+                        &self.la_slow[1],
+                        &self.b_pa_last,
+                        &self.u_fold_pa,
+                        &self.b_pa16,
+                    ],
                 ),
                 self.bind(
                     &self.k_la_fold,
                     &[&self.b_dense, &self.la_slow[2], &self.u_fold_dense],
+                ),
+            ],
+            fold_rows: [
+                self.bind(
+                    &self.k_fold_pairs[1],
+                    &[
+                        &self.b_ft,
+                        &self.la_slow[0],
+                        &self.b_ft_last,
+                        &self.u_fold_ft,
+                        &self.b_ft16,
+                    ],
+                ),
+                self.bind(
+                    &self.k_fold_pairs[1],
+                    &[
+                        &self.b_pa,
+                        &self.la_slow[1],
+                        &self.b_pa_last,
+                        &self.u_fold_pa,
+                        &self.b_pa16,
+                    ],
                 ),
             ],
             step_dense: self.bind(
@@ -2336,7 +2778,6 @@ impl<D: Dims> GpuTrainer<D> {
                     &self.b_dense_v,
                     &self.b_dense_grad,
                     &self.b_step,
-                    &self.la_slow[2],
                     &self.u_step_dense,
                     &self.b_factor[2],
                 ],
@@ -2357,20 +2798,15 @@ impl<D: Dims> GpuTrainer<D> {
 
     fn encode(
         &mut self,
-        slot: usize,
+        b: &Batch,
         bg: &Binds,
         Sizes {
             n,
             chunks: n_chunks,
             dense_wg: n_dense_wg,
         }: Sizes,
-        Steps {
-            dense_now,
-            la_fold,
-            la_prime,
-        }: Steps,
+        Steps { la_fold, la_prime }: Steps,
     ) -> wgpu::SubmissionIndex {
-        let b = &self.batches[slot];
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2411,18 +2847,30 @@ impl<D: Dims> GpuTrainer<D> {
                 pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(x, y, 1);
             };
-            run(0, &self.k_fwd_bwd, &bg.fwd, n);
+            run(0, &self.k_gather, &bg.fwd, n);
+            run(
+                UNTIMED,
+                &self.k_dense_t,
+                &bg.dense_t,
+                (SO_STAGES * D::T_STAGE).div_ceil(WG),
+            );
+            run(
+                PROF_N - 1,
+                &self.k_dense_fb,
+                &bg.dense_fb,
+                n.div_ceil(64) + SO_STAGES,
+            );
             run(
                 1,
-                &self.k_row_grad,
+                &self.k_row_step[0],
                 &bg.row_ft,
-                b.ft.n_segs().div_ceil(WG / D::ACC),
+                b.ft.n_segs().div_ceil(WG / (D::ACC / 4)),
             );
             run(
                 2,
-                &self.k_row_grad_pair,
+                &self.k_row_step[1],
                 &bg.row_pa,
-                b.pa.n_segs().div_ceil(WG / D::PA),
+                b.pa.n_segs().div_ceil(WG / (D::PA / 4)),
             );
             if b.ft.n_multi() > 0 {
                 run(3, &self.k_row_finish, &bg.fin_ft, b.ft.n_multi());
@@ -2431,46 +2879,22 @@ impl<D: Dims> GpuTrainer<D> {
                 run(4, &self.k_row_finish, &bg.fin_pa, b.pa.n_multi());
             }
             run(5, &self.k_bias_part, &bg.bias, n_chunks);
-            run(6, &self.k_dense_grad, &bg.dense, n_dense_wg);
-            run(7, &self.k_finalize, &bg.fin, 1);
+            run(
+                6,
+                &self.k_dense_tiled,
+                &bg.dense_tiled,
+                ((D::D_L1B - D::D_L1W) / DENSE_TILE.0 + (D::D_L2B - D::D_L2W) / DENSE_TILE.1)
+                    .div_ceil(64),
+            );
+            run(7, &self.k_dense_grad, &bg.dense, n_dense_wg);
+            run(8, &self.k_finalize, &bg.fin, 1);
             let st = PROF_STEP + if la_fold { PROF_LA } else { 0 };
-            if dense_now {
-                if !self.heads_only {
-                    run(
-                        st,
-                        &self.k_step_rows,
-                        &bg.step_ft,
-                        (self.ft_rows * D::ACC).div_ceil(WG),
-                    );
-                }
-                run(
-                    st + 1,
-                    &self.k_step_rows,
-                    &bg.step_pa,
-                    (self.pa_rows * D::PA).div_ceil(WG),
-                );
-            } else {
-                if !self.heads_only {
-                    run(
-                        st,
-                        &self.k_step_sparse,
-                        &bg.sparse_ft,
-                        (b.ft.n_touched() * D::ACC).div_ceil(WG),
-                    );
-                }
-                run(
-                    st + 1,
-                    &self.k_step_sparse,
-                    &bg.sparse_pa,
-                    (b.pa.n_touched() * D::PA).div_ceil(WG),
-                );
-                if !self.heads_only {
-                    let n_wg = b.ft.n_touched().div_ceil(WG);
-                    run(UNTIMED, &self.k_stamp_rows, &bg.stamp_ft, n_wg);
-                }
-                let n_wg = b.pa.n_touched().div_ceil(WG);
-                run(UNTIMED, &self.k_stamp_rows, &bg.stamp_pa, n_wg);
+            if !self.heads_only {
+                let n_wg = b.ft.n_touched().div_ceil(WG);
+                run(UNTIMED, &self.k_stamp_rows, &bg.stamp_ft, n_wg);
             }
+            let n_wg = b.pa.n_touched().div_ceil(WG);
+            run(UNTIMED, &self.k_stamp_rows, &bg.stamp_pa, n_wg);
             if self.factors.heads {
                 run(
                     UNTIMED,
@@ -2481,18 +2905,13 @@ impl<D: Dims> GpuTrainer<D> {
             }
             run(st + 2, &self.k_step_dense, &bg.step_dense, n_dense_wg);
             if la_fold {
-                run(
-                    st,
-                    &self.k_la_fold,
-                    &bg.fold[0],
-                    (self.ft_rows * D::ACC).div_ceil(WG),
-                );
-                run(
-                    st + 1,
-                    &self.k_la_fold,
-                    &bg.fold[1],
-                    (self.pa_rows * D::PA).div_ceil(WG),
-                );
+                let (k, ft, pa) = if self.la_folded_at.is_some() {
+                    (&self.k_fold_pairs[1], &bg.fold_rows[0], &bg.fold_rows[1])
+                } else {
+                    (&self.k_fold_pairs[0], &bg.fold[0], &bg.fold[1])
+                };
+                run(st, k, ft, (self.ft_rows * D::ACC / 2).div_ceil(WG));
+                run(st + 1, k, pa, (self.pa_rows * D::PA / 2).div_ceil(WG));
                 run(st + 2, &self.k_la_fold, &bg.fold[2], n_dense_wg);
             }
         }
@@ -2509,14 +2928,14 @@ impl<D: Dims> GpuTrainer<D> {
             enc.copy_buffer_to_buffer(&p.resolve, 0, &p.rb, 0, None);
         }
         let idx = self.queue.submit([enc.finish()]);
+        if la_fold {
+            self.la_folded_at = Some(self.t);
+        }
         if sampled {
             self.pending.push_back(idx.clone());
             self.drain(0);
             self.take_prof_sample(la_fold);
-            for (name, c) in [
-                ("ft", &self.batches[slot].ft),
-                ("pa", &self.batches[slot].pa),
-            ] {
+            for (name, c) in [("ft", &b.ft), ("pa", &b.pa)] {
                 let lens = c.rowptr.windows(2).map(|w| w[1] - w[0]);
                 let (mut mx, mut over) = (0, 0usize);
                 for l in lens {
@@ -2555,7 +2974,9 @@ impl<D: Dims> GpuTrainer<D> {
         }
         p.rb.unmap();
         for i in 0..PROF_N {
-            if i >= PROF_STEP && (i >= PROF_STEP + PROF_LA) != la_fold {
+            if (PROF_STEP..PROF_STEP + 2 * PROF_LA).contains(&i)
+                && (i >= PROF_STEP + PROF_LA) != la_fold
+            {
                 continue;
             }
             p.acc[i] += ts[2 * i + 1].wrapping_sub(ts[2 * i]) as f64 * p.period_ns as f64;
@@ -2574,9 +2995,9 @@ impl<D: Dims> GpuTrainer<D> {
             }
             let ms = p.acc[i] / n as f64 / 1e6;
             let k = self.la_k.max(1) as f64;
-            let per_batch = if i >= PROF_STEP + PROF_LA {
+            let per_batch = if (PROF_STEP + PROF_LA..PROF_STEP + 2 * PROF_LA).contains(&i) {
                 ms / k
-            } else if i >= PROF_STEP && self.la_k > 0 {
+            } else if (PROF_STEP..PROF_STEP + PROF_LA).contains(&i) && self.la_k > 0 {
                 ms * (k - 1.0) / k
             } else {
                 ms
@@ -2613,110 +3034,117 @@ impl<D: Dims> GpuTrainer<D> {
         sym: SymPlan,
     ) -> f64 {
         self.queue.write_buffer(&self.b_stats, 0, &[0u8; 16]);
-        let mut slot = 0;
         let prof = std::env::var_os("KUROOBI_GPU_PROF").is_some();
         let t_all = std::time::Instant::now();
-        let (mut t_wait, mut t_prep, mut t_submit) = (0.0f64, 0.0f64, 0.0f64);
-        for (bno, chunk) in examples.chunks(self.batch).enumerate() {
-            let t0 = std::time::Instant::now();
-            self.drain(1);
-            let t1 = std::time::Instant::now();
-            self.prepare(nn, chunk, slot, threads, sym, bno as u64);
-            let t2 = std::time::Instant::now();
-            let lr = lr_for_step();
-            let idx = self.submit(slot, lr, wd);
-            let t3 = std::time::Instant::now();
-            t_wait += (t1 - t0).as_secs_f64();
-            t_prep += (t2 - t1).as_secs_f64();
-            t_submit += (t3 - t2).as_secs_f64();
-            self.pending.push_back(idx);
-            slot ^= 1;
+        let (mut t_wait, mut t_prep, mut t_submit, mut t_csr) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let shape = (self.n_masks, self.nfb as u32);
+        let batch = self.batch;
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let pool = std::mem::take(&mut self.batches);
+        let (full_tx, full_rx) = mpsc::sync_channel::<(Batch, f64, f64)>(pool.len());
+        let (free_tx, free_rx) = mpsc::channel::<Batch>();
+        for b in pool {
+            free_tx.send(b).expect("batch pool");
         }
+        let (scratch, free_rx) = std::thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                for (bno, chunk) in examples.chunks(batch).enumerate() {
+                    let Ok(mut b) = free_rx.recv() else { break };
+                    let t = std::time::Instant::now();
+                    let csr = Self::prepare(
+                        nn,
+                        chunk,
+                        &mut b,
+                        &mut scratch,
+                        shape,
+                        threads,
+                        sym,
+                        bno as u64,
+                    );
+                    if full_tx.send((b, t.elapsed().as_secs_f64(), csr)).is_err() {
+                        break;
+                    }
+                }
+                (scratch, free_rx)
+            });
+            for (b, prep, csr) in full_rx.iter() {
+                t_prep += prep;
+                t_csr += csr;
+                let t0 = std::time::Instant::now();
+                self.drain(1);
+                let t1 = std::time::Instant::now();
+                let lr = lr_for_step();
+                let idx = self.submit(&b, lr, wd);
+                t_wait += (t1 - t0).as_secs_f64();
+                t_submit += t1.elapsed().as_secs_f64();
+                self.pending.push_back(idx);
+                free_tx.send(b).expect("batch pool");
+            }
+            worker.join().expect("prepare worker")
+        });
+        self.scratch = scratch;
+        self.batches = free_rx.try_iter().collect();
         let t0 = std::time::Instant::now();
         self.drain(0);
         t_wait += t0.elapsed().as_secs_f64();
         if prof {
             eprintln!(
-                "gpu prof: total {:.2}s = wait {t_wait:.2}s prep {t_prep:.2}s (csr {:.2}s) submit {t_submit:.2}s",
+                "gpu prof: total {:.2}s = wait {t_wait:.2}s submit {t_submit:.2}s; prep on the worker {t_prep:.2}s (csr {t_csr:.2}s)",
                 t_all.elapsed().as_secs_f64(),
-                self.t_csr
             );
-            self.t_csr = 0.0;
             self.report_prof();
         }
         let mut out = [0f32; 4];
-        self.read_back(&self.b_stats, &self.b_stats_read, &mut out);
+        self.read_back(&self.b_stats, &mut out);
         out[0] as f64
     }
 
-    fn read_back(&self, src: &wgpu::Buffer, staging: &wgpu::Buffer, out: &mut [f32]) {
-        let bytes = (out.len() * 4) as u64;
-        let mut enc = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("readback"),
-            });
-        enc.copy_buffer_to_buffer(src, 0, staging, 0, bytes);
-        let idx = self.queue.submit([enc.finish()]);
-        let (tx, rx) = mpsc::channel();
-        staging
-            .slice(..bytes)
-            .map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(idx),
-                timeout: None,
-            })
-            .expect("GPU wait");
-        rx.recv().expect("map callback").expect("map");
-        {
-            let view = staging.slice(..bytes).get_mapped_range();
-            out.copy_from_slice(bytemuck::cast_slice(&view));
+    fn read_back<T: bytemuck::Pod>(&self, src: &wgpu::Buffer, out: &mut [T]) {
+        let out: &mut [u8] = bytemuck::cast_slice_mut(out);
+        for (i, part) in out.chunks_mut(RB_CHUNK).enumerate() {
+            let bytes = part.len() as u64;
+            let mut enc = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("readback"),
+                });
+            enc.copy_buffer_to_buffer(src, (i * RB_CHUNK) as u64, &self.rb, 0, bytes);
+            let idx = self.queue.submit([enc.finish()]);
+            let (tx, rx) = mpsc::channel();
+            self.rb
+                .slice(..bytes)
+                .map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+            self.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(idx),
+                    timeout: None,
+                })
+                .expect("GPU wait");
+            rx.recv().expect("map callback").expect("map");
+            part.copy_from_slice(&self.rb.slice(..bytes).get_mapped_range());
+            self.rb.unmap();
         }
-        staging.unmap();
-    }
-
-    fn read_back_u32(&self, src: &wgpu::Buffer, out: &mut [u32]) {
-        let bytes = (out.len() * 4) as u64;
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("u32 readback"),
-            size: bytes,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut enc = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        enc.copy_buffer_to_buffer(src, 0, &staging, 0, bytes);
-        let idx = self.queue.submit([enc.finish()]);
-        let (tx, rx) = mpsc::channel();
-        staging
-            .slice(..bytes)
-            .map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-        let _ = self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(idx),
-            timeout: None,
-        });
-        let _ = rx.recv();
-        out.copy_from_slice(bytemuck::cast_slice(
-            &staging.slice(..bytes).get_mapped_range(),
-        ));
-        staging.unmap();
     }
 
     /// Bring the optimizer's own state back, not just the weights.
     pub fn download_state(&mut self, nn: &mut NnueOf<D>, adam: &mut AdamState) {
         self.download(nn);
-        self.read_back(&self.b_ft_m, &self.rb_ft, &mut adam.m_ft);
-        self.read_back(&self.b_ft_v, &self.rb_ft, &mut adam.v_ft);
-        self.read_back(&self.b_pa_m, &self.rb_pa, &mut adam.m_pa);
-        self.read_back(&self.b_pa_v, &self.rb_pa, &mut adam.v_pa);
-        self.read_back_u32(&self.b_ft_last, &mut adam.ft_last);
-        self.read_back_u32(&self.b_pa_last, &mut adam.pa_last);
+        for (src, m, v) in [
+            (&self.b_ft_mv, &mut adam.m_ft, &mut adam.v_ft),
+            (&self.b_pa_mv, &mut adam.m_pa, &mut adam.v_pa),
+        ] {
+            self.read_back(src, v);
+            for (m, v) in m.iter_mut().zip(v.iter_mut()) {
+                (*m, *v) = unpack_mv(v.to_bits());
+            }
+        }
+        let mut step = [0f32; 4];
+        self.read_back(&self.b_step, &mut step);
+        adam.clip = step[0];
+        self.read_back(&self.b_ft_last, &mut adam.ft_last);
+        self.read_back(&self.b_pa_last, &mut adam.pa_last);
         let mut d = vec![0f32; D::N_DENSE];
         for (src, so, bias_ft, bias_pa) in [
             (
@@ -2732,12 +3160,8 @@ impl<D: Dims> GpuTrainer<D> {
                 &mut adam.v_pa_bias,
             ),
         ] {
-            self.read_back(src, &self.rb_dense, &mut d);
-            for (t, (lo, hi)) in D::so_ranges().into_iter().enumerate() {
-                so[t].copy_from_slice(&d[lo..hi]);
-            }
-            bias_ft.copy_from_slice(&d[D::D_FTB..D::D_PAB]);
-            bias_pa.copy_from_slice(&d[D::D_PAB..D::N_DENSE]);
+            self.read_back(src, &mut d);
+            unpack_dense::<D>(&d, so.iter_mut().map(|t| &mut t[..]), bias_ft, bias_pa);
         }
         let n = if self.factors.heads { D::FACTOR_LEN } else { 0 };
         for (src, held) in [
@@ -2746,17 +3170,23 @@ impl<D: Dims> GpuTrainer<D> {
         ] {
             held.resize(n, 0.0);
             if n > 0 {
-                self.read_back(src, &self.rb_dense, held);
+                self.read_back(src, held);
             }
         }
-        adam.la_slow.clear();
+        // The previous epoch's tables are refilled rather than allocated again.
+        let mut held = std::mem::take(&mut adam.la_slow);
         // Before the first sync there is nothing to keep: the buffers are still zero.
         if self.la_primed {
-            let mut ft = vec![0f32; nn.ft.len()];
-            let mut pa = vec![0f32; nn.pa.len()];
-            self.read_back(&self.la_slow[0], &self.rb_ft, &mut ft);
-            self.read_back(&self.la_slow[1], &self.rb_pa, &mut pa);
-            self.read_back(&self.la_slow[2], &self.rb_dense, &mut d);
+            let mut table = |i: usize, n: usize| {
+                let mut v = held.get_mut(i).map(std::mem::take).unwrap_or_default();
+                v.resize(n, 0.0);
+                v
+            };
+            let mut ft = table(0, nn.ft.len());
+            let mut pa = table(2, nn.pa.len());
+            self.read_back(&self.la_slow[0], &mut ft);
+            self.read_back(&self.la_slow[1], &mut pa);
+            self.read_back(&self.la_slow[2], &mut d);
             adam.la_slow = vec![
                 ft,
                 d[D::D_FTB..D::D_PAB].to_vec(),
@@ -2772,19 +3202,33 @@ impl<D: Dims> GpuTrainer<D> {
 
     pub fn download(&mut self, nn: &mut NnueOf<D>) {
         self.drain(0);
-        self.read_back(&self.b_ft, &self.rb_ft, &mut nn.ft);
-        self.read_back(&self.b_pa, &self.rb_pa, &mut nn.pa);
+        self.read_back(&self.b_ft, &mut nn.ft);
+        self.read_back(&self.b_pa, &mut nn.pa);
         let mut dense = vec![0f32; D::N_DENSE];
-        self.read_back(&self.b_dense, &self.rb_dense, &mut dense);
-        nn.so_l1_w.copy_from_slice(&dense[D::D_L1W..D::D_L1B]);
-        nn.so_l1_b.copy_from_slice(&dense[D::D_L1B..D::D_L2W]);
-        nn.so_l2_w.copy_from_slice(&dense[D::D_L2W..D::D_L2B]);
-        nn.so_l2_b.copy_from_slice(&dense[D::D_L2B..D::D_OW]);
-        nn.so_out_w.copy_from_slice(&dense[D::D_OW..D::D_OB]);
-        nn.so_out_b.copy_from_slice(&dense[D::D_OB..D::D_FTB]);
-        nn.ft_bias.copy_from_slice(&dense[D::D_FTB..D::D_PAB]);
-        nn.pa_bias.copy_from_slice(&dense[D::D_PAB..D::N_DENSE]);
+        self.read_back(&self.b_dense, &mut dense);
+        let so = [
+            &mut nn.so_l1_w[..],
+            &mut nn.so_l1_b[..],
+            &mut nn.so_l2_w[..],
+            &mut nn.so_l2_b[..],
+            &mut nn.so_out_w[..],
+            &mut nn.so_out_b[..],
+        ];
+        unpack_dense::<D>(&dense, so, &mut nn.ft_bias, &mut nn.pa_bias);
     }
+}
+
+/// Adam's two moments of one cell as `K_ROW_STEP` keeps them: bfloat16 `m` low, `v` high, rounded to nearest here.
+fn pack_mv(m: f32, v: f32) -> u32 {
+    let bf = |x: f32| {
+        let b = x.to_bits();
+        (b + 0x7fff + ((b >> 16) & 1)) >> 16
+    };
+    bf(m) | bf(v) << 16
+}
+
+fn unpack_mv(w: u32) -> (f32, f32) {
+    (f32::from_bits(w << 16), f32::from_bits(w & 0xffff_0000))
 }
 
 #[cfg(test)]
@@ -2812,10 +3256,7 @@ mod tests {
                 score: ((b.black.count_ones() as i32 - b.white.count_ones() as i32) as f32) * 0.5,
             });
             let mv = b.movable();
-            rs ^= rs >> 12;
-            rs ^= rs << 25;
-            rs ^= rs >> 27;
-            let k = (rs.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 59) % mv.count_ones() as u64;
+            let k = (crate::trainer::xorshift64star(&mut rs) >> 59) % mv.count_ones() as u64;
             let mut m = mv;
             for _ in 0..k {
                 m &= m - 1;
@@ -2873,6 +3314,9 @@ mod tests {
         (worst(&a.ft, &b.ft), worst(&a.pa, &b.pa))
     }
 
+    /// The GPU rounds each example's row gradient to 8 bits stochastically; the error adds up over steps.
+    const MULTI_STEP_TOL: f32 = 0.1;
+
     /// One test on the GPU at a time.
     fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
         static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2888,7 +3332,7 @@ mod tests {
         let (a, b) = (&exs[..2048], &exs[2048..4096]);
         let (lr, wd) = (0.001f32, 0.01f32);
         let (ft, pa) = agree_over(&[a, b, a], lr, wd, (0, 0.0));
-        let tol = lr * 0.05;
+        let tol = lr * MULTI_STEP_TOL;
         assert!(
             ft <= tol,
             "ft diverges by {ft} after a gap (tolerance {tol})"
@@ -2962,7 +3406,10 @@ mod tests {
                 (&nn.ft_bias, &want.ft_bias),
             ] {
                 let d = worst(x, y);
-                assert!(d <= lr * 0.05, "first on gpu {first_on_gpu}: off by {d}");
+                assert!(
+                    d <= lr * MULTI_STEP_TOL,
+                    "first on gpu {first_on_gpu}: off by {d}"
+                );
             }
         }
     }
@@ -2976,7 +3423,7 @@ mod tests {
         let (a, b) = (&exs[..2048], &exs[2048..4096]);
         let (lr, wd) = (0.001f32, 0.01f32);
         let (ft, pa) = agree_over(&[a, b, a, b], lr, wd, (2, 0.5));
-        let tol = lr * 0.05;
+        let tol = lr * MULTI_STEP_TOL;
         assert!(
             ft <= tol,
             "ft diverges by {ft} across a sync (tolerance {tol})"

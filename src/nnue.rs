@@ -369,6 +369,44 @@ pub struct AdamState {
     v_factor: Vec<f32>,
     stamp_cur: u32,
     ft_touched: Vec<Vec<u32>>,
+    /// The last step's clipping factor, which the next step's table rows take: the GPU steps each row as it finishes summing it, before the step's norm is known. 0 before the first step, whose norm is unknown and can be large.
+    pub(crate) clip: f32,
+}
+
+/// Little-endian words a block at a time: one `write_all` per word made a 13 GB checkpoint take 16 s.
+fn write_words<T: Copy, const N: usize>(
+    w: &mut impl std::io::Write,
+    xs: &[T],
+    le: impl Fn(T) -> [u8; N],
+) -> std::io::Result<()> {
+    const BLOCK: usize = 1 << 16;
+    let mut buf = Vec::with_capacity(BLOCK * N);
+    for chunk in xs.chunks(BLOCK) {
+        buf.clear();
+        for &x in chunk {
+            buf.extend_from_slice(&le(x));
+        }
+        w.write_all(&buf)?;
+    }
+    Ok(())
+}
+
+/// The reading twin of [`write_words`], a block at a time.
+fn read_words<T, const N: usize>(
+    r: &mut dyn std::io::Read,
+    xs: &mut [T],
+    from: impl Fn([u8; N]) -> T,
+) -> std::io::Result<()> {
+    const BLOCK: usize = 1 << 16;
+    let mut buf = vec![0u8; BLOCK.min(xs.len()) * N];
+    for chunk in xs.chunks_mut(BLOCK) {
+        let b = &mut buf[..chunk.len() * N];
+        r.read_exact(b)?;
+        for (x, &w) in chunk.iter_mut().zip(b.as_chunks::<N>().0) {
+            *x = from(w);
+        }
+    }
+    Ok(())
 }
 
 macro_rules! adam_flat_tables {
@@ -404,9 +442,7 @@ impl AdamState {
         macro_rules! put {
             ($t:expr) => {{
                 w.write_all(&($t.len() as u64).to_le_bytes())?;
-                for x in $t.iter() {
-                    w.write_all(&x.to_le_bytes())?;
-                }
+                write_words(w, &$t, |x| x.to_le_bytes())?;
             }};
         }
         adam_flat_tables!(me, put);
@@ -423,7 +459,7 @@ impl AdamState {
         adam_nested_tables!(me, put_nested);
         put!(me.m_factor);
         put!(me.v_factor);
-        Ok(())
+        w.write_all(&me.clip.to_le_bytes())
     }
 
     /// `factor`: the state was written with the shared read-out's moments at its end.
@@ -439,16 +475,6 @@ impl AdamState {
             r.read_exact(&mut b)?;
             Ok(u64::from_le_bytes(b) as usize)
         }
-        fn cells<T>(
-            r: &mut dyn Read,
-            dst: &mut [T],
-            from: fn([u8; 4]) -> T,
-        ) -> std::io::Result<()> {
-            for x in dst.iter_mut() {
-                *x = from(word(r)?);
-            }
-            Ok(())
-        }
         fn fill<T>(r: &mut dyn Read, dst: &mut [T], from: fn([u8; 4]) -> T) -> std::io::Result<()> {
             let n = take_len(r)?;
             if n != dst.len() {
@@ -460,7 +486,7 @@ impl AdamState {
                     ),
                 ));
             }
-            cells(r, dst, from)
+            read_words(r, dst, from)
         }
 
         for v in [
@@ -494,7 +520,7 @@ impl AdamState {
             ($t:expr) => {{
                 let n = take_len(r)?;
                 $t.resize(n, 0.0);
-                cells(r, &mut $t[..], f32::from_le_bytes)?;
+                read_words(r, &mut $t[..], f32::from_le_bytes)?;
             }};
         }
         macro_rules! get_nested {
@@ -513,6 +539,13 @@ impl AdamState {
             get_sized!(me.m_factor);
             get_sized!(me.v_factor);
         }
+        // Absent from checkpoints older than it: those resume as a first step does.
+        let mut b = [0u8; 4];
+        me.clip = match r.read_exact(&mut b) {
+            Ok(()) => f32::from_le_bytes(b),
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => 0.0,
+            Err(e) => return Err(e),
+        };
         Ok(())
     }
 
@@ -535,16 +568,16 @@ impl AdamState {
             v_ft_bias: vec![0.0; D::ACC],
             m_so: so_moment_shapes::<D>(),
             v_so: so_moment_shapes::<D>(),
-            ft_scratch: vec![0.0; nn.ft.len()],
-            ft_stamp: vec![0; nn.ft.len() / D::ACC],
+            ft_scratch: Vec::new(),
+            ft_stamp: Vec::new(),
             ft_last: vec![0; nn.ft.len() / D::ACC],
             pa_last: vec![0; nn.pa.len() / D::PA],
             m_pa: vec![0.0; nn.pa.len()],
             v_pa: vec![0.0; nn.pa.len()],
             m_pa_bias: vec![0.0; D::PA * D::PA_BUCKETS],
             v_pa_bias: vec![0.0; D::PA * D::PA_BUCKETS],
-            pa_scratch: vec![0.0; nn.pa.len()],
-            pa_stamp: vec![0; nn.pa.len() / D::PA],
+            pa_scratch: Vec::new(),
+            pa_stamp: Vec::new(),
             pa_touched: Vec::new(),
             t: 0,
             la_k: 0,
@@ -555,6 +588,7 @@ impl AdamState {
             v_factor: Vec::new(),
             stamp_cur: 0,
             ft_touched: Vec::new(),
+            clip: 0.0,
         }
     }
 }
@@ -672,6 +706,7 @@ fn so_grads<D: Dims>() -> [(Grad<D>, bool, bool); 6] {
     ]
 }
 
+#[derive(Clone, Copy)]
 struct Adw {
     b1: f32,
     b2: f32,
@@ -1230,12 +1265,8 @@ impl<D: Dims> NnueOf<D> {
 impl<D: Dims> NnueOf<D> {
     pub fn init_weights(&mut self) {
         let mut s: u64 = 0x1234_5678_9abc_def0;
-        let mut next = || {
-            s ^= s >> 12;
-            s ^= s << 25;
-            s ^= s >> 27;
-            ((s.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as i64 as f32) / (1i64 << 23) as f32
-        };
+        let mut next =
+            || ((crate::trainer::xorshift64star(&mut s) >> 40) as i64 as f32) / (1i64 << 23) as f32;
         // the removed read-out drew first; skipping its draws keeps a fresh network bit-identical
         for _ in 0..STAGE_COUNT * D::H {
             next();
@@ -1669,6 +1700,13 @@ impl<D: Dims> NnueOf<D> {
         let mut adw = Adw::new(adam, lr, wd, scale);
 
         let parts = sinks.first().map_or(1, |s| s.ft_rows.len());
+        // Only this CPU step uses the scratch tables; a GPU run never pays for them.
+        if adam.ft_scratch.len() != self.ft.len() {
+            adam.ft_scratch = vec![0.0; self.ft.len()];
+            adam.ft_stamp = vec![0; self.ft.len() / D::ACC];
+            adam.pa_scratch = vec![0.0; self.pa.len()];
+            adam.pa_stamp = vec![0; self.pa.len() / D::PA];
+        }
         adam.stamp_cur = adam.stamp_cur.wrapping_add(1);
         if adam.stamp_cur == 0 {
             adam.ft_stamp.fill(0);
@@ -1719,9 +1757,17 @@ impl<D: Dims> NnueOf<D> {
             }
         }
         let norm = sq.sqrt() as f32;
-        if norm > GRAD_CLIP_NORM && norm.is_finite() {
-            adw.scale = scale * (GRAD_CLIP_NORM / norm);
-        }
+        let clip = if norm > GRAD_CLIP_NORM && norm.is_finite() {
+            GRAD_CLIP_NORM / norm
+        } else {
+            1.0
+        };
+        adw.scale = scale * clip;
+        let rows_adw = Adw {
+            scale: scale * adam.clip,
+            ..adw
+        };
+        adam.clip = clip;
 
         // int8 quantization caps the stacked read-out's `L1` and `L2` weights
         const SO_MAX_W: f32 = 127.0 / 64.0;
@@ -1759,8 +1805,14 @@ impl<D: Dims> NnueOf<D> {
             0.0,
         );
 
-        apply_rows(ft_cells, D::ACC, &adam.ft_touched[..parts], &adw, t_now);
-        apply_rows(pa_cells, D::PA, &adam.pa_touched[..parts], &adw, t_now);
+        apply_rows(
+            ft_cells,
+            D::ACC,
+            &adam.ft_touched[..parts],
+            &rows_adw,
+            t_now,
+        );
+        apply_rows(pa_cells, D::PA, &adam.pa_touched[..parts], &rows_adw, t_now);
         adw.dense(
             &mut self.pa_bias,
             &mut adam.m_pa_bias,
@@ -1885,20 +1937,19 @@ impl<D: Dims> NnueOf<D> {
         {
             w.write_all(&v.to_le_bytes())?;
         }
-        for &v in self
-            .ft
-            .iter()
-            .chain(&self.ft_bias)
-            .chain(&self.so_l1_w)
-            .chain(&self.so_l1_b)
-            .chain(&self.so_l2_w)
-            .chain(&self.so_l2_b)
-            .chain(&self.so_out_w)
-            .chain(&self.so_out_b)
-            .chain(&self.pa)
-            .chain(&self.pa_bias)
-        {
-            w.write_all(&v.to_le_bytes())?;
+        for t in [
+            &self.ft,
+            &self.ft_bias,
+            &self.so_l1_w,
+            &self.so_l1_b,
+            &self.so_l2_w,
+            &self.so_l2_b,
+            &self.so_out_w,
+            &self.so_out_b,
+            &self.pa,
+            &self.pa_bias,
+        ] {
+            write_words(w, t, f32::to_le_bytes)?;
         }
         if let Some(a) = &self.mpc_alpha {
             a.write_to(w)?;
@@ -1985,14 +2036,7 @@ impl<D: Dims> NnueOf<D> {
                 "stacked read-out size mismatch",
             ));
         }
-        let read_into = |r: &mut dyn Read, dst: &mut [f32]| -> std::io::Result<()> {
-            let mut b = [0u8; 4];
-            for x in dst.iter_mut() {
-                r.read_exact(&mut b)?;
-                *x = f32::from_le_bytes(b);
-            }
-            Ok(())
-        };
+        let read_into = |r: &mut dyn Read, dst: &mut [f32]| read_words(r, dst, f32::from_le_bytes);
         read_into(r, &mut self.ft)?;
         read_into(r, &mut self.ft_bias)?;
         read_into(r, &mut self.so_l1_w)?;

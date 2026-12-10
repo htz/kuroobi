@@ -66,7 +66,6 @@ nnue_train --adam --minibatch 65536 --lr 0.0001 --cosine --epochs 30 \
 | `--max-examples <n>` | 48000000 | Examples held in RAM at once |
 | `--interleave` | off | Draw each shard from every file rather than file by file |
 | `--sym-train` | off | Draw one of the eight symmetric forms per example per epoch |
-| `--sym-all` | off | Train every example in all eight forms, as eight separate passes |
 
 Plus the target and filter options above.
 
@@ -100,6 +99,7 @@ Plus the target and filter options above.
 | `--init-from-nnue <path>` | — | With `--endgame`: start from this network's phase tables and their output weights |
 | `--out <path>` | `weights/eval.bin` | Where the best epoch's weights go. The latest epoch is always written beside it with the extension replaced by `.last.bin` (`eval.bin` → `eval.last.bin`) |
 | `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`eval.bin` → `eval.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
+| `--keep-best <n>` | 0 | Also keep the n epochs with the best val as `.epNN.bin`, deleting one when it drops out (never one `--keep-every` keeps); the ranking is kept in `.best.txt` beside `--out`, so `--resume` carries it on. Needs `--val` |
 | `--init <path>` | — | Initial weights. Restores weights only -- Adam starts cold |
 | `--init-from-web <path>` | — | Start from the leading lanes of a wider web model's tables, averaged over the masks that share a table; the per-stage heads start fresh. One of `--init`, `--init-from-web` and `--resume` at most |
 | `--checkpoint <path>` | the `--resume` path | Write weights, moments and loop state every epoch. The best epoch is copied beside it with the extension replaced by `.best.ckpt` |

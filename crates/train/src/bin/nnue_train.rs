@@ -27,16 +27,32 @@ struct StageVal {
     grid: f64,
 }
 
+/// The evals run in parallel; the sums run in example order, so the figures do not depend on the thread count.
 fn val_by_stage<D: Dims>(nn: &mut NnueOf<D>, val: &[Example]) -> Vec<StageVal> {
     nn.quantize();
+    let nn = &*nn;
+    let mut evals = vec![(0.0f32, 0.0f32); val.len()];
+    let parts = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let per = val.len().div_ceil(parts).max(1);
+    std::thread::scope(|scope| {
+        for (out, exs) in evals.chunks_mut(per).zip(val.chunks(per)) {
+            scope.spawn(move || {
+                for (o, ex) in out.iter_mut().zip(exs) {
+                    let board = ex.board();
+                    let ix = nn.indices(ex.black, ex.white);
+                    *o = (
+                        nn.eval_from_indices(&ix, &board),
+                        nn.eval_indices(&board, &ix),
+                    );
+                }
+            });
+        }
+    });
     let mut acc = vec![StageVal::default(); STAGE_COUNT];
-    for ex in val {
-        let board = ex.board();
-        let ix = nn.indices(ex.black, ex.white);
-        let q = nn.eval_from_indices(&ix, &board);
-        let a = &mut acc[kuroobi::nnue::stage(&board)];
+    for (ex, &(q, f)) in val.iter().zip(&evals) {
+        let a = &mut acc[kuroobi::nnue::stage(&ex.board())];
         a.err.add(q as f64 - ex.score as f64);
-        a.grid += (q - nn.eval_indices(&board, &ix)).abs() as f64;
+        a.grid += (q - f).abs() as f64;
     }
     acc
 }
@@ -266,10 +282,15 @@ fn write_checkpoint<D: Dims>(
         head[..bytes.len()].copy_from_slice(bytes);
         w.write_all(CKPT_MAGIC)?;
         w.write_all(&head)?;
-        let mut bin: Vec<u8> = Vec::new();
-        nn.write_to(&mut bin)?;
-        w.write_all(&(bin.len() as u64).to_le_bytes())?;
-        w.write_all(&bin)?;
+        // The network's length goes before it; it is filled in once the network is written.
+        use std::io::Seek;
+        let at = w.stream_position()?;
+        w.write_all(&0u64.to_le_bytes())?;
+        nn.write_to(&mut w)?;
+        let end = w.stream_position()?;
+        w.seek(std::io::SeekFrom::Start(at))?;
+        w.write_all(&(end - at - 8).to_le_bytes())?;
+        w.seek(std::io::SeekFrom::Start(end))?;
         adam.write_state(&mut w)?;
         w.flush()?;
     }
@@ -315,9 +336,9 @@ fn read_checkpoint<D: Dims>(
     let mut u8b = [0u8; 8];
     r.read_exact(&mut u8b)?;
     let bin_len = u64::from_le_bytes(u8b) as usize;
-    let mut bin = vec![0u8; bin_len];
-    r.read_exact(&mut bin)?;
-    nn.read_from(&mut &bin[..])?;
+    let mut bin = (&mut r).take(bin_len as u64);
+    nn.read_from(&mut bin)?;
+    std::io::copy(&mut bin, &mut std::io::sink())?;
     adam.read_state(&mut r, &magic == CKPT_MAGIC)?;
     Ok(h)
 }
@@ -336,7 +357,6 @@ struct Args {
     minibatch: usize,
     adam: bool,
     sym_train: bool,
-    sym_all: bool,
     lookahead: bool,
     gpu: bool,
     threads: usize,
@@ -355,6 +375,7 @@ struct Args {
     resume: Option<PathBuf>,
     start_epoch: usize,
     keep_every: usize,
+    keep_best: usize,
     train_stages: Option<(usize, usize)>,
     select_stages: Option<(usize, usize)>,
     factor_heads: bool,
@@ -378,7 +399,6 @@ fn parse_args() -> Result<Args, String> {
         minibatch: 0,
         adam: false,
         sym_train: false,
-        sym_all: false,
         lookahead: false,
         gpu: false,
         threads: 1,
@@ -397,6 +417,7 @@ fn parse_args() -> Result<Args, String> {
         resume: None,
         start_epoch: 1,
         keep_every: 0,
+        keep_best: 0,
         train_stages: None,
         select_stages: None,
         factor_heads: false,
@@ -463,7 +484,6 @@ fn parse_args() -> Result<Args, String> {
                 a.policy.search_value_to_ply = Some(num(&flag, value()?)?);
             }
             "--sym-train" => a.sym_train = true,
-            "--sym-all" => a.sym_all = true,
             "--lookahead" => a.lookahead = true,
             "--gpu" => a.gpu = true,
             "--factor-heads" => a.factor_heads = true,
@@ -480,6 +500,7 @@ fn parse_args() -> Result<Args, String> {
             "--resume" => a.resume = Some(PathBuf::from(value()?)),
             "--start-epoch" => a.start_epoch = num(&flag, value()?)?,
             "--keep-every" => a.keep_every = num(&flag, value()?)?,
+            "--keep-best" => a.keep_best = num(&flag, value()?)?,
             other if other.starts_with('-') => return Err(format!("unknown option {other}")),
             file => a.data_files.push(PathBuf::from(file)),
         }
@@ -538,7 +559,6 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
         minibatch,
         adam,
         sym_train,
-        sym_all,
         lookahead,
         gpu,
         threads,
@@ -557,6 +577,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
         resume,
         start_epoch,
         keep_every,
+        keep_best,
         train_stages,
         select_stages,
         factor_heads,
@@ -576,6 +597,10 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
     }
     if factor_heads && (!gpu || train_stages.is_some()) {
         eprintln!("--factor-heads needs --gpu and move every stage, so not with --train-stages");
+        return ExitCode::FAILURE;
+    }
+    if keep_best > 0 && val_files.is_empty() {
+        eprintln!("--keep-best ranks epochs by val; pass --val");
         return ExitCode::FAILURE;
     }
     // Weight decay and the lookahead pull touch every weight, gradient or not.
@@ -686,22 +711,14 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
     }
 
     let rng_state = std::cell::Cell::new(0x9E3779B97F4A7C15u64);
-    let rand = || {
-        let mut state = rng_state.get();
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        rng_state.set(state);
-        state.wrapping_mul(0x2545F4914F6CDD1D)
-    };
-    let mut best = if val.is_empty() {
-        f64::INFINITY
-    } else {
-        select_score(&val_by_stage(&mut nn, &val), select_by, select_stages)
-    };
+    let rand = || xorshift(&rng_state);
+    let start = (!val.is_empty()).then(|| val_by_stage(&mut nn, &val));
+    let mut best = start.as_ref().map_or(f64::INFINITY, |acc| {
+        select_score(acc, select_by, select_stages)
+    });
     let mut best_train = f64::INFINITY;
-    if best.is_finite() {
-        report_start_val(&mut nn, &val, select_by, select_stages, val_by_stage_report);
+    if let Some(acc) = start.as_ref().filter(|_| best.is_finite()) {
+        report_start_val(acc, select_by, select_stages, val_by_stage_report);
     }
     let mut sched = Sched {
         plateau_lr: lr,
@@ -756,6 +773,28 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
         g
     });
 
+    let mut next_epoch = None;
+    // The epoch's files are written behind the next epoch, which reads the network but does not change it until its last shard.
+    let mut nn = std::sync::Arc::new(nn);
+    let mut adam_state = std::sync::Arc::new(adam_state);
+    let mut saver: Option<std::thread::JoinHandle<Result<(), ()>>> = None;
+    let best_list = out.with_extension("best.txt");
+    let mut kept_best = if resume.is_some() && keep_best > 0 {
+        match read_best_list(&best_list) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("read {} failed: {e}", best_list.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let saved = |saver: &mut Option<std::thread::JoinHandle<Result<(), ()>>>| {
+        saver
+            .take()
+            .is_none_or(|h| h.join().expect("saver").is_ok())
+    };
     for epoch in first_epoch..=epochs {
         let t = Instant::now();
         if epoch == first_epoch && mb_total_steps <= mb_step_done {
@@ -770,100 +809,143 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
             lr * decay.powi(epoch as i32 - 1)
         };
 
-        let plan = epoch_plan(interleave, &counts, max_examples, &rand);
+        let (plan, mut next) = match next_epoch.take() {
+            Some((plan, first)) => (plan, Some(first)),
+            None => (epoch_plan(interleave, &counts, max_examples, &rand), None),
+        };
+        let mut ahead_rng = None;
         let mut sq_total = 0.0f64;
         let mut seen = 0usize;
         let tprof = std::env::var_os("KUROOBI_TRAIN_PROF").is_some();
         #[cfg(feature = "gpu")]
         let want_ckpt = checkpoint.is_some();
-        let (mut t_load, mut t_shuf, mut t_pass) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut t_load, mut t_pass) = (0.0f64, 0.0f64);
+        // The next shard loads and shuffles behind the GPU pass, from the generator state the pass leaves untouched.
+        let prefetch = gpu;
+        let load_shuffled = |parts: &[(usize, usize, usize)], rand: &dyn Fn() -> u64| {
+            let mut examples = load_parts(parts)?;
+            if let Some((lo, hi)) = train_stages {
+                examples.retain(|ex| (lo..=hi).contains(&kuroobi::nnue::stage(&ex.board())));
+            }
+            shuffle(&mut examples, rand);
+            Ok::<_, std::io::Error>(examples)
+        };
         for (si, shard) in plan.iter().enumerate() {
+            if (!gpu || si + 1 == plan.len()) && !saved(&mut saver) {
+                return ExitCode::FAILURE;
+            }
             let t_l = Instant::now();
-            let mut examples = match load_parts(&shard.parts) {
+            let loaded = next
+                .take()
+                .unwrap_or_else(|| load_shuffled(&shard.parts, &rand));
+            let examples = match loaded {
                 Ok(v) => v,
                 Err(e) => {
                     eprintln!("load failed: {e}");
                     return ExitCode::FAILURE;
                 }
             };
-            if let Some((lo, hi)) = train_stages {
-                examples.retain(|ex| (lo..=hi).contains(&kuroobi::nnue::stage(&ex.board())));
-            }
             t_load += t_l.elapsed().as_secs_f64();
-            let t_s = Instant::now();
-            shuffle(&mut examples, &rand);
-            t_shuf += t_s.elapsed().as_secs_f64();
             let ts = Instant::now();
             let sym_seed = if sym_train { rand() | 1 } else { 0 };
-            let forms: Vec<Option<u8>> = if sym_all {
-                (0..8u8).map(Some).collect()
-            } else {
-                vec![None]
-            };
-            let mut sq = 0.0f64;
-            let mut rows = 0usize;
-            for (fi, &fixed) in forms.iter().enumerate() {
-                let sym = SymPlan {
-                    seed: sym_seed,
-                    fixed,
-                };
-                if fi > 0 {
-                    let t_s = Instant::now();
-                    shuffle(&mut examples, &rand);
-                    t_shuf += t_s.elapsed().as_secs_f64();
-                }
-                rows += examples.len();
-                let entry_t = virtual_done as f32 / epochs as f32;
-                let mut lr_fn = || {
-                    let lr = if cosine {
-                        let t = if mb_total_steps == u64::MAX {
-                            entry_t
-                        } else {
-                            mb_step as f32 / mb_total_steps.max(1) as f32
+            let ahead = plan.get(si + 1).filter(|_| prefetch);
+            // Past the last shard, the next epoch's plan and first shard draw from the generator in the order they would after it.
+            let cross = prefetch && ahead.is_none() && epoch < epochs;
+            let load_ahead = &load_shuffled;
+            let counts = &counts;
+            let (sq, rows) = std::thread::scope(|scope| {
+                let worker = (ahead.is_some() || cross).then(|| {
+                    let seed = rng_state.get();
+                    scope.spawn(move || {
+                        let rng = std::cell::Cell::new(seed);
+                        let rand = || xorshift(&rng);
+                        let next_plan =
+                            cross.then(|| epoch_plan(interleave, counts, max_examples, &rand));
+                        let parts = match (&next_plan, ahead) {
+                            (Some(p), _) => p.first().map_or(&[][..], |s| &s.parts[..]),
+                            (None, Some(nx)) => &nx.parts[..],
+                            (None, None) => &[][..],
                         };
-                        const ETA_MIN: f32 = 1e-8;
-                        ETA_MIN + (base_lr - ETA_MIN) * cosine_factor(t.min(1.0))
-                    } else {
-                        cur_lr
+                        let r = load_ahead(parts, &rand);
+                        (next_plan, r, rng.get())
+                    })
+                });
+                let mut sq = 0.0f64;
+                let mut rows = 0usize;
+                {
+                    let sym = SymPlan {
+                        seed: sym_seed,
+                        fixed: None,
                     };
-                    mb_step += 1;
-                    lr
-                };
-                macro_rules! cpu_pass {
-                    () => {
-                        train_pass_minibatch(
-                            &mut nn,
-                            &mut adam_state,
-                            &mut sinks,
-                            &examples,
-                            threads,
-                            minibatch,
-                            &mut lr_fn,
-                            wd,
-                            sym,
-                            train_stages.is_some(),
-                        )
-                    };
-                }
-                #[cfg(feature = "gpu")]
-                let pass = match gpu_trainer.as_mut() {
-                    Some(g) => {
-                        let sq = g.train_shard(&nn, &examples, threads, &mut lr_fn, wd, sym);
-                        if si + 1 == plan.len() {
-                            if want_ckpt {
-                                g.download_state(&mut nn, &mut adam_state);
+                    rows += examples.len();
+                    let entry_t = virtual_done as f32 / epochs as f32;
+                    let mut lr_fn = || {
+                        let lr = if cosine {
+                            let t = if mb_total_steps == u64::MAX {
+                                entry_t
                             } else {
-                                g.download(&mut nn);
-                            }
-                        }
-                        sq
+                                mb_step as f32 / mb_total_steps.max(1) as f32
+                            };
+                            const ETA_MIN: f32 = 1e-8;
+                            ETA_MIN + (base_lr - ETA_MIN) * cosine_factor(t.min(1.0))
+                        } else {
+                            cur_lr
+                        };
+                        mb_step += 1;
+                        lr
+                    };
+                    macro_rules! cpu_pass {
+                        () => {
+                            train_pass_minibatch(
+                                std::sync::Arc::get_mut(&mut nn).expect("saved"),
+                                std::sync::Arc::get_mut(&mut adam_state).expect("saved"),
+                                &mut sinks,
+                                &examples,
+                                threads,
+                                minibatch,
+                                &mut lr_fn,
+                                wd,
+                                sym,
+                                train_stages.is_some(),
+                            )
+                        };
                     }
-                    None => cpu_pass!(),
-                };
-                #[cfg(not(feature = "gpu"))]
-                let pass = cpu_pass!();
-                sq += pass;
-            }
+                    #[cfg(feature = "gpu")]
+                    let pass = match gpu_trainer.as_mut() {
+                        Some(g) => {
+                            let sq = g.train_shard(&nn, &examples, threads, &mut lr_fn, wd, sym);
+                            if si + 1 == plan.len() {
+                                let nn = std::sync::Arc::get_mut(&mut nn).expect("saved");
+                                if want_ckpt {
+                                    let ad = std::sync::Arc::get_mut(&mut adam_state);
+                                    g.download_state(nn, ad.expect("saved"));
+                                } else {
+                                    g.download(nn);
+                                }
+                            }
+                            sq
+                        }
+                        None => cpu_pass!(),
+                    };
+                    #[cfg(not(feature = "gpu"))]
+                    let pass = cpu_pass!();
+                    sq += pass;
+                }
+                if let Some(w) = worker {
+                    let (next_plan, r, state) = w.join().expect("shard prefetch");
+                    match next_plan {
+                        Some(p) => {
+                            next_epoch = Some((p, r));
+                            ahead_rng = Some(state);
+                        }
+                        None => {
+                            rng_state.set(state);
+                            next = Some(r);
+                        }
+                    }
+                }
+                (sq, rows)
+            });
             sq_total += sq;
             seen += rows;
             println!(
@@ -888,7 +970,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
         }
         let train_mse = sq_total / seen.max(1) as f64;
         let (vm, is_best) = report_epoch(
-            &mut nn,
+            std::sync::Arc::get_mut(&mut nn).expect("saved"),
             &val,
             (select_by, select_stages),
             val_by_stage_report,
@@ -901,10 +983,13 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
                 best,
                 best_train,
             },
-            tprof.then_some((t_load, t_shuf, t_pass)),
+            tprof.then_some((t_load, t_pass)),
         );
         if !gpu {
-            nn.settle_adam(&mut adam_state, cur_lr, wd);
+            let ad = std::sync::Arc::get_mut(&mut adam_state).expect("saved");
+            std::sync::Arc::get_mut(&mut nn)
+                .expect("saved")
+                .settle_adam(ad, cur_lr, wd);
         }
         let h = CkptHeader {
             epoch,
@@ -916,16 +1001,69 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
             best_train: if is_best { train_mse } else { best_train },
             rng: rng_state.get(),
         };
-        if save_epoch(&nn, &out, checkpoint.as_deref(), &adam_state, &h, is_best).is_err() {
-            return ExitCode::FAILURE;
+        if is_best {
+            println!("  saved {}", out.display());
         }
-        if keep_every > 0 && epoch.is_multiple_of(keep_every) {
-            let kept = out.with_extension(format!("ep{epoch:02}.bin"));
-            if let Err(e) = nn.save(&kept) {
-                eprintln!("save {} failed: {e}", kept.display());
-                return ExitCode::FAILURE;
+        let every = |e: usize| keep_every > 0 && e.is_multiple_of(keep_every);
+        let mut evict = None;
+        let mut best_text = None;
+        if keep_best > 0 {
+            kept_best.push((epoch, vm, train_mse));
+            kept_best.sort_by(|a, b| {
+                if beats(a.1, a.2, b.1, b.2) {
+                    std::cmp::Ordering::Less
+                } else if beats(b.1, b.2, a.1, a.2) {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            });
+            if kept_best.len() > keep_best {
+                let (e, _, _) = kept_best.pop().expect("over the limit");
+                evict =
+                    (e != epoch && !every(e)).then(|| out.with_extension(format!("ep{e:02}.bin")));
             }
+            best_text = Some(
+                kept_best
+                    .iter()
+                    .map(|(e, v, t)| format!("{e} {v} {t}\n"))
+                    .collect::<String>(),
+            );
         }
+        let ranked = kept_best.iter().any(|k| k.0 == epoch);
+        let keep =
+            (every(epoch) || ranked).then(|| out.with_extension(format!("ep{epoch:02}.bin")));
+        let best_list_w = best_list.clone();
+        let (nn_w, ad_w) = (nn.clone(), adam_state.clone());
+        let (out_w, ckpt_w) = (out.clone(), checkpoint.clone());
+        if let Some(state) = ahead_rng {
+            rng_state.set(state);
+        }
+        saver = Some(std::thread::spawn(move || {
+            save_epoch(&nn_w, &out_w, ckpt_w.as_deref(), &ad_w, &h, is_best)?;
+            if let Some(kept) = keep {
+                // The same bytes as last.bin; on APFS the copy is a clone.
+                if let Err(e) = std::fs::copy(out_w.with_extension("last.bin"), &kept) {
+                    eprintln!("save {} failed: {e}", kept.display());
+                    return Err(());
+                }
+            }
+            if let Some(old) = evict {
+                if let Err(e) = std::fs::remove_file(&old) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("remove {} failed: {e}", old.display());
+                        return Err(());
+                    }
+                }
+            }
+            if let Some(text) = best_text {
+                if let Err(e) = std::fs::write(&best_list_w, text) {
+                    eprintln!("save {} failed: {e}", best_list_w.display());
+                    return Err(());
+                }
+            }
+            Ok(())
+        }));
         if is_best {
             best = vm;
             best_train = train_mse;
@@ -941,10 +1079,49 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
             break;
         }
     }
+    if !saved(&mut saver) {
+        return ExitCode::FAILURE;
+    }
     if best.is_finite() && !val.is_empty() {
         println!("best val {best:.4}");
     }
     ExitCode::SUCCESS
+}
+
+/// `--keep-best`'s ranking as the last epoch left it: one `epoch val train` line per kept file, best first.
+fn read_best_list(path: &std::path::Path) -> std::io::Result<Vec<(usize, f64, f64)>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let bad =
+        |l: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("bad line {l:?}"));
+    text.lines()
+        .map(|l| {
+            let mut f = l.split_whitespace();
+            let e = f
+                .next()
+                .and_then(|x| x.parse().ok())
+                .ok_or_else(|| bad(l))?;
+            let v = f
+                .next()
+                .and_then(|x| x.parse().ok())
+                .ok_or_else(|| bad(l))?;
+            let t = f
+                .next()
+                .and_then(|x| x.parse().ok())
+                .ok_or_else(|| bad(l))?;
+            Ok((e, v, t))
+        })
+        .collect()
+}
+
+fn xorshift(rng: &std::cell::Cell<u64>) -> u64 {
+    let mut state = rng.get();
+    let out = kuroobi::trainer::xorshift64star(&mut state);
+    rng.set(state);
+    out
 }
 
 fn shuffle<T>(v: &mut [T], rand: &dyn Fn() -> u64) {
@@ -977,13 +1154,13 @@ fn report_epoch<D: Dims>(
     (select_by, stages): (SelectBy, Option<(usize, usize)>),
     table: bool,
     line: EpochLine,
-    prof: Option<(f64, f64, f64)>,
+    prof: Option<(f64, f64)>,
 ) -> (f64, bool) {
     let t_v = Instant::now();
     let acc = val_by_stage(nn, val);
-    if let Some((load, shuf, pass)) = prof {
+    if let Some((load, pass)) = prof {
         eprintln!(
-            "train prof: load {load:.2}s shuffle {shuf:.2}s pass {pass:.2}s val {:.2}s",
+            "train prof: load {load:.2}s pass {pass:.2}s val {:.2}s",
             t_v.elapsed().as_secs_f64()
         );
     }
@@ -1033,22 +1210,20 @@ fn size_files(files: &[PathBuf], limit: Option<usize>) -> Result<Vec<usize>, ()>
     Ok(c)
 }
 
-fn report_start_val<D: Dims>(
-    nn: &mut NnueOf<D>,
-    val: &[Example],
+fn report_start_val(
+    acc: &[StageVal],
     select_by: SelectBy,
     stages: Option<(usize, usize)>,
     table: bool,
 ) {
-    let acc = val_by_stage(nn, val);
-    let (m, a, b, sd) = pooled(&acc).err.stats();
+    let (m, a, b, sd) = pooled(acc).err.stats();
     let over = stages.map_or(String::new(), |(lo, hi)| format!(" over stages {lo}-{hi}"));
     println!(
         "starting val mse {m:.4} mae {a:.4} bias {b:+.4} spread {sd:.4}  \
          (selecting on {select_by}{over})"
     );
     if table {
-        print_stage_table(&acc);
+        print_stage_table(acc);
     }
 }
 
@@ -1155,7 +1330,6 @@ fn save_epoch<D: Dims>(
             eprintln!("save failed: {e}");
             return Err(());
         }
-        println!("  saved {}", out.display());
     }
     Ok(())
 }

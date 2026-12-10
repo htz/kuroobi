@@ -15,6 +15,14 @@ pub struct Example {
     pub score: f32,
 }
 
+/// xorshift64*: advances `state` and returns the scrambled output.
+pub fn xorshift64star(state: &mut u64) -> u64 {
+    *state ^= *state >> 12;
+    *state ^= *state << 25;
+    *state ^= *state >> 27;
+    state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct SymPlan {
     pub seed: u64,
@@ -26,12 +34,7 @@ impl SymPlan {
         let i = match self.fixed {
             Some(i) => i,
             None if self.seed == 0 => return *ex,
-            None => {
-                *rs ^= *rs >> 12;
-                *rs ^= *rs << 25;
-                *rs ^= *rs >> 27;
-                (rs.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 61) as u8
-            }
+            None => (xorshift64star(rs) >> 61) as u8,
         };
         if i == 0 {
             return *ex;

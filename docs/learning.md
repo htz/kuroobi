@@ -66,9 +66,8 @@ Minibatch AdamW (`--adam --minibatch n`, both required), optionally with
 Lookahead (k = 6, α = 0.5), a cosine schedule (`--cosine`, entered
 partway with `--start-epoch`) or a plateau ladder. The network is not
 symmetric by construction, so the symmetric forms are training data:
-`--sym-all` trains every example in all eight forms, `--sym-train` draws
-one form per example per epoch. `--init` starts from existing weights
-with a cold optimizer; `--checkpoint` / `--resume` carry the optimizer's
+`--sym-train` draws one of the eight forms per example per epoch.
+`--init` starts from existing weights with a cold optimizer; `--checkpoint` / `--resume` carry the optimizer's
 moments and loop state, so a resumed run is indistinguishable from an
 uninterrupted one. `--train-stages lo-hi` trains only the per-stage heads
 and the phase table's rows of a range that covers whole phase-table buckets,
@@ -87,18 +86,30 @@ tables are sparse, and a batch touches about a tenth of the phase table's
 rows. Walking all of them every batch applies a zero gradient to most of
 the table — the volume, not the bandwidth, is the limit.
 
-`K_STEP_SPARSE` walks only the touched rows and replays what each one
-missed since it last moved, as the CPU trainer does (`nnue::catch_up`);
-`KUROOBI_GPU_DENSE_STEP=1` forces the dense step, for comparison. A
-Lookahead sync has to reach every row, so those batches keep a dense
-sweep, as a pass of its own rather than a branch inside the step. Within
-the kernels, a batch is ordered by stage and leading pattern index, the
-accumulator gradients are packed as pairs of halves, and the narrower
-table takes two segments per workgroup.
+`K_ROW_STEP` walks only the touched rows: it sums each row's gradient over
+the examples that used it and steps the row in the same pass, replaying
+what the row missed since it last moved, as the CPU trainer does
+(`nnue::catch_up`). The step's gradient norm is known only once every row
+is summed, so table rows are clipped with the previous step's factor, on
+both trainers; a trainer's first step, which has none, leaves the rows
+where they are rather than step them unclipped. A
+Lookahead sync folds only the rows stepped since the previous sync (the
+rest still hold fast == slow); a trainer's first sync sweeps every row.
+Within the kernels, a batch is ordered by stage and leading pattern index,
+both tables' per-example gradients are kept as the top byte of each half,
+rounded stochastically so sums over examples stay unbiased, and the
+narrower table takes two segments per workgroup.
 
-With the step sparse, the CPU side — building each batch's sparse
-rows, one thread for each of the two tables — is the larger share of a
-batch.
+The forward pass gathers from half-precision copies of both tables, which
+the step and the sync rewrite along with the f32 rows they change; Adam's
+moments for the tables are kept as bfloat16 pairs, rounded
+stochastically. The heads run one example per thread, a workgroup holding
+one stage, from a copy of that stage's weights laid out by input so each
+load feeds four multiply-adds.
+
+The CPU builds each batch's sparse rows on a worker thread while the GPU
+runs the previous one, each table split into row ranges built in
+parallel, and the next shard loads and shuffles behind the current pass.
 
 `KUROOBI_GPU_PROF=1` prints the per-kernel breakdown; `KUROOBI_TRAIN_PROF=1`
 splits an epoch into load / shuffle / pass / val.
