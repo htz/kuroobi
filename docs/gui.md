@@ -224,7 +224,8 @@ Settings is a screen of its own; changes apply at once.
   defaults** to forget the chosen locations. Without a choice,
   `weights/` is found by walking up. **Threads** (used by local games,
   study, learning and GGS games) and the midgame / endgame **hash table**
-  sizes (from the next launch). **Learning**: the **Import this board's
+  sizes (from the next launch), offered up to what fits in half this
+  machine's memory. **Learning**: the **Import this board's
   games** switch (games finished in Play), the counts of stored and
   learned positions, and **Learning Log**.
 - **Display** — theme, language, and the board:
@@ -248,7 +249,8 @@ The settings are kept in the OS config directory.
 Play and Study only; elsewhere ⌘Z stays the text field's undo), ⌘B book, ⌘,
 settings. In Study ← → move one move (⇧ ten, ⌘ to the end); in the Book
 tab ← back, ↑ start, → best move. No shortcut acts while a dialog is
-open or a text field has the focus.
+open or a text field has the focus. On Windows ⌘ is Ctrl and ⇧ is Shift, and
+Ctrl+Y also redoes in board editing.
 
 ## Learning the book from real games (not repeating the same loss)
 
@@ -336,7 +338,7 @@ when the connection drops (it reconnects by itself after 10 seconds).
 
 **Log in** takes a server (**Add server…** adds one by `host:port`), a
 login name and a password. An account that logs in successfully is saved
-(the password stays on this Mac), and the login screen then lists the
+(the password stays on this computer), and the login screen then lists the
 saved accounts by server. Each server and login keeps its own history,
 chat and wire log, so switching accounts or using a test server never
 mixes records. The account menu in the status bar switches between saved

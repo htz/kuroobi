@@ -1,3 +1,4 @@
+import { keys } from '../platform';
 import React from 'react';
 import { Icon, IconButton, type IconName } from './Icons';
 import { Dot, Button, Select, TextField } from './primitives';
@@ -42,7 +43,7 @@ const CONN_TONE: Record<Conn, 'sub' | 'gold' | 'ok'> = {
 export const navLocal = (): NavItem[] => [
   { id: 'play', label: t('ggs.nav.play'), icon: 'play' },
   { id: 'study', label: t('ggs.nav.study'), icon: 'study' },
-  { id: 'book', label: t('ggs.nav.book'), icon: 'book', hint: '⌘B' },
+  { id: 'book', label: t('ggs.nav.book'), icon: 'book', hint: keys('⌘B') },
 ];
 
 export function ggsNav(conn: Conn, badges?: Partial<Record<NavId, Pick<NavItem, 'count' | 'alert' | 'dot'>>>): NavItem[] {

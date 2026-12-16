@@ -1,6 +1,10 @@
 /* KUROOBI base, loaded after tokens.css: only what inline styles cannot express (reset, state
  * layers, breakpoints and the properties they move, drag region, scrollbars, stone flip). */
 * { box-sizing:border-box; }
+/* What the browser draws itself (an open dropdown's list, bare scrollbars) follows the theme too. */
+:root { color-scheme:dark; }
+:root[data-theme="light"] { color-scheme:light; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { color-scheme:light; } }
 html, body, #root { height:100%; }
 body {
   margin:0; background:var(--bg); color:var(--text);
@@ -18,6 +22,8 @@ body {
   -webkit-user-select:text; user-select:text;
 }
 input, textarea { cursor:text; }
+/* WebView2 draws the list in these colours; WKWebView uses the system's menu. */
+option { background:var(--card); color:var(--text); }
 a { color:var(--accent); text-decoration:none; }
 a:hover { color:var(--text); }
 button, input, select, textarea { font:inherit; color:inherit; }

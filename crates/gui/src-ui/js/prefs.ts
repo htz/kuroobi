@@ -1,3 +1,4 @@
+import { isWindows, setTitleBarTheme } from './platform';
 import type { ExportFormat } from './api';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
@@ -107,6 +108,7 @@ export function usePrefs() {
     const t = forced || prefs.theme;
     if (t === 'os') el.removeAttribute('data-theme');
     else el.setAttribute('data-theme', t);
+    if (isWindows) setTitleBarTheme(t);
   }, [prefs.theme, forced]);
 
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { sizeText } from './fs';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, emitApp, onApp, type ExportFormat, type HashView, type KifuPreview, type ThreadsView } from './api';
 import { TATAMI, type Prefs, type Theme } from './prefs';
@@ -320,11 +321,11 @@ export function EngineSettings({ learn }: { learn: LearnSetting }) {
         )}
         {hash && <>
           <SettingRow label={t('settings.hash.mid_label')}>
-            <HashSelect hash={hash} bits={hash.mid} standard={22} bytes={(b) => 2 ** b * hash.entry[0]}
+            <HashSelect min={hash.min} max={hash.max[0]} bits={hash.mid} standard={22} bytes={(b) => 2 ** b * hash.entry[0]}
                         onPick={(b) => void saveHash(b, hash.end)} />
           </SettingRow>
           <SettingRow label={t('settings.hash.end_label')} help={t('settings.hash.note')}>
-            <HashSelect hash={hash} bits={hash.end} standard={24} bytes={(b) => 2 ** b * hash.entry[1]}
+            <HashSelect min={hash.min} max={hash.max[1]} bits={hash.end} standard={24} bytes={(b) => 2 ** b * hash.entry[1]}
                         onPick={(b) => void saveHash(hash.mid, b)} />
           </SettingRow>
         </>}
@@ -366,15 +367,15 @@ export function EngineSettings({ learn }: { learn: LearnSetting }) {
   );
 }
 
-function HashSelect({ hash, bits, standard, bytes, onPick }: {
-  hash: HashView; bits: number; standard: number;
+function HashSelect({ min, max, bits, standard, bytes, onPick }: {
+  min: number; max: number; bits: number; standard: number;
   bytes: (bits: number) => number; onPick: (bits: number) => void;
 }) {
   return (
     <Select width="var(--w-select-sm)" value={String(bits)} onChange={(v) => onPick(+v)}
-            options={Array.from({ length: hash.max - hash.min + 1 }, (_, i) => {
-              const b = hash.min + i;
-              const size = fmtSize(bytes(b));
+            options={Array.from({ length: max - min + 1 }, (_, i) => {
+              const b = min + i;
+              const size = sizeText(bytes(b));
               return [String(b), b === standard ? t('settings.hash.default', { size }) : size] as [string, string];
             })} />
   );

@@ -102,7 +102,9 @@ export interface KifuFrame {
 }
 
 export interface HashView {
-  mid: number; end: number; min: number; max: number;
+  mid: number; end: number; min: number;
+  /** The midgame and the endgame table's. */
+  max: [number, number];
   /** Bytes an entry of the clock search's and the solver's table takes. */
   entry: [number, number];
 }

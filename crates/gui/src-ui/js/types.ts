@@ -478,7 +478,8 @@ export interface FsTables {
   /** The app's midgame and endgame bits. */
   app: [number, number];
   min: number;
-  max: number;
+  /** The midgame and the endgame table's. */
+  max: [number, number];
   /** Bytes an entry of the clock search's, the midgame search's and the solver's table takes. */
   entry: [number, number, number];
   /** This machine's memory, in bytes. */

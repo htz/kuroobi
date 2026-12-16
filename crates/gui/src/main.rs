@@ -252,55 +252,6 @@ fn process_memory() -> u64 {
     0
 }
 
-#[cfg(target_os = "macos")]
-fn total_memory() -> u64 {
-    let mut sz: u64 = 0;
-    let mut len = std::mem::size_of::<u64>();
-    let Ok(name) = std::ffi::CString::new("hw.memsize") else {
-        return 0;
-    };
-    unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            &mut sz as *mut _ as *mut libc::c_void,
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        );
-    }
-    sz
-}
-
-#[cfg(windows)]
-fn total_memory() -> u64 {
-    #[repr(C)]
-    #[derive(Default)]
-    struct Status {
-        size: u32,
-        load: u32,
-        total: u64,
-        rest: [u64; 6],
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalMemoryStatusEx(out: *mut Status) -> i32;
-    }
-    let mut s = Status {
-        size: std::mem::size_of::<Status>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `s` is a MEMORYSTATUSEX holding its own size.
-    if unsafe { GlobalMemoryStatusEx(&mut s) } == 0 {
-        return 0;
-    }
-    s.total
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn total_memory() -> u64 {
-    0
-}
-
 /// Behind another window, App Nap ran live solves at 3.4M nodes/s against 190M in front; they missed deadlines.
 #[cfg(target_os = "macos")]
 fn hold_off_app_nap() {
@@ -312,7 +263,44 @@ fn hold_off_app_nap() {
     std::mem::forget(activity);
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows may run a process with no window in front on slow cores at a low clock (EcoQoS).
+#[cfg(windows)]
+fn hold_off_app_nap() {
+    #[repr(C)]
+    struct Throttling {
+        version: u32,
+        control: u32,
+        state: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn SetProcessInformation(
+            process: *mut std::ffi::c_void,
+            class: i32,
+            info: *const Throttling,
+            size: u32,
+        ) -> i32;
+    }
+    const PROCESS_POWER_THROTTLING: i32 = 4;
+    const EXECUTION_SPEED: u32 = 1;
+    let off = Throttling {
+        version: 1,
+        control: EXECUTION_SPEED,
+        state: 0,
+    };
+    // SAFETY: `off` is a PROCESS_POWER_THROTTLING_STATE passed with its own size.
+    unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            PROCESS_POWER_THROTTLING,
+            &off,
+            std::mem::size_of::<Throttling>() as u32,
+        );
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn hold_off_app_nap() {}
 
 #[derive(Default)]
@@ -835,7 +823,8 @@ struct HashView {
     mid: u32,
     end: u32,
     min: u32,
-    max: u32,
+    /// The midgame and the endgame table's.
+    max: [u32; 2],
     /// Bytes an entry of the clock search's and the solver's table takes.
     entry: [usize; 2],
 }
@@ -847,7 +836,7 @@ fn hash_view() -> HashView {
         mid,
         end,
         min: kuroobi::resources::HASH_BITS_MIN,
-        max: kuroobi::resources::HASH_BITS_MAX,
+        max: ::ggs::env::hash_bits_max(),
         entry: [
             kuroobi::clock::table_bytes(10) >> 10,
             kuroobi::solver::table_bytes(10) >> 10,
@@ -862,13 +851,11 @@ fn hash_sizes() -> HashView {
 
 #[tauri::command(async)]
 fn set_hash_sizes(app: State<'_, App>, mid: u32, end: u32) -> Result<HashView, String> {
-    let (lo, hi) = (
-        kuroobi::resources::HASH_BITS_MIN,
-        kuroobi::resources::HASH_BITS_MAX,
-    );
+    let lo = kuroobi::resources::HASH_BITS_MIN;
+    let [mid_max, end_max] = ::ggs::env::hash_bits_max();
     let mut r = resources();
-    r.hash_mid = Some(mid.clamp(lo, hi));
-    r.hash_end = Some(end.clamp(lo, hi));
+    r.hash_mid = Some(mid.clamp(lo, mid_max));
+    r.hash_end = Some(end.clamp(lo, end_max));
     r.save(&resources_path())?;
     fs::app_tables_changed(&app);
     Ok(hash_view())
@@ -951,7 +938,7 @@ fn activity_status(app: State<App>) -> ActivityView {
         cpu,
         cores: std::thread::available_parallelism().map_or(1, |n| n.get()) as u32,
         mem: process_memory(),
-        mem_total: total_memory(),
+        mem_total: ::ggs::env::total_memory(),
     }
 }
 
@@ -1600,7 +1587,10 @@ async fn read_kifu_file(handle: tauri::AppHandle) -> Result<Option<KifuFile>, St
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        text: String::from_utf8_lossy(&bytes).into_owned(),
+        // Notepad may start a file with a byte order mark.
+        text: String::from_utf8_lossy(&bytes)
+            .trim_start_matches('\u{feff}')
+            .to_string(),
     }))
 }
 
@@ -1880,12 +1870,17 @@ fn set_backend_strings(strings: std::collections::HashMap<String, String>) {
     i18n::set(strings);
 }
 
+fn js_log_path() -> PathBuf {
+    if cfg!(windows) {
+        std::env::temp_dir().join("kuroobi_js.log")
+    } else {
+        PathBuf::from("/tmp/kuroobi_js.log")
+    }
+}
+
 #[tauri::command(async)]
 fn js_log(msg: String) {
-    append_line(
-        std::path::Path::new("/tmp/kuroobi_js.log"),
-        &format!("[JS] {msg}"),
-    );
+    append_line(&js_log_path(), &format!("[JS] {msg}"));
 }
 
 #[tauri::command(async)]

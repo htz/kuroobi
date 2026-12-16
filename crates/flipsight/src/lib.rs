@@ -632,6 +632,53 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+#[cfg(not(windows))]
+fn cpu_name() -> Option<String> {
+    std::process::Command::new("sysctl")
+        .args(["-n", "machdep.cpu.brand_string"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+#[cfg(windows)]
+fn cpu_name() -> Option<String> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(
+            key: isize,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut u16,
+            bytes: *mut u32,
+        ) -> i32;
+    }
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+    const RRF_RT_REG_SZ: u32 = 2;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let mut name = [0u16; 128];
+    let mut bytes = std::mem::size_of_val(&name) as u32;
+    // SAFETY: the strings end in NUL and `bytes` is the buffer's size.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            wide(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0").as_ptr(),
+            wide("ProcessorNameString").as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            &mut bytes,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    Some(String::from_utf16_lossy(&name[..len]).trim().to_string())
+}
+
 /// Local wall-clock time, `HH:MM:SS`.
 fn clock_text() -> String {
     let t = (now_ms() / 1000) as libc::time_t;
@@ -875,12 +922,7 @@ impl Bot {
             learn: o.learn,
             book_tolerance: engine_cfg.book_tolerance,
         };
-        let cpu = std::process::Command::new("sysctl")
-            .args(["-n", "machdep.cpu.brand_string"])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|s| !s.is_empty());
+        let cpu = cpu_name().filter(|s| !s.is_empty());
         Ok(Bot {
             ctl: Arc::new(Mutex::new(ctl)),
             view: Arc::new(Mutex::new(BotView {
@@ -2387,6 +2429,13 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_names_its_cpu_and_memory() {
+        assert!(cpu_name().is_some_and(|s| !s.is_empty()));
+        assert!(ggs::env::total_memory() > 1 << 30);
+    }
 
     #[test]
     fn budget_keeps_the_margin_and_a_cost_for_every_later_move() {

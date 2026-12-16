@@ -136,3 +136,73 @@ pub fn read_credentials() -> Option<(String, String)> {
     }
     None
 }
+
+/// The largest midgame and endgame table bits offered here: each side of an engine fits in half the memory.
+pub fn hash_bits_max() -> [u32; 2] {
+    /// Offered on every machine, and where the memory is not known.
+    const ALWAYS: u32 = 26;
+    static MAX: std::sync::OnceLock<[u32; 2]> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let half = total_memory() / 2;
+        let largest = |bytes: fn(u32) -> usize| {
+            (ALWAYS..=kuroobi::resources::HASH_BITS_MAX)
+                .rfind(|&b| bytes(b) as u64 <= half)
+                .unwrap_or(ALWAYS)
+        };
+        [
+            // An engine that has played both on a clock and at a level holds both tables.
+            largest(|b| kuroobi::clock::table_bytes(b) + kuroobi::midgame::SharedTt::bytes(b)),
+            largest(kuroobi::solver::table_bytes),
+        ]
+    })
+}
+
+/// This machine's memory in bytes; 0 where it is not known.
+#[cfg(target_os = "macos")]
+pub fn total_memory() -> u64 {
+    let mut sz: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    let Ok(name) = std::ffi::CString::new("hw.memsize") else {
+        return 0;
+    };
+    unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            &mut sz as *mut _ as *mut libc::c_void,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        );
+    }
+    sz
+}
+
+#[cfg(windows)]
+pub fn total_memory() -> u64 {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Status {
+        size: u32,
+        load: u32,
+        total: u64,
+        rest: [u64; 6],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(out: *mut Status) -> i32;
+    }
+    let mut s = Status {
+        size: std::mem::size_of::<Status>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `s` is a MEMORYSTATUSEX holding its own size.
+    if unsafe { GlobalMemoryStatusEx(&mut s) } == 0 {
+        return 0;
+    }
+    s.total
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn total_memory() -> u64 {
+    0
+}

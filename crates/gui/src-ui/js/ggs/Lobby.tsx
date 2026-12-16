@@ -104,7 +104,7 @@ export function Lobby({ snap, onNav }: { snap: GgsSnapshot; onNav: (id: NavId) =
               <Section title={t('ggs.lobby.ongoing_title')} aside={t('ggs.lobby.game_count', { n: games.length })} grow>
                 <Table>
                   <HeadRow cols={[[t('lobby.player'), undefined], [t('lobby.player'), undefined],
-                                  [t('ggs.field.format'), 128], ['', 64]]} />
+                                  [t('ggs.field.format'), 128], ['', 96]]} />
                   {!games.length && <ListNote>{t('lobby.no_games')}</ListNote>}
                   <Rows>
                     {games.map((o) => (
@@ -112,7 +112,7 @@ export function Lobby({ snap, onNav }: { snap: GgsSnapshot; onNav: (id: NavId) =
                         <NameRate name={o.names[0] ?? '?'} rate={o.ratings[0] ?? ''} />
                         <NameRate name={o.names[1] ?? '?'} rate={o.ratings[1] ?? ''} />
                         <Cell w={128} sub>{gtypeLabel(o.gtype)}</Cell>
-                        <span style={{ width: 64, flex: 'none', display: 'flex', justifyContent: 'flex-end' }}>
+                        <span style={{ width: 96, flex: 'none', display: 'flex', justifyContent: 'flex-end' }}>
                           {/* A game being played is already on the game screen: the row opens it there. */}
                           {o.mine ? (
                             <Button size="row" variant="secondary"

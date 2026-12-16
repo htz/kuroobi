@@ -161,23 +161,33 @@ impl Entry {
 
 impl Table {
     fn new(bits: u32) -> Table {
-        let n = 1usize << bits.max(1);
+        let slots = crate::zeroed::ZeroedTable::new(1usize << bits.max(1));
         Table {
-            slots: crate::zeroed::ZeroedTable::new(n),
-            mask: n - 2,
+            mask: slots.len() - 2,
+            slots,
             generation: AtomicU64::new(0),
             used: AtomicBool::new(false),
         }
     }
 
-    fn clear(&self) {
+    fn clear(&self, threads: usize) {
         if !self.used.swap(false, Relaxed) {
             return;
         }
-        for s in self.slots.iter() {
-            s.0.store(0, Relaxed);
-            s.1.store(0, Relaxed);
+        let wipe = |slots: &[(AtomicU64, AtomicU64)]| {
+            for s in slots {
+                s.0.store(0, Relaxed);
+                s.1.store(0, Relaxed);
+            }
+        };
+        if threads <= 1 {
+            return wipe(&self.slots);
         }
+        std::thread::scope(|scope| {
+            for slots in self.slots.chunks(self.slots.len().div_ceil(threads)) {
+                scope.spawn(move || wipe(slots));
+            }
+        });
     }
 
     fn bucket(&self, h: u64) -> &[(AtomicU64, AtomicU64)] {
@@ -1044,7 +1054,7 @@ impl ClockSearch {
     }
 
     pub fn new_game(&mut self) {
-        self.sh.table.clear();
+        self.sh.table.clear(self.threads);
         self.history = [[0; 64]; 2];
         self.step = 0;
         self.first_move = true;

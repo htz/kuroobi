@@ -1181,7 +1181,7 @@ settings:
     password_change: "Change Password…"
     remove_body: "Removes this saved account from {server}. The server account and the game records kept here stay."
     remove_title: "Remove {name}?"
-    saved_help: "An account is saved when it logs in. Passwords stay on this Mac"
+    saved_help: "An account is saved when it logs in. Passwords stay on this computer"
     servers: "Servers and accounts"
   ai:
     accept: "Accept"

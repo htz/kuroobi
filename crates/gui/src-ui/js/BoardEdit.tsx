@@ -1,3 +1,4 @@
+import { isWindows, keys } from './platform';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Board, START_CELLS, type Cell } from './components/board';
 import { BoardFit, Divider, Dock, Section } from './components/layout';
@@ -131,6 +132,7 @@ export function useEditKeys(ed: BoardEditor, onCancel: () => void, onPlay: () =>
       const cmd = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (cmd && key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (isWindows && cmd && key === 'y') { e.preventDefault(); redo(); return; }
       if (cmd && e.key === 'Enter') { e.preventDefault(); onPlay(); return; }
       if (e.key === 'Escape') { e.preventDefault(); onCancel(); return; }
       if (!cmd && !e.altKey && ['1', '2', '3'].includes(e.key)) {
@@ -147,8 +149,8 @@ export function EditTools({ ed }: { ed: BoardEditor }) {
     <>
       <span style={{ fontSize: 'var(--fs-3)', fontWeight: 600, whiteSpace: 'nowrap' }}>{t('edit.title')}</span>
       <Divider />
-      <Button variant="ghost" title="⌘Z" disabled={!ed.st?.past.length} onClick={ed.undo}>{t('edit.undo')}</Button>
-      <Button variant="ghost" title="⇧⌘Z" disabled={!ed.st?.future.length} onClick={ed.redo}>{t('edit.redo')}</Button>
+      <Button variant="ghost" title={keys('⌘Z')} disabled={!ed.st?.past.length} onClick={ed.undo}>{t('edit.undo')}</Button>
+      <Button variant="ghost" title={keys('⇧⌘Z')} disabled={!ed.st?.future.length} onClick={ed.redo}>{t('edit.redo')}</Button>
     </>
   );
 }
@@ -220,7 +222,7 @@ export function EditDock({ ed, open, onCancel, onStudy, onPlay }: {
         padding: 'var(--sp-3)', borderTop: '1px solid var(--border-weak)',
       }}>
         <div style={{ gridColumn: '1 / -1', display: 'grid' }} className="k-fill">
-          <Button variant="primary" title="⌘↩" disabled={ed.dead} onClick={onPlay}>{t('edit.play')}</Button>
+          <Button variant="primary" title={keys('⌘↩')} disabled={ed.dead} onClick={onPlay}>{t('edit.play')}</Button>
         </div>
         <Button variant="ghost" title="Esc" onClick={onCancel}>{t('edit.cancel')}</Button>
         <Button disabled={ed.dead} onClick={onStudy}>{t('edit.study')}</Button>

@@ -2,9 +2,21 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { jsLog } from './api';
+import { isWindows } from './platform';
 
 window.addEventListener('error', (e) => jsLog('window.error: ' + (e.error?.stack ?? e.message)));
 window.addEventListener('unhandledrejection', (e) => jsLog('unhandled: ' + String(e.reason)));
+
+// WebView2 keeps the browser's own keys: a reload would throw the screen's state away in mid-game.
+if (isWindows) {
+  window.addEventListener('keydown', (e) => {
+    const key = e.key.toLowerCase();
+    const browser = ['f3', 'f5', 'f7', 'browserback', 'browserforward', 'browserrefresh'].includes(key)
+      || (e.ctrlKey && !e.altKey && ['f', 'g', 'h', 'j', 'p', 'r', 'u', '+', '-', '=', '0'].includes(key))
+      || (e.altKey && (key === 'arrowleft' || key === 'arrowright'));
+    if (browser) e.preventDefault();
+  }, true);
+}
 
 // In any list of rows, the up and down keys move to the neighbouring row and pick it, as a click
 // would; in a menu they only move. WebKit does not focus a button on click (and a ring on every

@@ -205,11 +205,11 @@ impl SharedTt {
     }
 
     pub fn new(bits: u32) -> SharedTt {
-        let n = 1usize << bits.saturating_sub(2);
+        // All zero is an empty bucket (`TtBucket::default`).
+        let buckets = crate::zeroed::ZeroedTable::new(1usize << bits.saturating_sub(2));
         SharedTt {
-            // All zero is an empty bucket (`TtBucket::default`).
-            buckets: crate::zeroed::ZeroedTable::new(n),
-            mask: (n - 1) as u64,
+            mask: (buckets.len() - 1) as u64,
+            buckets,
             epoch: std::sync::atomic::AtomicU8::new(1),
         }
     }

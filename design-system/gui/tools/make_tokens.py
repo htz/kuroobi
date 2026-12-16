@@ -111,8 +111,8 @@ tokens = {
  "timing": fam('timing'),
  "type": {
   "fonts": [],
-  "families": {"sans": "-apple-system, BlinkMacSystemFont, \"Hiragino Sans\", \"Helvetica Neue\", sans-serif",
-               "mono": "ui-monospace, SFMono-Regular, Menlo, monospace"},
+  "families": {"sans": "-apple-system, BlinkMacSystemFont, \"Hiragino Sans\", \"Helvetica Neue\", \"Noto Sans JP\", \"Yu Gothic UI\", \"Segoe UI\", sans-serif",
+               "mono": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", Consolas, monospace"},
   "groups": [
    {"name":"Text","family":"sans","styles":[
      {"name":"fs-1","fontSize":"20px","lineHeight":1.3,"fontWeight":700,"sample":"52 – 12","usage":"Large numbers: the disc count below the board."},

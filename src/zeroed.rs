@@ -15,14 +15,18 @@ unsafe impl<T: Send> Send for ZeroedTable<T> {}
 unsafe impl<T: Sync> Sync for ZeroedTable<T> {}
 
 impl<T> ZeroedTable<T> {
-    pub(crate) fn new(len: usize) -> ZeroedTable<T> {
-        let bytes = std::mem::size_of::<T>()
-            .checked_mul(len)
-            .expect("table size overflow");
-        assert!(bytes > 0, "empty table");
-        ZeroedTable {
-            ptr: map(bytes, std::mem::align_of::<T>()),
-            len,
+    /// `len` entries, halved until the OS grants them: Windows refuses a table over what memory is left.
+    pub(crate) fn new(mut len: usize) -> ZeroedTable<T> {
+        assert!(len > 0 && std::mem::size_of::<T>() > 0, "empty table");
+        loop {
+            let ptr = std::mem::size_of::<T>()
+                .checked_mul(len)
+                .and_then(|bytes| map(bytes, std::mem::align_of::<T>()));
+            if let Some(ptr) = ptr {
+                return ZeroedTable { ptr, len };
+            }
+            assert!(len > 1, "table allocation failed");
+            len /= 2;
         }
     }
 
@@ -32,7 +36,7 @@ impl<T> ZeroedTable<T> {
 }
 
 #[cfg(unix)]
-fn map<T>(bytes: usize, align: usize) -> std::ptr::NonNull<T> {
+fn map<T>(bytes: usize, align: usize) -> Option<std::ptr::NonNull<T>> {
     assert!(align <= 4096, "a page is the widest alignment mapped");
     let p = unsafe {
         libc::mmap(
@@ -44,15 +48,18 @@ fn map<T>(bytes: usize, align: usize) -> std::ptr::NonNull<T> {
             0,
         )
     };
-    assert!(p != libc::MAP_FAILED, "table allocation failed");
-    std::ptr::NonNull::new(p.cast()).expect("mapped")
+    if p == libc::MAP_FAILED {
+        return None;
+    }
+    std::ptr::NonNull::new(p.cast())
 }
 
 #[cfg(not(unix))]
-fn map<T>(bytes: usize, align: usize) -> std::ptr::NonNull<T> {
-    let layout = std::alloc::Layout::from_size_align(bytes, align).expect("table layout");
-    std::ptr::NonNull::new(unsafe { std::alloc::alloc_zeroed(layout) }.cast())
-        .expect("table allocation failed")
+fn map<T>(bytes: usize, align: usize) -> Option<std::ptr::NonNull<T>> {
+    let layout = std::alloc::Layout::from_size_align(bytes, align).ok()?;
+    // LLVM may drop an allocation it sees through, and then takes it to have succeeded.
+    let p = std::hint::black_box(unsafe { std::alloc::alloc_zeroed(layout) });
+    std::ptr::NonNull::new(p.cast())
 }
 
 impl<T> Drop for ZeroedTable<T> {
@@ -86,5 +93,15 @@ impl<T> std::ops::Deref for ZeroedTable<T> {
 impl<T> std::ops::DerefMut for ZeroedTable<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_table_too_big_for_the_machine_is_halved_until_it_fits() {
+        let t = super::ZeroedTable::<u64>::new(1 << 58);
+        assert!(t.len() < 1 << 58 && t.len().is_power_of_two());
+        assert_eq!((t[0], t[t.len() - 1]), (0, 0));
     }
 }

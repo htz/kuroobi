@@ -24,7 +24,7 @@ KUROOBI is an Othello engine and the desktop app that runs it (macOS, Tauri + Re
 
 ## Type
 
-- The typeface is the system sans-serif (`sans` = `--ff`: -apple-system, Hiragino Sans). Monospace (`mono` = `--ff-mono`) is only for text that is taken away as is: console and logs, moves and move sequences in records, server addresses, formulas, and file locations in settings.
+- The typeface is the system sans-serif (`sans` = `--ff`: -apple-system, Hiragino Sans; on Windows Noto Sans JP, Yu Gothic UI). Monospace (`mono` = `--ff-mono`) is only for text that is taken away as is: console and logs, moves and move sequences in records, server addresses, formulas, and file locations in settings.
 - Sizes come in 7 steps, `fs-1` (20px) to `fs-7` (10px). Body text defaults to `fs-4` (13px), row text is `fs-5`, secondary text `fs-6`. `fs-7` is the smallest readable size; never go below it. The only exception is Tag's `fs-tag` (9.5px).
 - Digits are tabular (`font-feature-settings: "tnum"` applies globally).
 - Wrapping text has `text-wrap: pretty` applied globally, so a lone last character never drops to the next line. Short explanations (empty screens) use `balance` to even out line lengths. Table columns and labels never wrap; they are cut with "…".

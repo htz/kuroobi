@@ -1,3 +1,4 @@
+import { keys } from './platform';
 import { useState } from 'react';
 import { Button, Segmented, Select, Toggle } from './components/primitives';
 import { bookTolOptions } from './bookTol';
@@ -56,9 +57,9 @@ export function PlayDock({
         flex: 'none', display: 'flex', gap: 'var(--sp-2)',
         padding: 'var(--sp-2) var(--sp-3)', borderTop: '1px solid var(--border-weak)',
       }}>
-        <Button title="⌘O" onClick={onLoad}>{t('dock.record.load')}</Button>
-        <Button title="⌘E" disabled={editOff} onClick={onEdit}>{t('dock.record.edit')}</Button>
-        <Button title="⌘S" onClick={onExport}>{t('dock.record.export')}</Button>
+        <Button title={keys('⌘O')} onClick={onLoad}>{t('dock.record.load')}</Button>
+        <Button title={keys('⌘E')} disabled={editOff} onClick={onEdit}>{t('dock.record.edit')}</Button>
+        <Button title={keys('⌘S')} onClick={onExport}>{t('dock.record.export')}</Button>
       </div>
     </Dock>
   );

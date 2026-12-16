@@ -839,11 +839,11 @@ struct HashTable {
 
 impl HashTable {
     fn new(bit_size: u32) -> HashTable {
-        let size = 1usize << bit_size;
+        let slots = crate::zeroed::ZeroedTable::new(1usize << bit_size);
         HashTable {
-            mask: ((size >> 1) - 1) as u64,
+            mask: ((slots.len() >> 1) - 1) as u64,
             date: std::sync::atomic::AtomicU8::new(1),
-            slots: crate::zeroed::ZeroedTable::new(size),
+            slots,
             written: false,
         }
     }

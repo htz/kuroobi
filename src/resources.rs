@@ -14,7 +14,8 @@ pub struct Resources {
 }
 
 pub const HASH_BITS_MIN: u32 = 16;
-pub const HASH_BITS_MAX: u32 = 26;
+/// The tables are indexed by the low 32 bits of the position's hash.
+pub const HASH_BITS_MAX: u32 = 32;
 
 pub fn default_dir() -> PathBuf {
     if let Ok(d) = std::env::var("KUROOBI_WEIGHTS_DIR") {

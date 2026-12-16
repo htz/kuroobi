@@ -177,7 +177,8 @@ pub struct Tables {
     /// The app's midgame and endgame bits.
     pub app: [u32; 2],
     pub min: u32,
-    pub max: u32,
+    /// The midgame and the endgame table's.
+    pub max: [u32; 2],
     /// Bytes an entry of the clock search's, the midgame search's and the solver's table takes.
     pub entry: [usize; 3],
     /// This machine's memory, in bytes.
@@ -185,40 +186,30 @@ pub struct Tables {
 }
 
 fn tables() -> Tables {
-    use kuroobi::resources::{HASH_BITS_MAX, HASH_BITS_MIN};
     let res = ggs::env::resources();
-    // Asked once: the state is published every half second.
-    static MEMORY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let memory = *MEMORY.get_or_init(|| {
-        std::process::Command::new("sysctl")
-            .args(["-n", "hw.memsize"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
-            .unwrap_or(0)
-    });
     Tables {
         app: [res.hash_mid_bits(), res.hash_end_bits()],
-        min: HASH_BITS_MIN,
-        max: HASH_BITS_MAX,
+        min: kuroobi::resources::HASH_BITS_MIN,
+        max: ggs::env::hash_bits_max(),
         entry: [
             kuroobi::clock::table_bytes(10) >> 10,
             kuroobi::midgame::SharedTt::bytes(12) >> 12,
             kuroobi::solver::table_bytes(10) >> 10,
         ],
-        memory,
+        memory: ggs::env::total_memory(),
     }
 }
 
 /// A bot's midgame and endgame table bits: its own, else the app's.
 fn hash_of(b: &Saved) -> (u32, u32) {
-    use kuroobi::resources::{HASH_BITS_MAX, HASH_BITS_MIN};
     let res = ggs::env::resources();
-    let pick = |own: Option<u32>, app: u32| own.unwrap_or(app).clamp(HASH_BITS_MIN, HASH_BITS_MAX);
-    (
-        pick(b.hash[0], res.hash_mid_bits()),
-        pick(b.hash[1], res.hash_end_bits()),
-    )
+    let max = ggs::env::hash_bits_max();
+    let pick = |i: usize, app: u32| {
+        b.hash[i]
+            .unwrap_or(app)
+            .clamp(kuroobi::resources::HASH_BITS_MIN, max[i])
+    };
+    (pick(0, res.hash_mid_bits()), pick(1, res.hash_end_bits()))
 }
 
 pub struct Handle {

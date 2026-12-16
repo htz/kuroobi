@@ -1,3 +1,4 @@
+import { isWindows } from './platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer } from './api';
 import type { GgsSnapshot } from './types';
@@ -105,7 +106,8 @@ function mcpClient(c: McpClient): { label: string; steps: string; at: number } {
 function mcpSnippet(c: McpClient, exe: string): string {
   const entry = { command: exe, args: ['--mcp'] };
   switch (c) {
-    case 'claude': return `claude mcp add kuroobi-gui -- ${JSON.stringify(exe)} --mcp`;
+    case 'claude': // A shell reads this one: on Windows its quotes keep each `\\` as it is.
+      return `claude mcp add kuroobi-gui -- ${isWindows ? `"${exe}"` : JSON.stringify(exe)} --mcp`;
     case 'codex': return `[mcp_servers.kuroobi-gui]\ncommand = ${JSON.stringify(exe)}\nargs = ["--mcp"]`;
     case 'vscode': return JSON.stringify({ servers: { 'kuroobi-gui': { type: 'stdio', ...entry } } }, null, 2);
     default: return JSON.stringify({ mcpServers: { 'kuroobi-gui': entry } }, null, 2);
@@ -189,7 +191,7 @@ function AiSettings() {
                 }}>
                   <span>{line}</span>
                   {i === app.at && <>
-                    <pre className="k-sel" style={{
+                    <pre className="k-sel k-scroll" style={{
                       margin: 0, padding: 'var(--sp-2h) var(--sp-3)', overflowX: 'auto', background: 'var(--bg)',
                       border: '1px solid var(--border)', borderRadius: 'var(--r-3)', fontFamily: 'var(--ff-mono)',
                       fontSize: 'var(--fs-6)', lineHeight: 1.6, whiteSpace: 'pre', userSelect: 'text',
@@ -405,7 +407,7 @@ function ProfileRows({ snap }: { snap: GgsSnapshot }) {
   );
 }
 
-/** Changes the server's password and the one saved on this Mac together. */
+/** Changes the server's password and the one saved on this computer together. */
 function PasswordDialog({ passw, onClose }: { passw: string; onClose: () => void }) {
   const [cur, setCur] = useState('');
   const [next, setNext] = useState('');

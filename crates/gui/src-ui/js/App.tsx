@@ -29,6 +29,7 @@ import { markApplied, useApplied } from './applied';
 import { Icon } from './components/Icons';
 import { GlobalStatus } from './GlobalStatus';
 import { wholeEval } from './evalfmt';
+import { isWindows, keys, setTitleBar } from './platform';
 
 function RolePicker({ value, onChange }: {
   value: EngineSide;
@@ -571,17 +572,23 @@ export function App() {
         : g.side === 'off' ? 'app.side.none_assigned'
         : g.side === 'black' ? 'app.color.black' : 'app.color.white')}`;
 
+  const osTitle = [screenTitle, screenSub, 'KUROOBI'].filter(Boolean).join(' - ');
+  useEffect(() => { if (isWindows) setTitleBar(osTitle); }, [osTitle]);
+
   const sideColor = g.side === 'black' ? 'white' : g.side === 'white' ? 'black' : '';
 
   return (
     <AppFrame>
-      <WindowBar title={screenTitle} sub={screenSub} right={<EnvTags items={envOverrides} />} />
+      {isWindows
+        // The title is in the window's own bar there; this one is left for the override tags.
+        ? envOverrides.length > 0 && <WindowBar title="" right={<EnvTags items={envOverrides} />} />
+        : <WindowBar title={screenTitle} sub={screenSub} right={<EnvTags items={envOverrides} />} />}
 
       <Body>
 
       <Nav items={navLocal()} ggsItems={ggsNav(conn, navBadges(ggs.snap, chatUnread))} conn={conn}
            sections={[fsNav(fs)]} active={nav} onSelect={setNav}
-           footer={<NavRow item={{ id: 'settings', label: t('ggs.nav.settings'), icon: 'prefs', hint: '⌘,' }}
+           footer={<NavRow item={{ id: 'settings', label: t('ggs.nav.settings'), icon: 'prefs', hint: keys('⌘,') }}
                            active={isSettings} onSelect={setNav} />} />
 
       <Main inset={dockOpen && hasDock}>
@@ -648,8 +655,8 @@ export function App() {
                       onClick={startGame}>
                 {t(g.playing ? 'app.play.stop' : 'app.play.start')}
               </Button>
-              <Button title="⌘N" disabled={g.thinking} onClick={() => void newGame()}>{t('app.play.new_game')}</Button>
-              <Button title="⌘Z" disabled={g.thinking || !v || v.move_count === 0}
+              <Button title={keys('⌘N')} disabled={g.thinking} onClick={() => void newGame()}>{t('app.play.new_game')}</Button>
+              <Button title={keys('⌘Z')} disabled={g.thinking || !v || v.move_count === 0}
                       onClick={() => void g.undo()}>{t('app.play.undo')}</Button>
               <Divider />
               <RolePicker value={g.side} onChange={g.setSide} />

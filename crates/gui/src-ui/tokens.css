@@ -76,8 +76,8 @@
   --sh-2:0 20px 48px rgba(0,0,0,.6);
 
   /* Type */
-  --ff:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Helvetica Neue",sans-serif;
-  --ff-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --ff:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Helvetica Neue","Noto Sans JP","Yu Gothic UI","Segoe UI",sans-serif;
+  --ff-mono:ui-monospace,SFMono-Regular,Menlo,"Cascadia Mono",Consolas,monospace;
   --fs-1:20px; --fs-2:17px; --fs-3:15px; --fs-4:13px;
   --fs-5:12px; --fs-6:11px; --fs-7:10px;
   --fs-tag:9.5px; /* Tag text only: below the --fs-7 floor for a classification mark */
