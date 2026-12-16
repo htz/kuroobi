@@ -157,8 +157,11 @@ fn write_store(s: &AccountStore) {
     };
     let p = store_path();
     if std::fs::write(&p, text).is_ok() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        }
     }
 }
 
@@ -548,8 +551,36 @@ fn other_session_pid(path: &std::path::Path) -> Option<i32> {
         .trim()
         .parse::<i32>()
         .ok()?;
-    (pid != std::process::id() as i32 && unsafe { libc::kill(pid, 0) } == 0 && !is_zombie(pid))
-        .then_some(pid)
+    (pid != std::process::id() as i32 && alive(pid)).then_some(pid)
+}
+
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    (unsafe { libc::kill(pid, 0) }) == 0 && !is_zombie(pid)
+}
+
+#[cfg(windows)]
+fn alive(pid: i32) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: the handle is checked before use and closed once.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+        if h.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        let running = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE;
+        CloseHandle(h);
+        running
+    }
 }
 
 /// An exited GUI its launcher never waited for still answers `kill(pid, 0)`.
@@ -569,7 +600,7 @@ fn is_zombie(pid: i32) -> bool {
     got != size || unsafe { info.assume_init() }.pbi_status == libc::SZOMB
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn is_zombie(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()

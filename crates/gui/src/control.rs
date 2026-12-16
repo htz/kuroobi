@@ -1,12 +1,17 @@
 //! A local control socket so that `kuroobi-mcp` (from the shell or as an MCP server) can drive the app:
 //! one JSON request per connection, one JSON reply, then the connection closes.
 
+#![cfg_attr(not(unix), allow(dead_code))] // std has no Unix sockets on Windows, so the socket stays closed there
+
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -70,6 +75,10 @@ pub fn info() -> Value {
     })
 }
 
+#[cfg(not(unix))]
+fn start() {}
+
+#[cfg(unix)]
 fn start() {
     let Some(app) = APP.get().cloned() else {
         return;
@@ -96,6 +105,7 @@ fn start() {
 }
 
 pub fn stop() {
+    #[cfg(unix)]
     if ACTIVE.swap(false, Relaxed) {
         let path = ggs::control_socket_path();
         // Wakes the accept loop so it sees the switch and drops the listener.
@@ -104,6 +114,7 @@ pub fn stop() {
     }
 }
 
+#[cfg(unix)]
 fn serve(app: &AppHandle, stream: UnixStream) {
     let mut line = String::new();
     if BufReader::new(&stream).read_line(&mut line).is_err() {

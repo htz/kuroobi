@@ -50,7 +50,7 @@ impl Pauser {
                 .pids()
                 .into_iter()
                 .filter(|p| !self.stopped.contains(p))
-                .filter(|&p| unsafe { libc::kill(p, libc::SIGSTOP) } == 0)
+                .filter(|&p| signal(p, true))
                 .collect();
             if !new.is_empty() {
                 self.stopped.extend(&new);
@@ -58,7 +58,7 @@ impl Pauser {
             }
         } else if !self.stopped.is_empty() && !self.ggs_playing() {
             for &p in &self.stopped {
-                unsafe { libc::kill(p, libc::SIGCONT) };
+                signal(p, false);
             }
             let all: Vec<i32> = self.stopped.iter().copied().collect();
             self.note(&format!("resumed after FlipSight: {all:?}"));
@@ -83,4 +83,16 @@ impl Pauser {
             })
             .is_some_and(|l| l.contains("/os: + match"))
     }
+}
+
+#[cfg(unix)]
+fn signal(pid: i32, stop: bool) -> bool {
+    let sig = if stop { libc::SIGSTOP } else { libc::SIGCONT };
+    unsafe { libc::kill(pid, sig) == 0 }
+}
+
+/// Windows has no SIGSTOP, so the jobs keep running there.
+#[cfg(not(unix))]
+fn signal(_: i32, _: bool) -> bool {
+    false
 }

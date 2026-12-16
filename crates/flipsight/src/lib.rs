@@ -636,7 +636,14 @@ fn now_ms() -> i64 {
 fn clock_text() -> String {
     let t = (now_ms() / 1000) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&t, &mut tm) };
+    #[cfg(unix)]
+    unsafe {
+        libc::localtime_r(&t, &mut tm)
+    };
+    #[cfg(windows)]
+    unsafe {
+        libc::localtime_s(&mut tm, &t)
+    };
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 

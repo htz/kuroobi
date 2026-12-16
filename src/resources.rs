@@ -40,12 +40,15 @@ pub fn bundle_resources() -> Option<PathBuf> {
     in_bundle.then(|| contents.join("Resources"))
 }
 
-/// The per-user settings folder (`~/Library/Application Support` on macOS).
+/// The per-user settings folder (`~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
 pub fn user_config_dir() -> Option<PathBuf> {
     if let Ok(d) = std::env::var("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(d));
     }
-    let home = std::env::var("HOME").ok()?;
+    let Ok(home) = std::env::var("HOME") else {
+        // Windows sets no HOME; its per-user settings live under %APPDATA%.
+        return std::env::var("APPDATA").ok().map(PathBuf::from);
+    };
     #[cfg(target_os = "macos")]
     return Some(PathBuf::from(home).join("Library/Application Support"));
     #[cfg(not(target_os = "macos"))]

@@ -153,6 +153,7 @@ impl Clocks {
     }
 }
 
+#[cfg(unix)]
 fn process_cpu_time() -> std::time::Duration {
     unsafe {
         let mut ru: libc::rusage = std::mem::zeroed();
@@ -161,6 +162,37 @@ fn process_cpu_time() -> std::time::Duration {
         let micros = (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec).max(0) as u64;
         std::time::Duration::from_secs(secs) + std::time::Duration::from_micros(micros)
     }
+}
+
+#[cfg(windows)]
+fn process_cpu_time() -> std::time::Duration {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetProcessTimes(
+            process: *mut c_void,
+            created: *mut u64,
+            exited: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    let (mut created, mut exited, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+    // SAFETY: each FILETIME is two u32s, laid out as one little-endian u64 of 100 ns ticks.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        return std::time::Duration::ZERO;
+    }
+    std::time::Duration::from_nanos((kernel + user) * 100)
 }
 
 #[cfg(target_os = "macos")]

@@ -10,3 +10,7 @@ rustflags = ["-C", "target-feature=+simd128"]
 # 512 MB holds the engine (about 250 MB) and its threads' stacks, where the default 1 GB is more than a phone gives.
 [target.wasm32-wasip1-threads]
 rustflags = ["-C", "target-feature=+simd128", "-C", "link-arg=--max-memory=536870912"]
+
+# Same kernels on Windows: every x86-64 CPU still sold has AVX2 and BMI2.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
