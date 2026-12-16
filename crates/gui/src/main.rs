@@ -758,7 +758,7 @@ fn learn_log_remove(at: u64, kifu: &str) {
                 .unwrap_or(true)
         })
         .collect();
-    let _ = std::fs::write(&path, kept.join("\n") + "\n");
+    let _ = kuroobi::resources::write_whole(&path, &(kept.join("\n") + "\n"), false);
 }
 
 #[tauri::command(async)]

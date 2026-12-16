@@ -898,7 +898,7 @@ impl Bot {
         let mut slots = Vec::new();
         for _ in 0..WARM_WORKERS {
             slots.push(Slot {
-                worker: EngineWorker::spawn_with(assets.clone(), engine_cfg.clone(), false)?,
+                worker: EngineWorker::spawn_with(assets.clone(), engine_cfg.clone(), false, || {})?,
                 sent: None,
                 hash: (engine_cfg.midgame_hash_bits, engine_cfg.solver_hash_bits),
                 pondering: None,
@@ -1011,7 +1011,7 @@ impl Bot {
             if slot.hash == hash || slot.worker.busy {
                 continue;
             }
-            match EngineWorker::spawn_with(self.assets.clone(), cfg.clone(), false) {
+            match EngineWorker::spawn_with(self.assets.clone(), cfg.clone(), false, || {}) {
                 Ok(w) => {
                     slot.worker = w;
                     slot.sent = None;
@@ -2145,8 +2145,13 @@ impl Bot {
             Some(k) => k,
             None => {
                 let hash = self.ctl.lock().unwrap().hash;
-                let w = EngineWorker::spawn_with(self.assets.clone(), self.tables_of(hash), false)
-                    .ok()?;
+                let w = EngineWorker::spawn_with(
+                    self.assets.clone(),
+                    self.tables_of(hash),
+                    false,
+                    || {},
+                )
+                .ok()?;
                 self.slots.push(Slot {
                     worker: w,
                     sent: None,

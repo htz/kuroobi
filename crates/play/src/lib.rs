@@ -94,9 +94,14 @@ pub struct Done(pub Box<kuroobi::engine::MoveEval>, pub Report);
 impl EngineWorker {
     /// Starts the engine thread with `cfg` as given (resources and table sizes already resolved).
     /// `fixed_level` plays every move at the configured depth instead of by the clock.
-    pub fn spawn(cfg: EngineConfig, fixed_level: bool) -> Result<EngineWorker, String> {
+    /// `on_done` runs on that thread after each move it sends back.
+    pub fn spawn(
+        cfg: EngineConfig,
+        fixed_level: bool,
+        on_done: impl Fn() + Send + 'static,
+    ) -> Result<EngineWorker, String> {
         let assets = EngineAssets::shared(&cfg)?;
-        EngineWorker::spawn_with(assets, cfg, fixed_level)
+        EngineWorker::spawn_with(assets, cfg, fixed_level, on_done)
     }
 
     /// As [`EngineWorker::spawn`], on weights already loaded: many workers share one copy, and
@@ -105,6 +110,7 @@ impl EngineWorker {
         assets: EngineAssets,
         cfg: EngineConfig,
         fixed_level: bool,
+        on_done: impl Fn() + Send + 'static,
     ) -> Result<EngineWorker, String> {
         let mut threads = cfg.threads;
         let engine = Engine::with_assets(assets, cfg)?;
@@ -157,6 +163,7 @@ impl EngineWorker {
                         if dtx.send(Done(Box::new(mv), r)).is_err() {
                             return;
                         }
+                        on_done();
                     }
                     Job::Ponder { board, span } => {
                         // A job behind it (our move, or a newer ponder) means this one is stale:

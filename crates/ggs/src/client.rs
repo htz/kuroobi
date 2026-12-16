@@ -2,7 +2,6 @@
 
 use crate::formula;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -15,6 +14,7 @@ use kuroobi::engine::{Engine, EngineConfig};
 use kuroobi::{Board, Position};
 
 use crate::env::{append_line, now_secs, resources};
+use crate::net::{Link, Waker};
 pub use crate::valid_log_channel;
 use crate::Host;
 use crate::{
@@ -819,6 +819,8 @@ struct Ctx {
     local_stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
     pending_watch: HashMap<String, Instant>,
     workers: Vec<EngineWorker>,
+    /// Wakes the session when a worker has its move.
+    waker: Waker,
     /// A login asked for while a session was up; the session ends and this one starts.
     reconnect: Option<(String, String, String)>,
     /// Request ids we cancelled ourselves, so their removal is not taken as a refusal.
@@ -852,7 +854,7 @@ impl Ctx {
             return Some(i);
         }
         if self.workers.len() < MAX_WORKERS {
-            match spawn_worker(self.engine_cfg.clone()) {
+            match spawn_worker(self.engine_cfg.clone(), &self.waker) {
                 Ok(mut w) => {
                     w.mid = Some(mid.to_string());
                     self.workers.push(w);
@@ -882,7 +884,7 @@ impl Ctx {
             self.log("info", &format!("engine init failed: {e}"));
         }
         while self.workers.len() < MAX_WORKERS {
-            match spawn_worker(self.engine_cfg.clone()) {
+            match spawn_worker(self.engine_cfg.clone(), &self.waker) {
                 Ok(w) => self.workers.push(w),
                 Err(e) => {
                     self.log("info", &format!("cannot spawn search worker: {e}"));
@@ -1088,6 +1090,7 @@ fn new_ctx(
         pending_watch: HashMap::new(),
         reconnect: None,
         workers: Vec::new(),
+        waker: Waker::default(),
         cancelled: std::collections::HashSet::new(),
         ask_refusals: 0,
         ask_matched: false,
@@ -1231,18 +1234,15 @@ fn wait_redial(ctx: &mut Ctx, rx: &Receiver<Cmd>) -> bool {
     false
 }
 
-fn dial(ctx: &mut Ctx) -> Option<(TcpStream, TcpStream)> {
-    match TcpStream::connect(server()) {
-        Ok(stream) => {
-            stream
-                .set_read_timeout(Some(Duration::from_millis(250)))
-                .ok();
-            if let Err(e) = crate::net::keep_alive(&stream) {
-                ctx.log("info", &format!("TCP keep-alive not set: {e}"));
-            }
-            let writer = stream.try_clone().expect("clone");
-            Some((stream, writer))
+fn dial(ctx: &mut Ctx) -> Option<Link> {
+    let link = TcpStream::connect(server()).and_then(|stream| {
+        if let Err(e) = crate::net::keep_alive(&stream) {
+            ctx.log("info", &format!("TCP keep-alive not set: {e}"));
         }
+        Link::open(stream, &ctx.waker)
+    });
+    match link {
+        Ok(link) => Some(link),
         Err(e) => {
             ctx.log("info", &format!("connect failed: {e} — retrying in 15s"));
             ctx.emit(true);
@@ -1275,7 +1275,7 @@ fn session(ctx: &mut Ctx, rx: &Receiver<Cmd>, login: &str, pw: &str) {
             s.chat_seen = load_chat_seen(login);
         }
         ctx.emit(true);
-        let Some((mut stream, mut writer)) = dial(ctx) else {
+        let Some(mut link) = dial(ctx) else {
             if wait_redial(ctx, rx) {
                 return;
             }
@@ -1307,7 +1307,7 @@ fn session(ctx: &mut Ctx, rx: &Receiver<Cmd>, login: &str, pw: &str) {
                     &mut w.matches,
                     &mut w.pending,
                     &mut w.next_ask_at,
-                    |c| write_line(&mut writer, &c),
+                    |c| link.send_line(&c),
                 ) {
                     w.want_quit = true;
                 }
@@ -1316,7 +1316,7 @@ fn session(ctx: &mut Ctx, rx: &Receiver<Cmd>, login: &str, pw: &str) {
                 return;
             }
 
-            read_wire(&mut stream, &mut w);
+            read_wire(&mut link, &mut w);
             if w.lost {
                 if on_lost(ctx, &mut login_fails, w.logged_in) {
                     return;
@@ -1324,7 +1324,7 @@ fn session(ctx: &mut Ctx, rx: &Receiver<Cmd>, login: &str, pw: &str) {
                 break;
             }
             if !w.logged_in {
-                login_step(ctx, &mut w, login, &pw, |c| write_line(&mut writer, &c));
+                login_step(ctx, &mut w, login, &pw, |c| link.send_line(&c));
                 if w.login_warned {
                     return;
                 }
@@ -1332,27 +1332,19 @@ fn session(ctx: &mut Ctx, rx: &Receiver<Cmd>, login: &str, pw: &str) {
             }
             while let Some(ln) = w.lines.pop_front() {
                 dispatch_line(ctx, &mut w, &ln, login, &pw, &mut cred_saved, |c| {
-                    write_line(&mut writer, &c)
+                    link.send_line(&c)
                 });
             }
-            standby_tick(ctx, &mut w, |c| write_line(&mut writer, &c));
-            service(ctx, &mut w, |c| write_line(&mut writer, &c));
+            standby_tick(ctx, &mut w, |c| link.send_line(&c));
+            service(ctx, &mut w, |c| link.send_line(&c));
             ctx.emit(false);
         }
     }
 }
 
-fn read_wire(stream: &mut TcpStream, w: &mut Wire) {
-    let mut chunk = [0u8; 8192];
-    match stream.read(&mut chunk) {
-        Ok(0) => w.lost = true,
-        Ok(n) => w.raw.extend_from_slice(&chunk[..n]),
-        Err(e)
-            if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.kind() == std::io::ErrorKind::TimedOut => {}
-        Err(_) => w.lost = true,
-    }
-    if w.lost {
+fn read_wire(link: &mut Link, w: &mut Wire) {
+    if !link.read(&mut w.raw, Duration::from_millis(250)) {
+        w.lost = true;
         return;
     }
     while let Some(nl) = w.raw.iter().position(|&b| b == b'\n') {
@@ -2499,13 +2491,7 @@ fn passw_outcome(waiting: bool, ln: &str) -> Option<bool> {
     }
 }
 
-fn write_line(writer: &mut TcpStream, cmd: &str) {
-    let _ = writer
-        .write_all(cmd.as_bytes())
-        .and_then(|_| writer.write_all(b"\n"));
-}
-
-fn spawn_worker(cfg: EngineConfig) -> Result<EngineWorker, String> {
+fn spawn_worker(cfg: EngineConfig, waker: &Waker) -> Result<EngineWorker, String> {
     let cfg = if opts().engine.is_some() {
         cfg
     } else {
@@ -2515,7 +2501,8 @@ fn spawn_worker(cfg: EngineConfig) -> Result<EngineWorker, String> {
         cfg.solver_hash_bits = res.hash_end_bits();
         cfg
     };
-    EngineWorker::spawn(cfg, opts().fixed_level)
+    let waker = waker.clone();
+    EngineWorker::spawn(cfg, opts().fixed_level, move || waker.wake())
 }
 
 /// The thread count resolved and the files the resource settings point at.
@@ -3222,7 +3209,7 @@ fn collect_workers(ctx: &mut Ctx, matches: &mut HashMap<String, MatchState>) -> 
             continue;
         }
         let cfg = ctx.engine_cfg.clone();
-        match spawn_worker(cfg) {
+        match spawn_worker(cfg, &ctx.waker) {
             Ok(w) => {
                 ctx.workers[i] = w;
                 ctx.log(

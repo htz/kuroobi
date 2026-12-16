@@ -246,13 +246,7 @@ fn save(bots: &[Saved]) {
     let _ = std::fs::create_dir_all(dir());
     let path = store_path();
     if let Ok(text) = serde_json::to_string_pretty(bots) {
-        if std::fs::write(&path, text).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            }
-        }
+        let _ = kuroobi::resources::write_whole(&path, &text, true);
     }
 }
 

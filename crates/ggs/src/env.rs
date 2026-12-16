@@ -119,7 +119,7 @@ pub fn trim_learn_log(path: &std::path::Path) {
         return;
     }
     let keep = lines[lines.len() - LEARN_LOG_MAX..].join("\n");
-    let _ = std::fs::write(path, keep + "\n");
+    let _ = kuroobi::resources::write_whole(path, &(keep + "\n"), false);
 }
 
 pub fn read_credentials() -> Option<(String, String)> {

@@ -54,7 +54,8 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, format!("enabled={on}\n")).map_err(|e| e.to_string())?;
+    kuroobi::resources::write_whole(&path, &format!("enabled={on}\n"), false)
+        .map_err(|e| e.to_string())?;
     if FORCED_OFF.load(Relaxed) {
         return Ok(());
     }

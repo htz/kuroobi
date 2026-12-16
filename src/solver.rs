@@ -422,6 +422,16 @@ const SPLIT_SLOTS: usize = 32;
 /// How long a waiting owner sleeps between looks for a split under its own; 50 and 500 us measured the same.
 const OWNER_POLL: std::time::Duration = std::time::Duration::from_micros(200);
 
+#[inline(never)]
+fn owner_pause() {
+    // Windows rounds so short a park up to 16 ms; looking on instead solved FFO40-59 2% faster on 16 threads.
+    if cfg!(windows) {
+        std::thread::yield_now();
+    } else {
+        std::thread::park_timeout(OWNER_POLL);
+    }
+}
+
 struct EndPool {
     /// Guards the sleep: workers wait under it, and whoever publishes a split takes it before waking them.
     /// Counts the splits published, so a worker that looked before the latest one does not sleep through it.
@@ -1822,7 +1832,7 @@ impl Worker<'_> {
         }
         while sp.active.load(Ordering::Acquire) != 0 {
             if !pool.help_under(&group) {
-                std::thread::park_timeout(OWNER_POLL);
+                owner_pause();
             }
         }
 

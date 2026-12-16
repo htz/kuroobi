@@ -87,6 +87,34 @@ fn plain(p: PathBuf) -> PathBuf {
     p
 }
 
+/// Replaces `path` with `text` in one step, so a crash while saving leaves the old file whole.
+/// `private`: only the user may read it (elsewhere than on Windows, whose user folders are private already).
+pub fn write_whole(path: &Path, text: &str, private: bool) -> std::io::Result<()> {
+    // A linked settings file stays a link.
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".tmp");
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let saved = open
+        .open(&tmp)
+        .and_then(|mut f| {
+            std::io::Write::write_all(&mut f, text.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    saved
+}
+
 fn hash_bits(configured: Option<u32>, default: u32) -> u32 {
     configured
         .filter(|b| (HASH_BITS_MIN..=HASH_BITS_MAX).contains(b))
@@ -153,7 +181,7 @@ impl Resources {
         if let Some(n) = self.hash_end {
             out.push_str(&format!("hash_end={n}\n"));
         }
-        std::fs::write(path, out).map_err(|e| e.to_string())
+        write_whole(path, &out, false).map_err(|e| e.to_string())
     }
 
     pub fn hash_mid_bits(&self) -> u32 {
@@ -224,6 +252,19 @@ fn nnue_header(p: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_replaces_the_file_whole_and_leaves_nothing_beside_it() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.conf");
+        write_whole(&path, "a much longer first text", false).unwrap();
+        write_whole(&path, "second", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, 1);
+    }
 
     #[test]
     fn falls_back_to_the_directory() {

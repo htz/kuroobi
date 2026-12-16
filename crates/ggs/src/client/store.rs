@@ -1,6 +1,7 @@
 //! The client's files: saved accounts and servers, settings, chat, the wire log and the session lock.
 
 use super::*;
+use kuroobi::resources::write_whole;
 
 const DEFAULT_SERVER: &str = "skatgame.net:5000";
 pub(super) static SERVER: Mutex<String> = Mutex::new(String::new());
@@ -155,14 +156,7 @@ fn write_store(s: &AccountStore) {
     let Ok(text) = serde_json::to_string_pretty(s) else {
         return;
     };
-    let p = store_path();
-    if std::fs::write(&p, text).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
-        }
-    }
+    let _ = write_whole(&store_path(), &text, true);
 }
 
 /// One-time pickup of the login the keychain or `.ggs_credentials` held before the store existed.
@@ -447,7 +441,7 @@ pub(super) fn save_settings(ctx: &Ctx) {
     };
     drop(s);
     if let Ok(text) = serde_json::to_string_pretty(&v) {
-        let _ = std::fs::write(settings_path(), text);
+        let _ = write_whole(&settings_path(), &text, false);
     }
 }
 
@@ -504,7 +498,7 @@ pub(super) fn save_chat_seen(login: &str, at: u64) {
     }
     let path = chat_seen_path(login);
     if at > read_chat_seen(&path).unwrap_or(0) {
-        let _ = std::fs::write(&path, at.to_string());
+        let _ = write_whole(&path, &at.to_string(), false);
     }
 }
 
@@ -527,9 +521,7 @@ pub(super) fn append_chat(login: &str, m: &ChatMsg) {
                 .filter_map(|m| serde_json::to_string(m).ok())
                 .map(|l| l + "\n")
                 .collect();
-            let tmp = path.with_extension("jsonl.tmp");
-            if std::fs::write(&tmp, &body).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
+            if write_whole(&path, &body, false).is_ok() {
                 CHAT_TRIMMED_LEN.store(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
         }
@@ -551,23 +543,37 @@ fn other_session_pid(path: &std::path::Path) -> Option<i32> {
         .trim()
         .parse::<i32>()
         .ok()?;
-    (pid != std::process::id() as i32 && alive(pid)).then_some(pid)
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    (pid != std::process::id() as i32 && alive(pid, written)).then_some(pid)
 }
 
 #[cfg(unix)]
-fn alive(pid: i32) -> bool {
+fn alive(pid: i32, _written: std::time::SystemTime) -> bool {
     (unsafe { libc::kill(pid, 0) }) == 0 && !is_zombie(pid)
 }
 
+/// Windows soon gives a dead process's number to another, so one started after the lock was `written` is not its owner.
 #[cfg(windows)]
-fn alive(pid: i32) -> bool {
+fn alive(pid: i32, written: std::time::SystemTime) -> bool {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetProcessTimes(
+            process: *mut c_void,
+            created: *mut u64,
+            exited: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
     }
+    /// From 1601, where FILETIME starts, to 1970.
+    const EPOCH_SECS: u64 = 11_644_473_600;
+    let written = written
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() + EPOCH_SECS);
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const STILL_ACTIVE: u32 = 259;
     // SAFETY: the handle is checked before use and closed once.
@@ -578,8 +584,11 @@ fn alive(pid: i32) -> bool {
         }
         let mut code = 0;
         let running = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE;
+        let (mut created, mut other) = (0u64, [0u64; 3]);
+        let [exited, kernel, user] = &mut other;
+        let timed = GetProcessTimes(h, &mut created, exited, kernel, user) != 0;
         CloseHandle(h);
-        running
+        running && !(timed && created / 10_000_000 > written)
     }
 }
 
@@ -653,6 +662,18 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = child.wait();
         assert_eq!((zombie, own), (None, None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_started_after_the_lock_does_not_hold_it() {
+        let me = std::process::id() as i32;
+        let now = std::time::SystemTime::now();
+        assert!(alive(me, now));
+        assert!(!alive(
+            me,
+            now - std::time::Duration::from_secs(86_400 * 365)
+        ));
     }
 
     #[test]
