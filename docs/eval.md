@@ -156,7 +156,7 @@ one of three ten-ply buckets:
 
 - Rows are **i8**, and the 32 sums fit i16; weights, biases and the rest
   are i16 and i32, so a read is one gather of 32 rows, one square and one
-  dot product. NEON, AVX2 and scalar code give the same bits, which
+  dot product. NEON, AVX2, AVX-512 and scalar code give the same bits, which
   `the_vector_sum_matches_the_scalar_one` holds
 - The value is the side to move's final disc difference in 1/256 disc
 - A file carries its shape, and a mismatch fails the load. A mobility

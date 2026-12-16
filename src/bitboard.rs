@@ -83,8 +83,34 @@ unsafe fn mobility_neon(player_bb: u64, opponent_bb: u64) -> u64 {
     moves
 }
 
+/// All eight directions in the lanes of one register. A shift is a rotation here: what wraps lands on an edge the masks exclude.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+#[inline]
+unsafe fn mobility_avx512(player_bb: u64, opponent_bb: u64) -> u64 {
+    use core::arch::x86_64::*;
+    let sh = _mm512_set_epi64(55, 57, 56, 63, 9, 7, 8, 1);
+    let sh2 = _mm512_set_epi64(46, 50, 48, 62, 18, 14, 16, 2);
+    let (r, f, d) = (MASK_RANK as i64, MASK_FILE as i64, MASK_DIAG as i64);
+    let mo = _mm512_and_si512(
+        _mm512_set1_epi64(opponent_bb as i64),
+        _mm512_set_epi64(d, d, f, r, d, d, f, r),
+    );
+    let pp = _mm512_set1_epi64(player_bb as i64);
+    let pairs = _mm512_and_si512(mo, _mm512_rolv_epi64(mo, sh));
+    let mut u = _mm512_and_si512(mo, _mm512_rolv_epi64(pp, sh));
+    // u | (mask & shifted)
+    u = _mm512_ternarylogic_epi64::<0xF8>(u, mo, _mm512_rolv_epi64(u, sh));
+    u = _mm512_ternarylogic_epi64::<0xF8>(u, pairs, _mm512_rolv_epi64(u, sh2));
+    u = _mm512_ternarylogic_epi64::<0xF8>(u, pairs, _mm512_rolv_epi64(u, sh2));
+    _mm512_reduce_or_epi64(_mm512_rolv_epi64(u, sh)) as u64
+}
+
 /// The four directions (1, 8, 7, 9) in the four lanes of one register.
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[cfg(all(
+    target_arch = "x86_64",
+    target_feature = "avx2",
+    not(target_feature = "avx512f")
+))]
 #[inline]
 unsafe fn mobility_avx2(player_bb: u64, opponent_bb: u64) -> u64 {
     use core::arch::x86_64::*;
@@ -131,7 +157,15 @@ pub fn mobility(player_bb: u64, opponent_bb: u64, empty_bb: u64) -> u64 {
             return mobility_neon(player_bb, opponent_bb) & empty_bb;
         }
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+    unsafe {
+        return mobility_avx512(player_bb, opponent_bb) & empty_bb;
+    }
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(target_feature = "avx512f")
+    ))]
     unsafe {
         return mobility_avx2(player_bb, opponent_bb) & empty_bb;
     }
@@ -493,6 +527,11 @@ const _: () = {
     }
 };
 
+#[cfg(not(all(
+    target_arch = "x86_64",
+    target_feature = "bmi2",
+    target_feature = "avx512f"
+)))]
 const GATHER_MUL_8: u64 = 0x0102_0408_1020_4080;
 
 #[inline]
@@ -501,6 +540,18 @@ pub fn count_last_flips(player: u64, sq: u8) -> (u32, u32) {
 
     let i0 = (player >> (s & 0x38)) as u8;
     let c0 = pair_class(s & 7, 8);
+    // Zen 2 and older run `pext` in microcode; every CPU with AVX-512 has it in hardware.
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "bmi2",
+        target_feature = "avx512f"
+    ))]
+    let i1 = unsafe { core::arch::x86_64::_pext_u64(player, MUL_BYTES << (s & 7)) } as u8;
+    #[cfg(not(all(
+        target_arch = "x86_64",
+        target_feature = "bmi2",
+        target_feature = "avx512f"
+    )))]
     let i1 = (((player >> (s & 7)) & MUL_BYTES).wrapping_mul(GATHER_MUL_8) >> 56) as u8;
     let c1 = pair_class(s >> 3, 8);
 
@@ -526,8 +577,8 @@ pub fn count_last_flips(player: u64, sq: u8) -> (u32, u32) {
 #[derive(Clone, Copy)]
 struct MaskLr([u64; 8]);
 
-/// Per square: two rays as they are (`a`) and the other two inverted (`b`), a carry running up both; `r` is the bit-reversed board.
-/// aarch64 keeps `[a, !b, ra, !rb]` in pairs, x86_64 `[a, ra, !b, !rb]` in fours.
+/// Per square, for aarch64: two rays as they are (`a`) and the other two inverted (`b`), a carry running up both; `r` is the
+/// bit-reversed board, kept as `[a, !b, ra, !rb]` in pairs. For x86_64: the four rays up, then the four down, none reversed.
 #[cfg(target_arch = "aarch64")]
 static MASK_LR: [MaskLr; 65] = {
     let mut out = [MaskLr([0u64; 8]); 65];
@@ -553,22 +604,17 @@ static MASK_LR: [MaskLr; 65] = {
     let mut out = [MaskLr([0u64; 8]); 65];
     let mut sq = 0usize;
     while sq < 65 {
-        out[sq].0 = [
-            RAY_UP[sq][0],
-            RAY_UP[sq][1],
-            RAY_DOWN_REV[sq][0],
-            RAY_DOWN_REV[sq][1],
-            !RAY_UP[sq][2],
-            !RAY_UP[sq][3],
-            !RAY_DOWN_REV[sq][2],
-            !RAY_DOWN_REV[sq][3],
-        ];
+        let mut j = 0usize;
+        while j < 4 {
+            out[sq].0[j] = RAY_UP[sq][j];
+            out[sq].0[j + 4] = RAY_DOWN_REV[sq][j].reverse_bits();
+            j += 1;
+        }
         sq += 1;
     }
     out
 };
 
-/// [`BoardCtx`] in four lanes: the board in the first two, the bit-reversed board in the last two.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[derive(Clone, Copy)]
 struct BoardCtx {
@@ -581,10 +627,9 @@ impl BoardCtx {
     #[inline]
     unsafe fn new(player_bb: u64, opponent_bb: u64) -> Self {
         use core::arch::x86_64::*;
-        let (p, o) = (player_bb as i64, opponent_bb as i64);
         Self {
-            pp: _mm256_set_epi64x(p.reverse_bits(), p.reverse_bits(), p, p),
-            oo: _mm256_set_epi64x(o.reverse_bits(), o.reverse_bits(), o, o),
+            pp: _mm256_set1_epi64x(player_bb as i64),
+            oo: _mm256_set1_epi64x(opponent_bb as i64),
         }
     }
 
@@ -592,30 +637,58 @@ impl BoardCtx {
     unsafe fn flip1(&self, sq: usize) -> u64 {
         use core::arch::x86_64::*;
         let m = MASK_LR.get_unchecked(sq).0.as_ptr() as *const __m256i;
-        let (mask_a, cmask_b) = (_mm256_load_si256(m), _mm256_load_si256(m.add(1)));
+        let (up, down) = (_mm256_load_si256(m), _mm256_load_si256(m.add(1)));
         let zero = _mm256_setzero_si256();
-        let one = _mm256_set1_epi64x(1);
-        // `x - 1`, but 0 stays 0: no 64-bit saturating subtract here.
-        let dec =
-            |x: __m256i| _mm256_andnot_si256(_mm256_cmpeq_epi64(x, zero), _mm256_sub_epi64(x, one));
+        let gap_up = _mm256_andnot_si256(self.oo, up);
+        let gap_down = _mm256_andnot_si256(self.oo, down);
+        // The first square of each ray the opponent does not hold, kept where it is the player's.
+        let first_up = _mm256_and_si256(gap_up, _mm256_sub_epi64(zero, gap_up));
+        let end_up = _mm256_and_si256(first_up, self.pp);
 
-        let carry_a = _mm256_sub_epi64(zero, _mm256_andnot_si256(self.oo, mask_a));
-        let w_a = dec(_mm256_and_si256(carry_a, _mm256_and_si256(mask_a, self.pp)));
-        let carry_b = _mm256_add_epi64(_mm256_or_si256(self.oo, cmask_b), one);
-        let w_b = dec(_mm256_and_si256(
-            carry_b,
-            _mm256_andnot_si256(cmask_b, self.pp),
-        ));
-
-        let merged = _mm256_or_si256(
-            _mm256_and_si256(cmask_b, _mm256_and_si256(mask_a, w_a)),
-            _mm256_andnot_si256(cmask_b, w_b),
+        #[cfg(all(
+            target_feature = "avx512f",
+            target_feature = "avx512vl",
+            target_feature = "avx512cd"
+        ))]
+        let flips = {
+            let below = _mm256_sub_epi64(end_up, _mm256_min_epu64(end_up, _mm256_set1_epi64x(1)));
+            let top = _mm256_set1_epi64x(i64::MIN);
+            let first_down = _mm256_srlv_epi64(top, _mm256_lzcnt_epi64(gap_down));
+            let end_down = _mm256_and_si256(first_down, self.pp);
+            let above = _mm256_sub_epi64(zero, _mm256_add_epi64(end_down, end_down));
+            // (below & up) | (above & down)
+            _mm256_ternarylogic_epi64::<0xF8>(_mm256_and_si256(below, up), above, down)
+        };
+        #[cfg(not(all(
+            target_feature = "avx512f",
+            target_feature = "avx512vl",
+            target_feature = "avx512cd"
+        )))]
+        let flips = {
+            // `x - 1`, but 0 stays 0.
+            let below = _mm256_andnot_si256(
+                _mm256_cmpeq_epi64(end_up, zero),
+                _mm256_add_epi64(end_up, _mm256_set1_epi64x(-1)),
+            );
+            let sh = _mm256_set_epi64x(7, 9, 8, 1);
+            let sh2 = _mm256_add_epi64(sh, sh);
+            let sh4 = _mm256_add_epi64(sh2, sh2);
+            let mut s = _mm256_or_si256(gap_down, _mm256_srlv_epi64(gap_down, sh));
+            s = _mm256_or_si256(s, _mm256_srlv_epi64(s, sh2));
+            s = _mm256_or_si256(s, _mm256_srlv_epi64(s, sh4));
+            // The highest gap is the player's when its gaps outweigh the empty ones; no down ray reaches the sign bit.
+            let mine = _mm256_and_si256(gap_down, self.pp);
+            let held = _mm256_cmpgt_epi64(mine, _mm256_andnot_si256(self.pp, gap_down));
+            _mm256_or_si256(
+                _mm256_and_si256(below, up),
+                _mm256_and_si256(_mm256_andnot_si256(s, down), held),
+            )
+        };
+        let x = _mm_or_si128(
+            _mm256_castsi256_si128(flips),
+            _mm256_extracti128_si256::<1>(flips),
         );
-        let lo = _mm256_castsi256_si128(merged);
-        let hi = _mm256_extracti128_si256::<1>(merged);
-        let up = (_mm_cvtsi128_si64(lo) as u64).wrapping_add(_mm_extract_epi64::<1>(lo) as u64);
-        let down = (_mm_cvtsi128_si64(hi) as u64).wrapping_add(_mm_extract_epi64::<1>(hi) as u64);
-        up | down.reverse_bits()
+        _mm_cvtsi128_si64(_mm_or_si128(x, _mm_unpackhi_epi64(x, x))) as u64
     }
 }
 

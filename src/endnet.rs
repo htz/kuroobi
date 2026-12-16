@@ -333,7 +333,13 @@ impl EndNet {
         let base = ply / BUCKET_PLIES;
         #[cfg(target_arch = "aarch64")]
         let sum = unsafe { self.sum_neon(lanes, base, ply) };
-        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx512bw"))]
+        let sum = unsafe { self.sum_avx512(lanes, base, ply) };
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "avx2",
+            not(target_feature = "avx512bw")
+        ))]
         let sum = unsafe { self.sum_avx2(lanes, base, ply) };
         #[cfg(not(any(
             target_arch = "aarch64",
@@ -417,7 +423,41 @@ impl EndNet {
         vaddvq_s32(vaddq_s32(s0, s1))
     }
 
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx512bw"))]
+    #[inline(always)]
+    unsafe fn sum_avx512(&self, lanes: &[u16], bucket: usize, ply: usize) -> i32 {
+        use core::arch::x86_64::*;
+        const R: usize = WIDTH / 32;
+        let table = self.table.as_ptr();
+        let bias = self.bias.as_ptr().add(bucket * WIDTH);
+        let mut acc = [_mm512_setzero_si512(); R];
+        for (i, a) in acc.iter_mut().enumerate() {
+            *a = _mm512_loadu_si512(bias.add(32 * i) as *const __m512i);
+        }
+        for lane in 0..MASKS {
+            let r = table.add(self.row(bucket, lane, *lanes.get_unchecked(lane)));
+            for (i, a) in acc.iter_mut().enumerate() {
+                let x = _mm256_loadu_si256(r.add(32 * i) as *const __m256i);
+                *a = _mm512_add_epi16(*a, _mm512_cvtepi8_epi16(x));
+            }
+        }
+        let out = self.out.as_ptr().add(ply * WIDTH);
+        let (zero, top) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
+        let mut sum = _mm512_setzero_si512();
+        for (i, a) in acc.iter().enumerate() {
+            let c = _mm512_min_epi16(_mm512_max_epi16(*a, zero), top);
+            let sq = _mm512_srli_epi16::<2>(_mm512_mullo_epi16(c, c));
+            let w = _mm512_loadu_si512(out.add(32 * i) as *const __m512i);
+            sum = _mm512_add_epi32(sum, _mm512_madd_epi16(sq, w));
+        }
+        _mm512_reduce_add_epi32(sum)
+    }
+
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(target_feature = "avx512bw")
+    ))]
     #[inline(always)]
     unsafe fn sum_avx2(&self, lanes: &[u16], bucket: usize, ply: usize) -> i32 {
         use core::arch::x86_64::*;

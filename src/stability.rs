@@ -16,19 +16,9 @@ const D7_R1: u64 = 0xFF01_0101_0101_0101;
 const D7_R2: u64 = 0xFFFF_0303_0303_0303;
 const D7_R4: u64 = 0xFFFF_FFFF_0F0F_0F0F;
 
-#[inline]
-fn full_lines(occ: u64) -> (u64, u64, u64, u64) {
-    let mut h = occ;
-    h &= h.rotate_right(8);
-    h &= h.rotate_right(16);
-    h &= h.rotate_left(32);
-    let full_h = h;
-
-    let mut v = occ & (occ >> 4) & 0x0F0F_0F0F_0F0F_0F0F;
-    v &= v >> 2;
-    v &= v >> 1;
-    let full_v = (v & RANK0) * 0xFF;
-
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx512vl")))]
+#[inline(always)]
+fn full_diagonals(occ: u64) -> (u64, u64) {
     let mut fwd = occ;
     fwd &= D9_R1 | (fwd >> 9);
     fwd &= D9_R2 | (fwd >> 18);
@@ -49,6 +39,47 @@ fn full_lines(occ: u64) -> (u64, u64, u64, u64) {
     back &= D7_L4 | (back << 28);
     let full_d7 = fwd & back;
 
+    (full_d9, full_d7)
+}
+
+/// Both diagonals side by side. Compiled for plain AVX2 this is slower than the scalar form.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512vl"))]
+#[inline(always)]
+fn full_diagonals(occ: u64) -> (u64, u64) {
+    use core::arch::x86_64::*;
+    unsafe {
+        let two = |d9: u64, d7: u64| _mm_set_epi64x(d7 as i64, d9 as i64);
+        let o = _mm_set1_epi64x(occ as i64);
+        let down = |x, by, edge| _mm_and_si128(x, _mm_or_si128(edge, _mm_srlv_epi64(x, by)));
+        let up = |x, by, edge| _mm_and_si128(x, _mm_or_si128(edge, _mm_sllv_epi64(x, by)));
+        let mut fwd = down(o, two(9, 7), two(D9_R1, D7_R1));
+        fwd = down(fwd, two(18, 14), two(D9_R2, D7_R2));
+        fwd = down(fwd, two(36, 28), two(D9_R4, D7_R4));
+        let mut back = up(o, two(9, 7), two(D9_L1, D7_L1));
+        back = up(back, two(18, 14), two(D9_L2, D7_L2));
+        back = up(back, two(36, 28), two(D9_L4, D7_L4));
+        let full = _mm_and_si128(fwd, back);
+        (
+            _mm_cvtsi128_si64(full) as u64,
+            _mm_extract_epi64::<1>(full) as u64,
+        )
+    }
+}
+
+#[inline]
+fn full_lines(occ: u64) -> (u64, u64, u64, u64) {
+    let mut h = occ;
+    h &= h.rotate_right(8);
+    h &= h.rotate_right(16);
+    h &= h.rotate_left(32);
+    let full_h = h;
+
+    let mut v = occ & (occ >> 4) & 0x0F0F_0F0F_0F0F_0F0F;
+    v &= v >> 2;
+    v &= v >> 1;
+    let full_v = (v & RANK0) * 0xFF;
+
+    let (full_d9, full_d7) = full_diagonals(occ);
     (full_h, full_v, full_d9, full_d7)
 }
 

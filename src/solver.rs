@@ -689,7 +689,16 @@ fn parity_of(occupied: u64) -> u8 {
 
 #[inline]
 fn quadrant_id(sq: u8) -> u8 {
-    1u8 << (((sq >> 5) & 1) | (((sq >> 2) & 1) << 1))
+    const ID: [u8; 64] = {
+        let mut t = [0u8; 64];
+        let mut sq = 0;
+        while sq < 64 {
+            t[sq] = 1 << (((sq >> 5) & 1) | (((sq >> 2) & 1) << 1));
+            sq += 1;
+        }
+        t
+    };
+    ID[(sq & 63) as usize]
 }
 
 const QUADRANT_MASKS: [(u8, u64); 4] = [

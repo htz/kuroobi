@@ -41,8 +41,11 @@ holds one's own disc, every ray square below it flips. The scan has no
 branches and no loop over run length.
 
 On arm64 the scan runs two rays per NEON register, and on x86-64 built
-with AVX2 four per register, from one setup of the board (`BoardCtx`);
-elsewhere `flippable_scalar` scans one ray at a time. `FlipCtx` and
+with AVX2 four per register, from one setup of the board (`BoardCtx`).
+x86-64 has no bit-reversal instruction, so its four downward rays stay
+as they are: AVX-512 finds the highest square that is not an opponent
+disc by counting leading zeros, and AVX2 by smearing those squares down
+the ray in three shifts. Elsewhere `flippable_scalar` scans one ray at a time. `FlipCtx` and
 `flippable2` / `flippable3` / `flippable4` compute the flips of several
 squares from that one setup, which the solver uses. Tests hold the vector
 and scalar paths to a naive square-by-square walk.
@@ -62,7 +65,8 @@ The step sequence 1→1→2→2 covers reversi's maximum run length of 6, and
 sequential shifts. The scalar path, `some_mobility`, handles both signs
 of a direction in one function as **unrolled straight-line code**; on
 arm64 `mobility` is a NEON kernel doing the same for both diagonals at
-once, and on x86-64 built with AVX2 one doing all four axes at once.
+once, and on x86-64 built with AVX2 one doing all four axes at once
+(with AVX-512, all eight directions).
 ORing the four axes and ANDing with the empty squares yields the legal
 move bitboard, and the mobility count is a single popcount.
 
