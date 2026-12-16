@@ -1,12 +1,13 @@
-//! Drives a running KUROOBI GUI through its control socket: from the shell, or as an MCP server
+//! Drives a running KUROOBI GUI through its control socket (a named pipe on Windows): from the shell, or as an MCP server
 //! on stdio. Both share one tool list.
 //!
 //!   kuroobi-mcp [--instance main|test] <tool> [key=value ...]
 //!   kuroobi-mcp --mcp
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -16,17 +17,28 @@ fn repo() -> PathBuf {
     let p = std::env::var_os("KUROOBI_REPO")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")));
-    std::fs::canonicalize(&p).unwrap_or(p)
+    kuroobi::resources::real_path(&p).unwrap_or(p)
 }
 
-/// `main` is the real app launched from `crates/gui/`; `test` is a folder whose `ggs_games` holds only
+/// The folder this program shares with an installed GUI, outside any checkout: Windows shortcuts launch the GUI there.
+fn installed() -> Option<PathBuf> {
+    let exe = kuroobi::resources::real_path(&std::env::current_exe().ok()?).ok()?;
+    let dir = exe.parent()?;
+    (cfg!(windows) && !dir.starts_with(repo()) && gui_in(dir).exists()).then(|| dir.to_path_buf())
+}
+
+fn gui_in(dir: &Path) -> PathBuf {
+    dir.join(format!("kuroobi-gui{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// `main` is the installed app, or the real app launched from `crates/gui/`; `test` is a folder whose `ggs_games` holds only
 /// local-server accounts.
 fn launch_dir(instance: &str) -> PathBuf {
     match instance {
         "test" => std::env::var_os("KUROOBI_TEST_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| repo().join("tmp/guitest")),
-        _ => repo().join("crates/gui"),
+        _ => installed().unwrap_or_else(|| repo().join("crates/gui")),
     }
 }
 
@@ -36,7 +48,11 @@ fn socket(instance: &str) -> PathBuf {
     }
     match instance {
         "test" => launch_dir("test").join("ggs_games/.control.sock"),
-        _ => repo().join("ggs_games/.control.sock"),
+        _ => match installed() {
+            Some(dir) if dir.join("ggs_games").is_dir() => dir.join("ggs_games/.control.sock"),
+            Some(dir) => dir.join(".control.sock"),
+            None => repo().join("ggs_games/.control.sock"),
+        },
     }
 }
 
@@ -188,20 +204,78 @@ fn tools() -> Vec<Tool> {
     t
 }
 
+/// Longer than the GUI itself waits for `req` (`via_screens`), so its own answer arrives.
+fn reply_timeout(req: &Value) -> Duration {
+    match req["command"].as_str() {
+        Some("think" | "eval_at") => Duration::from_secs(610),
+        _ => Duration::from_secs(35),
+    }
+}
+
+/// Sends one line and reads the reply's; `None` when nothing listens at `path`.
+#[cfg(unix)]
+fn exchange(path: &Path, req: &Value) -> Option<Result<String, String>> {
+    let mut s = UnixStream::connect(path).ok()?;
+    let _ = s.set_read_timeout(Some(reply_timeout(req)));
+    let mut line = String::new();
+    let r = writeln!(s, "{req}").and_then(|()| BufReader::new(&s).read_line(&mut line));
+    Some(r.map(|_| line).map_err(|e| e.to_string()))
+}
+
+/// Sends one line and reads the reply's; `None` when nothing listens at `path`.
+#[cfg(windows)]
+fn exchange(path: &Path, req: &Value) -> Option<Result<String, String>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let mut tries = 0;
+    let mut s = loop {
+        // No flags is anonymous: whoever serves the pipe cannot act as this user.
+        let open = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .security_qos_flags(0)
+            .open(path);
+        match open {
+            Ok(s) => break s,
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return None,
+        }
+    };
+    let wait = reply_timeout(req);
+    let req = req.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // A pipe has no read timeout, so the wait is on the thread that reads.
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let r = writeln!(s, "{req}").and_then(|()| BufReader::new(&s).read_line(&mut line));
+        let _ = tx.send(r.map(|_| line).map_err(|e| e.to_string()));
+    });
+    Some(
+        rx.recv_timeout(wait)
+            .unwrap_or_else(|_| Err("the GUI did not answer in time".into())),
+    )
+}
+
+/// What to connect to for the control socket at `path`.
+fn endpoint(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if !path.starts_with(r"\\.\pipe\") {
+        return kuroobi::resources::control_pipe(&path);
+    }
+    path
+}
+
 fn call_socket(instance: &str, req: Value) -> Result<Value, String> {
-    let path = socket(instance);
-    let mut s = UnixStream::connect(&path).map_err(|_| {
-        format!(
+    let path = endpoint(socket(instance));
+    let line = exchange(&path, &req).unwrap_or_else(|| {
+        Err(format!(
             "the {instance} GUI is not running (no control socket at {})",
             path.display()
-        )
+        ))
     })?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
-    writeln!(s, "{req}").map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(&s)
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
     let reply: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     if reply["ok"].as_bool() == Some(true) {
         Ok(reply["result"].clone())
@@ -214,9 +288,8 @@ fn launch(instance: &str) -> Result<Value, String> {
     if let Ok(st) = call_socket(instance, json!({"op": "status"})) {
         return Ok(json!({"already_running": st["pid"]}));
     }
-    let bin = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("kuroobi-gui");
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bin = gui_in(exe.parent().unwrap_or(Path::new(".")));
     if !bin.exists() {
         return Err(format!("{} is not built", bin.display()));
     }
@@ -226,12 +299,14 @@ fn launch(instance: &str) -> Result<Value, String> {
     } else {
         cwd.join("../../ggs_games")
     };
-    if !data.is_dir() {
+    if !data.is_dir() && (instance == "test" || installed().is_none()) {
         return Err(format!(
             "{} has no ggs_games to launch against",
             cwd.display()
         ));
     }
+    #[cfg(windows)]
+    keep_stdio();
     let mut child = Command::new(&bin)
         .current_dir(&cwd)
         .stdin(Stdio::null())
@@ -245,6 +320,26 @@ fn launch(instance: &str) -> Result<Value, String> {
         let _ = child.wait();
     });
     Ok(json!({"launched_pid": pid, "cwd": cwd}))
+}
+
+/// Keeps this process's own stdio out of the GUI it starts: Windows hands a child every inheritable
+/// handle, and a caller reading our output would wait until the GUI quits.
+#[cfg(windows)]
+fn keep_stdio() {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for h in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: only clears a flag, and fails harmlessly on a handle that is not there.
+        unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// A command of the GUI, run through its screens exactly as their own controls run it.
@@ -282,10 +377,23 @@ fn square(mv: &Value) -> Result<Value, String> {
 
 fn screenshot(instance: &str) -> Result<Value, String> {
     let num = call_socket(instance, json!({"op": "window"}))?;
-    let path = socket(instance).with_file_name("control-shot.png");
+    let sock = socket(instance);
+    let path = if sock.starts_with(r"\\.\pipe\") {
+        std::env::temp_dir().join("control-shot.png")
+    } else {
+        sock.with_file_name("control-shot.png")
+    };
+    let _ = std::fs::remove_file(&path);
+    capture(&num, &path)?;
+    let png = std::fs::read(&path).map_err(|e| e.to_string())?;
+    Ok(json!({"path": path, "png_base64": base64(&png)}))
+}
+
+#[cfg(not(windows))]
+fn capture(window: &Value, path: &Path) -> Result<(), String> {
     let st = Command::new("screencapture")
-        .args(["-x", "-o", &format!("-l{num}")])
-        .arg(&path)
+        .args(["-x", "-o", &format!("-l{window}")])
+        .arg(path)
         .status()
         .map_err(|e| e.to_string())?;
     if !st.success() || !path.exists() {
@@ -293,8 +401,28 @@ fn screenshot(instance: &str) -> Result<Value, String> {
             "screencapture failed (the caller needs the screen recording permission)".into(),
         );
     }
-    let png = std::fs::read(&path).map_err(|e| e.to_string())?;
-    Ok(json!({"path": path, "png_base64": base64(&png)}))
+    Ok(())
+}
+
+/// Has the window draw itself into a bitmap, so one behind others comes out whole.
+#[cfg(windows)]
+fn capture(window: &Value, path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(include_str!("capture.ps1"))
+        .env("KUROOBI_WINDOW", window.to_string())
+        .env("KUROOBI_SHOT", path)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() || !path.exists() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("the window could not be captured: {}", why.trim()));
+    }
+    Ok(())
 }
 
 fn base64(data: &[u8]) -> String {

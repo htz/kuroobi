@@ -254,7 +254,9 @@ export function EngineSettings({ learn }: { learn: LearnSetting }) {
   useEffect(() => {
     let alive = true;
     const off = onApp('resources-changed', () => {
+      void api.resourceStatus().then((v) => { if (alive) setStatus(v); }).catch(() => {});
       void api.localThreads().then((v) => { if (alive) setTh(v); }).catch(() => {});
+      void api.hashSizes().then((v) => { if (alive) setHash(v); }).catch(() => {});
     });
     return () => { alive = false; void off.then((f) => f()); };
   }, []);

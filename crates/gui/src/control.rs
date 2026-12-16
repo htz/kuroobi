@@ -1,9 +1,6 @@
-//! A local control socket so that `kuroobi-mcp` (from the shell or as an MCP server) can drive the app:
+//! A local control socket (a named pipe on Windows) so that `kuroobi-mcp` (from the shell or as an MCP server) can drive the app:
 //! one JSON request per connection, one JSON reply, then the connection closes.
 
-#![cfg_attr(not(unix), allow(dead_code))] // std has no Unix sockets on Windows, so the socket stays closed there
-
-#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -24,6 +21,14 @@ use crate::{ggs, App};
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FORCED_OFF: AtomicBool = AtomicBool::new(false);
 static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// What a client connects to: the socket's path, or the pipe standing in for it.
+fn endpoint() -> std::path::PathBuf {
+    let path = ggs::control_socket_path();
+    #[cfg(windows)]
+    let path = kuroobi::resources::control_pipe(&path);
+    path
+}
 
 fn conf_path() -> std::path::PathBuf {
     crate::config_dir().join("control.conf")
@@ -55,6 +60,15 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
     }
     if on {
         start();
+        // Windows frees the pipe's name only once the last request before it was turned off is answered.
+        #[cfg(windows)]
+        for _ in 0..20 {
+            if ACTIVE.load(Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            start();
+        }
     } else {
         stop();
     }
@@ -65,18 +79,46 @@ pub fn info() -> Value {
     // The CLI and MCP server sits beside the GUI binary.
     let ctl = std::env::current_exe()
         .unwrap_or_default()
-        .with_file_name("kuroobi-mcp");
+        .with_file_name(format!("kuroobi-mcp{}", std::env::consts::EXE_SUFFIX));
     json!({
         "enabled": setting_on(),
         "active": ACTIVE.load(Relaxed),
         "forced_off": FORCED_OFF.load(Relaxed),
-        "socket": ggs::control_socket_path(),
+        "socket": endpoint(),
         "ctl": ctl,
     })
 }
 
-#[cfg(not(unix))]
-fn start() {}
+#[cfg(windows)]
+fn start() {
+    let Some(app) = APP.get().cloned() else {
+        return;
+    };
+    if ACTIVE.load(Relaxed) {
+        return;
+    }
+    let Ok(mut listener) = crate::pipe::Listener::bind(&endpoint()) else {
+        return; // another GUI launched from the same folder answers there
+    };
+    ACTIVE.store(true, Relaxed);
+    std::thread::spawn(move || loop {
+        let stream = listener.accept();
+        if !ACTIVE.load(Relaxed) {
+            break;
+        }
+        match stream {
+            Ok(stream) => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    serve(&app, &stream, &stream);
+                    // Closing a pipe drops what the client has not read yet.
+                    let _ = stream.sync_all();
+                });
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    });
+}
 
 #[cfg(unix)]
 fn start() {
@@ -99,7 +141,7 @@ fn start() {
                 break;
             }
             let app = app.clone();
-            std::thread::spawn(move || serve(&app, stream));
+            std::thread::spawn(move || serve(&app, &stream, &stream));
         }
     });
 }
@@ -112,12 +154,18 @@ pub fn stop() {
         let _ = UnixStream::connect(&path);
         let _ = std::fs::remove_file(path);
     }
+    #[cfg(windows)]
+    if ACTIVE.swap(false, Relaxed) {
+        let _ = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(endpoint());
+    }
 }
 
-#[cfg(unix)]
-fn serve(app: &AppHandle, stream: UnixStream) {
+fn serve(app: &AppHandle, from: impl std::io::Read, mut to: impl Write) {
     let mut line = String::new();
-    if BufReader::new(&stream).read_line(&mut line).is_err() {
+    if BufReader::new(from).read_line(&mut line).is_err() {
         return;
     }
     let reply = match serde_json::from_str::<Value>(&line) {
@@ -127,8 +175,7 @@ fn serve(app: &AppHandle, stream: UnixStream) {
         },
         Err(e) => json!({ "ok": false, "error": format!("bad request: {e}") }),
     };
-    let mut w = &stream;
-    let _ = writeln!(w, "{reply}");
+    let _ = writeln!(to, "{reply}");
 }
 
 include!(concat!(env!("OUT_DIR"), "/control_commands.rs"));
@@ -141,13 +188,18 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Runs `req` in the screens (the same `call` their own buttons use) and waits for the answer.
 fn via_screens(app: &AppHandle, event: &str, mut req: Value) -> Result<Value, String> {
+    // A search takes the time its level or clock gives it. kuroobi-mcp waits a little longer than this.
+    let wait = match req["command"].as_str() {
+        Some("think" | "eval_at") => Duration::from_secs(600),
+        _ => Duration::from_secs(30),
+    };
     let id = NEXT_ID.fetch_add(1, Relaxed);
     let (tx, rx) = mpsc::channel();
     PENDING.lock().unwrap().push((id, tx));
     req["id"] = json!(id);
     let sent = app.emit(event, req).map_err(|e| e.to_string());
     let r = sent.and_then(|_| {
-        rx.recv_timeout(Duration::from_secs(30))
+        rx.recv_timeout(wait)
             .unwrap_or_else(|_| Err("the screens did not answer".into()))
     });
     PENDING.lock().unwrap().retain(|(i, _)| *i != id);
@@ -193,7 +245,7 @@ fn summary(app: &AppHandle) -> Result<Value, String> {
         .collect();
     Ok(json!({
         "pid": std::process::id(),
-        "socket": ggs::control_socket_path(),
+        "socket": endpoint(),
         "engine_loaded": engine_loaded,
         "ggs": { "conn": s.conn, "server": s.server, "login": s.login },
         "accept_requests": s.open,
@@ -220,9 +272,20 @@ fn window_number(app: &AppHandle) -> Result<Value, String> {
     Ok(json!(num))
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The window's handle, which the caller captures.
+#[cfg(windows)]
+fn window_number(app: &AppHandle) -> Result<Value, String> {
+    let w = app
+        .webview_windows()
+        .into_values()
+        .next()
+        .ok_or("no window")?;
+    Ok(json!(w.hwnd().map_err(|e| e.to_string())?.0 as isize))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn window_number(_: &AppHandle) -> Result<Value, String> {
-    Err("window capture is macOS only".into())
+    Err("window capture is for macOS and Windows only".into())
 }
 
 /// `status` and `quit` work on the app itself, `screen` on what only the GUI shows, and `call`

@@ -251,10 +251,14 @@ export async function onHints(
 export type ControlRequest = { action?: string; menu?: string; category?: string };
 
 /**
- * Serves the control socket (`crates/gui/src/control.rs`): a `call` runs a command through the same
- * `call` the screens use; a screen request goes to `screen`. Either way the answer goes back.
+ * Serves the control socket (`crates/gui/src/control.rs`): a `call` goes to `command`, which does what
+ * the screens' own control does (`run` is the bare command); a screen request goes to `screen`.
+ * Either way the answer goes back.
  */
-export async function serveControl(screen: (r: ControlRequest) => unknown): Promise<() => void> {
+export async function serveControl(
+  screen: (r: ControlRequest) => unknown,
+  command: (name: string, args: Record<string, unknown>, run: () => Promise<unknown>) => Promise<unknown>,
+): Promise<() => void> {
   const ev = window.__TAURI__?.event;
   if (!ev) return () => { /* outside Tauri */ };
   const answer = (id: number, run: () => unknown) => void Promise.resolve().then(run)
@@ -265,7 +269,10 @@ export async function serveControl(screen: (r: ControlRequest) => unknown): Prom
     Object.entries(o).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()), v]));
   const offs = await Promise.all([
     ev.listen<{ id: number; command: string; args: Record<string, unknown> }>('control-call', (e) =>
-      answer(e.payload.id, () => call(e.payload.command, camel(e.payload.args ?? {})))),
+      answer(e.payload.id, () => {
+        const { command: name, args } = e.payload;
+        return command(name, args ?? {}, () => call<unknown>(name, camel(args ?? {})));
+      })),
     ev.listen<ControlRequest & { id: number }>('control-screen', (e) =>
       answer(e.payload.id, () => screen(e.payload))),
   ]);

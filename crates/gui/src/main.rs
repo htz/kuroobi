@@ -4,6 +4,8 @@
 
 mod control;
 mod fs;
+#[cfg(windows)]
+mod pipe;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -216,7 +218,36 @@ fn process_memory() -> u64 {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn process_memory() -> u64 {
+    use std::ffi::c_void;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        paged_pool_and_page_file: [usize; 6],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(process: *mut c_void, out: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters {
+        size,
+        ..Default::default()
+    };
+    // SAFETY: `c` is a PROCESS_MEMORY_COUNTERS of the size given.
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0 {
+        return 0;
+    }
+    c.working_set as u64
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn process_memory() -> u64 {
     0
 }
@@ -240,7 +271,32 @@ fn total_memory() -> u64 {
     sz
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn total_memory() -> u64 {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Status {
+        size: u32,
+        load: u32,
+        total: u64,
+        rest: [u64; 6],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(out: *mut Status) -> i32;
+    }
+    let mut s = Status {
+        size: std::mem::size_of::<Status>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `s` is a MEMORYSTATUSEX holding its own size.
+    if unsafe { GlobalMemoryStatusEx(&mut s) } == 0 {
+        return 0;
+    }
+    s.total
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn total_memory() -> u64 {
     0
 }

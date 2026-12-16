@@ -136,6 +136,8 @@ export function useGame(clockSecs: number, learnOn: boolean) {
   // Re-read just before analyzeLive: a request begun before the graph analysis must not start an endless search.
   const hintsHeld = useRef(false);
   const holdHints = useCallback((on: boolean) => { hintsHeld.current = on; }, []);
+  // Counts the times the live evals were stopped for something else, so that they start again after it.
+  const [hintsAgain, setHintsAgain] = useState(0);
   const refreshHints = useCallback(async () => {
     if (thinking || !boardShown) return;
     const v = view;
@@ -174,16 +176,16 @@ export function useGame(clockSecs: number, learnOn: boolean) {
   // A game paused by a click on a past move goes on once a move is played there (a take-back to
   // that move), so KUROOBI answers it.
   const resume = useRef(false);
+  const enginesTurn = thinking || (playing && !!view && engineSides().includes(view.player));
+  const moved = useCallback((v: GameView) => {
+    apply(v);
+    maybeLearn(v);
+    if (resume.current) { resume.current = false; if (!v.over) setPlaying(true); }
+  }, [apply, maybeLearn]);
   const play = useCallback(async (sq: number) => {
-    if (thinking) return;
-    if (playing && view && engineSides().includes(view.player)) return;
-    try {
-      const v = await api.play(sq);
-      apply(v);
-      maybeLearn(v);
-      if (resume.current) { resume.current = false; if (!v.over) setPlaying(true); }
-    } catch (e) { say(tErr(e)); }
-  }, [thinking, playing, view, engineSides, apply, maybeLearn, say]);
+    if (enginesTurn) return;
+    try { moved(await api.play(sq)); } catch (e) { say(tErr(e)); }
+  }, [enginesTurn, moved, say]);
 
   const [clock, setClock] = useState<ClockView | null>(null);
   // The clock runs only while the game is played; any move in the record moves the times with it.
@@ -221,8 +223,10 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     setThinkTotal({ black: 0, white: 0 });
     setPlaying(false);
     resume.current = false;
-    apply(await api.newGame());
+    const v = await api.newGame();
+    apply(v);
     setClock(await api.setClock(clockSecs).catch(() => null));
+    return v;
   }, [apply, pushLevels, clockSecs]);
 
   // Choosing a clock before the first move sets it now rather than at the next new game.
@@ -230,8 +234,7 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     setClock(await api.setClock(secs).catch(() => null));
   }, []);
 
-  const undo = useCallback(async () => {
-    if (thinking) return;
+  const takeBack = useCallback(async () => {
     // Back to before the person's own last move: KUROOBI's replies and passes in between go with it.
     // Each undo takes one placed move (and a pass before it). The side to move is then the one that
     // placed it, unless it has no move: that side had passed, so the other one placed it.
@@ -240,25 +243,97 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     // A position whose side to move has no move is never where it stops (that side passes there).
     const resting = (v: GameView) => v.over || v.legal.length > 0;
     const from = view?.move_count ?? 0;
-    try {
-      let v = await api.undo();
-      while (v.move_count > 0 && (!resting(v) || (human.length > 0 && !human.includes(v.player)))) {
-        v = await api.undo();
-      }
-      // Nothing of the person's to take back (KUROOBI moved first, or an edited board opened with a pass):
-      // leave the game as it was.
-      if (!resting(v) || (human.length > 0 && !human.includes(v.player))) v = await api.goto(from);
-      apply(v);
-    } catch (e) { say(tErr(e)); }
-  }, [thinking, mode, side, view, apply, say]);
+    let v = await api.undo();
+    while (v.move_count > 0 && (!resting(v) || (human.length > 0 && !human.includes(v.player)))) {
+      v = await api.undo();
+    }
+    // Nothing of the person's to take back (KUROOBI moved first, or an edited board opened with a pass):
+    // leave the game as it was.
+    if (!resting(v) || (human.length > 0 && !human.includes(v.player))) v = await api.goto(from);
+    apply(v);
+    return v;
+  }, [mode, side, view, apply]);
+
+  const undo = useCallback(async () => {
+    if (thinking) return;
+    try { await takeBack(); } catch (e) { say(tErr(e)); }
+  }, [thinking, takeBack, say]);
+
+  const seek = useCallback(async (n: number) => {
+    api.stopSearch().catch(() => {});
+    const v = await api.goto(n);
+    // Scrubbing the record pauses the live game; a move played there takes it on from that move.
+    if (playing) { setPlaying(false); resume.current = true; }
+    apply(v);
+    return v;
+  }, [playing, apply]);
 
   const jumpTo = useCallback(async (n: number) => {
     if (thinking) return;
-    api.stopSearch().catch(() => {});
-    // Scrubbing the record pauses the live game; a move played there takes it on from that move.
-    if (playing) { setPlaying(false); resume.current = true; }
-    try { apply(await api.goto(n)); } catch (e) { say(tErr(e)); }
-  }, [thinking, playing, apply, say]);
+    try { await seek(n); } catch (e) { say(tErr(e)); }
+  }, [thinking, seek, say]);
+
+  const setLevels = useCallback((depth: number, solve: number) => {
+    const i = LEVELS.findIndex((l) => l.depth === depth && l.solve === solve);
+    setOwn(i >= 0 ? { level: i } : { level: 'custom', custom: clampLevels({ depth, solve }) });
+  }, [setOwn]);
+
+  /** Runs `run` with the engine free: the live evals hold it until stopped, and start again after. */
+  const withEngine = useCallback(async (run: () => Promise<unknown>) => {
+    holdHints(true);
+    await api.stopSearch().catch(() => {});
+    try { return await run(); } finally { holdHints(false); setHintsAgain((n) => n + 1); }
+  }, [holdHints]);
+
+  /** A command from outside the screens, run as the same control here runs it. `graphing`: the graph
+   *  analysis has the engine, and stopping its search would end it. */
+  const runOutside = useCallback(async (
+    command: string, args: Record<string, unknown>, run: () => Promise<unknown>, graphing: boolean,
+  ): Promise<unknown> => {
+    const free = () => { if (thinking) throw new Error('KUROOBI is thinking; wait for its move'); };
+    switch (command) {
+      case 'play': case 'apply_move': {
+        if (enginesTurn) throw new Error("it is KUROOBI's turn; wait for its move");
+        const v = await run() as GameView;
+        moved(v);
+        return v;
+      }
+      case 'undo': free(); return takeBack();
+      case 'goto': free(); return seek(args.n as number);
+      case 'new_game': return newGame();
+      case 'load_board': case 'load_kifu_text': {
+        const v = await withEngine(run) as GameView;
+        setMoveSource({});
+        setThinkTotal({ black: 0, white: 0 });
+        setPlaying(false);
+        resume.current = false;
+        apply(v);
+        return v;
+      }
+      case 'think': case 'eval_at':
+        free();
+        return graphing ? run() : withEngine(run);
+      case 'set_levels': {
+        // KUROOBI's search keeps the engine to its end; the screen hands the new strength over after it.
+        const v = thinking ? null : await (graphing ? run() : withEngine(run));
+        setLevels(args.depth as number, args.solve_empties as number);
+        return v;
+      }
+      case 'set_book_tolerance': return thinking ? null : graphing ? run() : withEngine(run);
+      case 'set_local_threads': case 'set_resource': return thinking || graphing ? run() : withEngine(run);
+      case 'set_clock': {
+        const v = await run() as ClockView;
+        setClock(playing ? await api.runClock(true) : v);
+        return v;
+      }
+      case 'run_clock': {
+        const v = await run() as ClockView;
+        setClock(v);
+        return v;
+      }
+      default: return run();
+    }
+  }, [thinking, enginesTurn, playing, moved, takeBack, seek, newGame, withEngine, apply, setLevels]);
 
   const stop = useCallback(() => {
     setPlaying(false);
@@ -283,7 +358,7 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     moveSource, setMoveSource,
     toasts, say, dismiss,
     engineSides, pushLevels, refreshHints, setBoardShown, holdHints,
-    play, newGame, undo, jumpTo, stop,
+    play, newGame, undo, jumpTo, stop, runOutside, hintsAgain,
     clockSecs, clock, resetClock,
   };
 }

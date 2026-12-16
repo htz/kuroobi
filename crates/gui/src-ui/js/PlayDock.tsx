@@ -42,7 +42,7 @@ export function PlayDock({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-3)',
                           fontSize: 'var(--fs-5)' }}>
               <span>{t('dock.book.tolerance')}</span>
-              <Select width="var(--w-select-sm)" value={String(prefs.bookTolLocal)} options={bookTolOptions()}
+              <Select width="var(--w-select-sm)" value={String(prefs.bookTolLocal)} options={bookTolOptions(prefs.bookTolLocal)}
                       onChange={(v) => setBookTol(+v)} title={t('dock.book.tolerance')} />
             </div>
           )}

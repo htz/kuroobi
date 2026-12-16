@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "check": "test -z \"$(ls src-ui/js/*.js 2>/dev/null)\" && tsc --noEmit && eslint src-ui || (echo 'stale .js files in src-ui/js (left from the TypeScript port); Vite prefers them, so delete them' && exit 1)",
+    "check": "node tools/no-stale-js.mjs && tsc --noEmit && eslint src-ui",
     "lint": "eslint src-ui"
   },
   "devDependencies": {

@@ -1460,14 +1460,16 @@ mod tests {
         });
     }
 
-    /// `KUROOBI_STACK_WEIGHTS` names the trained weight file; every position of a game and its children.
+    /// Every position of a game and its children, on the weights in use or those `KUROOBI_STACK_WEIGHTS` names.
     #[test]
     #[ignore]
     fn vector_kernel_matches_scalar_on_trained_weights() {
-        let path = std::env::var("KUROOBI_STACK_WEIGHTS")
-            .expect("KUROOBI_STACK_WEIGHTS must name a stacked-read-out weight file");
+        let path = std::env::var_os("KUROOBI_STACK_WEIGHTS").map_or_else(
+            || crate::resources::Resources::default().eval_path(),
+            Into::into,
+        );
         let mut nn = Nnue::new(NNUE_PATTERNS);
-        nn.load(std::path::Path::new(&path)).expect("weights load");
+        nn.load(&path).expect("weights load");
         nn.quantize();
         let mut checked = 0;
         walk_game(|board, _| {
@@ -1483,14 +1485,14 @@ mod tests {
         assert!(checked > 200, "only {checked} positions");
     }
 
-    /// `KUROOBI_STACK_WEIGHTS` names the trained weight file.
     #[test]
-    #[ignore]
+    #[ignore = "requires the file the trainer wrote, named by KUROOBI_STACK_WEIGHTS: shipped weights hold no f32 tables"]
     fn integer_stack_matches_f32_on_trained_weights() {
         let path = std::env::var("KUROOBI_STACK_WEIGHTS")
-            .expect("KUROOBI_STACK_WEIGHTS must name a stacked-read-out weight file");
+            .expect("KUROOBI_STACK_WEIGHTS must name the file the trainer wrote");
         let mut nn = Nnue::new(NNUE_PATTERNS);
-        nn.load(std::path::Path::new(&path)).expect("weights load");
+        nn.load_f32(std::path::Path::new(&path))
+            .expect("weights load");
         nn.quantize();
         let mut worst = 0.0f32;
         walk_game(|board, _| {

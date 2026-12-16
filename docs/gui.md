@@ -232,7 +232,11 @@ Settings is a screen of its own; changes apply at once.
   Slow), orientation (Black at bottom / White at bottom / You at bottom,
   which applies to GGS games too) and the mat color.
 - **AI control** — whether AI tools may drive the app, and how to register
-  `kuroobi-mcp` with them.
+  `kuroobi-mcp` with them. What they do shows on the screen as if done there:
+  a move they play in a running game is answered. The app listens on a Unix socket beside its GGS
+  data; on Windows, on a named pipe that only your own account can open. On
+  Windows, put `kuroobi-mcp.exe` in the folder of an installed
+  `kuroobi-gui.exe` to have it drive that one.
 - **GGS** — Account, Servers and accounts, Playing and watching, Request
   rules, Tournaments (see [GGS settings](#ggs-settings)).
 

@@ -45,14 +45,45 @@ pub fn user_config_dir() -> Option<PathBuf> {
     if let Ok(d) = std::env::var("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(d));
     }
-    let Ok(home) = std::env::var("HOME") else {
-        // Windows sets no HOME; its per-user settings live under %APPDATA%.
-        return std::env::var("APPDATA").ok().map(PathBuf::from);
-    };
+    // Some Windows shells set HOME too, and a launch from one must not find other settings.
+    #[cfg(windows)]
+    if let Ok(d) = std::env::var("APPDATA") {
+        return Some(PathBuf::from(d));
+    }
+    let home = std::env::var("HOME").ok()?;
     #[cfg(target_os = "macos")]
     return Some(PathBuf::from(home).join("Library/Application Support"));
     #[cfg(not(target_os = "macos"))]
     return Some(PathBuf::from(home).join(".config"));
+}
+
+/// The named pipe that stands in for the control socket at `socket`: one per folder, however the folder is spelled.
+#[cfg(windows)]
+pub fn control_pipe(socket: &Path) -> PathBuf {
+    let dir = socket.parent().unwrap_or(Path::new("."));
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut h = 0xcbf2_9ce4_8422_2325u64; // FNV-1a
+    for b in dir.to_string_lossy().to_lowercase().bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    PathBuf::from(format!(r"\\.\pipe\kuroobi-control-{h:016x}"))
+}
+
+/// `canonicalize` as a person writes the path.
+pub fn real_path(p: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(p).map(plain)
+}
+
+/// Drops the `\\?\` Windows puts before a canonical path: it reads badly, and `..` and .NET do not work past it.
+fn plain(p: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(s) = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            if !s.starts_with("UNC") {
+                return PathBuf::from(s);
+            }
+        }
+    }
+    p
 }
 
 fn hash_bits(configured: Option<u32>, default: u32) -> u32 {
@@ -79,7 +110,7 @@ impl Resources {
             if v.is_empty() {
                 continue;
             }
-            let path = || Some(PathBuf::from(v));
+            let path = || Some(plain(PathBuf::from(v)));
             match k.trim() {
                 "dir" => r.dir = path(),
                 "endgame" => r.endgame = path(),
@@ -102,7 +133,7 @@ impl Resources {
         // Saved absolute: a relative path would mean another file when launched from elsewhere.
         let mut put = |k: &str, v: &Option<PathBuf>| {
             if let Some(p) = v {
-                let p = std::fs::canonicalize(p)
+                let p = real_path(p)
                     .or_else(|_| std::path::absolute(p))
                     .unwrap_or_else(|_| p.clone());
                 out.push_str(&format!("{k}={}\n", p.display()));
@@ -220,8 +251,8 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let p = dir.join("resources.json");
         let r = Resources {
-            dir: Some(PathBuf::from("/tmp/w")),
-            book: Some(PathBuf::from("/tmp/b.txt")),
+            dir: Some(dir.join("w")),
+            book: Some(dir.join("b.txt")),
             ..Default::default()
         };
         r.save(&p).unwrap();
@@ -243,6 +274,35 @@ mod tests {
         let back = Resources::load(&path);
         assert!(back.dir.unwrap().is_absolute());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paths_are_kept_as_a_person_writes_them() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-res-plain-{}", std::process::id()));
+        let path = dir.join("resources.conf");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r"dir=\\?\C:\w").unwrap();
+        assert_eq!(Resources::load(&path).dir, Some(PathBuf::from(r"C:\w")));
+        let r = Resources {
+            dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        r.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains(r"\\?\"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_folder_has_one_control_pipe() {
+        let dir = std::env::temp_dir();
+        let pipe = control_pipe(&dir.join(".control.sock"));
+        let upper = PathBuf::from(dir.to_string_lossy().to_uppercase());
+        assert_eq!(control_pipe(&upper.join(".control.sock")), pipe);
+        let long = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(control_pipe(&long.join(".control.sock")), pipe);
+        assert_ne!(control_pipe(&dir.join("other/.control.sock")), pipe);
     }
 
     #[test]

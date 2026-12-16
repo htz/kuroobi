@@ -4,7 +4,7 @@ import { useGame, type EngineSide } from './state';
 import { fmtSecs, secsText, useGgs } from './ggs';
 import { flipped, usePrefs } from './prefs';
 import type { GameView, FetchedGgf } from './types';
-import { api, ggsApi, jsLog, onApp, serveControl, type ControlRequest } from './api';
+import { api, emitApp, ggsApi, jsLog, onApp, serveControl, type ControlRequest } from './api';
 import { useActivity, useEngineSettings, useEngineTurn, useGraph, useHints, useLearnLog, useStartGame, type AskArgs } from './engine';
 import { connOf, evalsOf, ggsPlaying, movesOf, navBadges, sqName } from './adapt';
 import { AppFrame, BoardFit, Body, Busy, Confirm, Divider, Dock, Main, Toolbar, WindowBar, useToolbarCompact } from './components/layout';
@@ -329,8 +329,24 @@ export function App() {
     setNav(r.menu as NavId);
     return { menu: r.menu, category: r.category ?? null };
   });
+  const runFromControl = useEffectEvent(async (
+    command: string, args: Record<string, unknown>, run: () => Promise<unknown>,
+  ) => {
+    const value = await g.runOutside(command, args, run, graph.busy);
+    switch (command) {
+      case 'set_clock': setPref('clockSecs', args.secs as number); break;
+      case 'set_learn': setPref('learnLocal', args.on as boolean); break;
+      case 'set_book_tolerance': setPref('bookTolLocal', args.discs as number); break;
+      case 'ggs_set_learn': setPref('learnGgs', args.on as boolean); break;
+      case 'set_resource': case 'set_local_threads': case 'set_hash_sizes': emitApp('resources-changed'); break;
+      case 'set_control': emitApp('control-changed'); break;
+      case 'ggs_save_server': case 'ggs_forget_server': case 'ggs_forget_account': case 'ggs_set_auto_account':
+        emitApp('servers-changed'); break;
+    }
+    return value;
+  });
   useEffect(() => {
-    const off = serveControl(screenFromControl);
+    const off = serveControl(screenFromControl, runFromControl);
     return () => { void off.then((f) => f()); };
   }, []);
   useEffect(() => { autoGraph.current = () => void graph.update(); }, [graph]);

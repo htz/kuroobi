@@ -89,18 +89,15 @@ fn kifu_and_board_symmetries_agree() {
 #[ignore = "requires weights/ (not in git)"]
 fn eval_is_the_same_for_either_colour() {
     let mut nn = Nnue::new(NNUE_PATTERNS);
-    nn.load(std::path::Path::new("weights/eval.bin"))
+    nn.load(&kuroobi::resources::Resources::default().eval_path())
         .expect("nnue");
     nn.quantize();
+    let eval = |b: &Board| nn.eval_from_indices(&nn.indices(b.black, b.white), b);
 
     for plies in [0, 4, 12, 30, 44] {
         for (i, name) in SYM_NAMES.iter().enumerate() {
             let b = replay(&sym_kifu(KIFU, i), plies);
-            assert_eq!(
-                nn.eval(&b),
-                nn.eval(&flip_colors(&b)),
-                "ply {plies}, {name}"
-            );
+            assert_eq!(eval(&b), eval(&flip_colors(&b)), "ply {plies}, {name}");
         }
     }
 }

@@ -141,7 +141,11 @@ function AiSettings() {
   const [info, setInfo] = useState<ControlInfo | null>(null);
   const [err, setErr] = useState('');
   const load = useCallback(() => { void api.controlInfo().then(setInfo).catch((x) => setErr(tErr(x))); }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    const off = onApp('control-changed', load);
+    return () => { void off.then((f) => f()); };
+  }, [load]);
   const [client, setClient] = useState<McpClient>('claude');
   if (!info) return null;
   const app = mcpClient(client);
@@ -538,7 +542,7 @@ function GgsPlaySettings({ snap, learn, setLearn }: { snap: GgsSnapshot; learn: 
       </SettingRow>
       {e.book_loaded && (
         <SettingRow label={t('settings.play.book_tolerance')}>
-          <Select width="var(--w-select-sm)" value={String(tol)} options={bookTolOptions()} onChange={(v) => setTol(+v)}
+          <Select width="var(--w-select-sm)" value={String(tol)} options={bookTolOptions(tol)} onChange={(v) => setTol(+v)}
                   title={t('settings.play.book_tolerance')} />
         </SettingRow>
       )}

@@ -323,7 +323,7 @@ function FsMine({ fs, ggs, confirm, say }: { fs: FsSnapshot; ggs: GgsSnapshot | 
           <div style={row}><span style={rowLabel}>{t('fs.mine.book')}</span>
             <Toggle checked={sel.book} onChange={(v) => run(fsApi.set(sel.id, { book: v }))} /></div>
           <div style={row}><span style={rowLabel}>{t('fs.mine.book_tolerance')}</span>
-            <Select width="var(--w-select-sm)" value={String(sel.book_tolerance)} options={bookTolOptions()}
+            <Select width="var(--w-select-sm)" value={String(sel.book_tolerance)} options={bookTolOptions(sel.book_tolerance)}
                     onChange={(v) => run(fsApi.set(sel.id, { bookTolerance: +v }))} title={t('fs.mine.book_tolerance')} /></div>
           <div style={row}><span style={rowLabel}>{t('fs.mine.learn')}</span>
             <Toggle checked={sel.learn} onChange={(v) => run(fsApi.set(sel.id, { learn: v }))} /></div>

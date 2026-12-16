@@ -87,7 +87,8 @@ menus, `gui__text`, `gui__screenshot`, and `gui__ai_control` /
 caller needs, not a widget: nothing that only changes what the screen shows
 (browsing the book, filters) beyond switching menus. Dots or colons may be refused by the AI APIs the tools
 are handed to. Each running GUI opens the socket
-beside its GGS data (`ggs_games/.control.sock`) unless Settings > AI
+beside its GGS data (`ggs_games/.control.sock`; on Windows a named pipe
+derived from that folder, `resources::control_pipe`) unless Settings > AI
 control or `--no-control` turns it off. `--instance test` is
 `tmp/guitest`, whose `ggs_games` holds only local-server accounts; use it
 for anything that is not meant to reach the real GGS account.

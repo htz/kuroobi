@@ -21,7 +21,7 @@ export function useEngineSettings(g: Game, learnGgs: boolean, bookTolLocal: numb
 /** `hold`: the graph analysis has the engine, so the live evals wait until it is done. */
 export function useHints(g: Game, hold: boolean) {
   const refresh = g.refreshHints;
-  useEffect(() => { if (!hold) void refresh(); }, [g.view, g.autoHint, refresh, hold]);
+  useEffect(() => { if (!hold) void refresh(); }, [g.view, g.autoHint, g.hintsAgain, refresh, hold]);
 
   const setHints = g.setHints;
   const setStat = g.setStat;
