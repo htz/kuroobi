@@ -69,11 +69,14 @@ older generation gives way to a new one. The size is the midgame
 table's setting (`hash_mid`); a new game clears it.
 
 **Threads.** Helper threads only search siblings (YBWC, the bookkeeping in
-`fan.rs` shared with the midgame search). From depth 7 a node opens the
+`fan.rs` shared with the midgame search). From depth 9 a node opens the
 siblings after its first move to every idle thread; an expected All node
-opens all of them at once. Idle threads join the open node nearest the
-root, looking for one for about 0.2 ms before they sleep, and an owner waiting for its helpers helps only under its own node or
-searches a sibling a helper has not finished. A sibling that beats alpha
+opens all of them at once. From depth 7 a node does so only while some
+thread has no work, and from depth 5 only while an awake one looks for
+some: shared any more freely, 16 threads were no faster than 8. Idle
+threads join the open node nearest the root, looking for one for about
+0.2 ms before they sleep, and an owner waiting for its helpers helps only
+under its own node or searches a sibling a helper has not finished. A sibling that beats alpha
 cuts a null-window node and stops the others; on the PV the others go on
 and the ones that beat alpha are searched again afterwards. Nodes inside a
 ProbCut probe never open their siblings.
@@ -238,11 +241,12 @@ child returns:
   searched siblings it would have stopped.
 - **Abort flags chain through every ancestor**, so an aborted ancestor
   stops all the tasks under it instead of leaving them running for a
-  parent that waits. A flag is allocated only at nodes that can split;
+  parent that waits. A fan and its kids share one word of flags, allocated only at nodes that split;
   the fan-out's own cutoff is a local bool, which also works where no flag
   exists.
-- **The split depth** (`YBWC_MIN`) is 6 on two threads and 5 from three.
-- **One worker starts the next depth** while the rest split the current
+- **The split depth** (`YBWC_MIN`) is 6 on two threads and 5 from three,
+  and one less while an awake thread looks for work.
+- **One worker starts the next depth**, and from 13 threads another the one after, while the rest split the current
   one (from depth 11 and three threads), opening its own nodes to the pool like the
   main thread, and stops when the current depth returns. Split work runs
   out near the end of a depth; the next depth is work that is certain to

@@ -2,47 +2,76 @@
 
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-/// A stop that also trips when any ancestor's does.
+/// The flag of a whole fan; the bits below it are its kids'.
+const FAN: u64 = 1 << 63;
+
+#[repr(C)]
+struct AbortNode {
+    /// Keeps the flags, read at every node, off the cache line of the `Arc`'s counts.
+    _counts_line: [u64; 8],
+    flags: AtomicU64,
+    parent: Option<AbortChain>,
+}
+
+/// A stop, a fan's or one of its kids', that also trips when any ancestor's does.
+#[derive(Clone)]
 pub(crate) struct AbortChain {
-    flag: AtomicBool,
-    parent: Option<Arc<AbortChain>>,
+    node: Arc<AbortNode>,
+    /// The flags of `node` that stop this one: the fan's, and a kid's own.
+    mask: u64,
 }
 
 impl AbortChain {
-    pub(crate) fn child(parent: Option<Arc<AbortChain>>) -> Arc<AbortChain> {
-        Arc::new(AbortChain {
-            flag: AtomicBool::new(false),
-            parent,
-        })
+    pub(crate) fn child(parent: Option<AbortChain>) -> AbortChain {
+        AbortChain {
+            node: Arc::new(AbortNode {
+                _counts_line: [0; 8],
+                flags: AtomicU64::new(0),
+                parent,
+            }),
+            mask: FAN,
+        }
     }
 
+    fn kid(&self, k: usize) -> AbortChain {
+        AbortChain {
+            node: self.node.clone(),
+            mask: FAN | 1 << k,
+        }
+    }
+
+    /// Stops the whole fan.
     pub(crate) fn raise(&self) {
-        self.flag.store(true, Relaxed);
+        self.node.flags.fetch_or(FAN, Relaxed);
+    }
+
+    fn raise_kid(&self, k: usize) {
+        self.node.flags.fetch_or(1 << k, Relaxed);
     }
 
     pub(crate) fn stopped(&self) -> bool {
-        let mut n = self;
+        let mut c = self;
         loop {
-            if n.flag.load(Relaxed) {
+            if c.node.flags.load(Relaxed) & c.mask != 0 {
                 return true;
             }
-            match &n.parent {
-                Some(p) => n = p,
+            match &c.node.parent {
+                Some(p) => c = p,
                 None => return false,
             }
         }
     }
 
-    pub(crate) fn descends_from(&self, ancestor: &AbortChain) -> bool {
-        let mut n = self;
+    pub(crate) fn descends_from(&self, fan: &AbortChain) -> bool {
+        let mut c = self;
         loop {
-            if std::ptr::eq(n, ancestor) {
+            if Arc::ptr_eq(&c.node, &fan.node) {
                 return true;
             }
-            match &n.parent {
-                Some(p) => n = p,
+            match &c.node.parent {
+                Some(p) => c = p,
                 None => return false,
             }
         }
@@ -61,8 +90,6 @@ struct Kid {
     /// Searches of this kid now running; more than one when the owner takes over a slow helper's.
     running: AtomicU32,
     taken_over: AtomicBool,
-    /// Stops every search of this kid once one of them has its value.
-    stop: Arc<AbortChain>,
 }
 
 /// The kids of one fan, each taken once, by whoever comes first; the owner may take over a slow helper's.
@@ -72,14 +99,14 @@ pub(crate) struct Kids {
     helpers: AtomicUsize,
     /// Nodes the fan's searches visited.
     pub(crate) nodes: AtomicU64,
-    /// Raised on a cut, or with the node's own stop.
-    pub(crate) stop: Arc<AbortChain>,
+    /// Raised on a cut, or with the node's own stop; a kid's part of it once a search has the kid's value.
+    pub(crate) stop: AbortChain,
     /// Depth left at the kids: the largest is the nearest the root.
     depth: u32,
 }
 
 impl Kids {
-    pub(crate) fn new(n: usize, depth: u32, stop: Arc<AbortChain>) -> Kids {
+    pub(crate) fn new(n: usize, depth: u32, stop: AbortChain) -> Kids {
         Kids {
             kids: (0..n)
                 .map(|_| Kid {
@@ -88,7 +115,6 @@ impl Kids {
                     bits: AtomicU32::new(0),
                     running: AtomicU32::new(0),
                     taken_over: AtomicBool::new(false),
-                    stop: AbortChain::child(Some(stop.clone())),
                 })
                 .collect(),
             left: AtomicUsize::new(n),
@@ -133,12 +159,12 @@ impl Kids {
     pub(crate) fn run(
         &self,
         k: usize,
-        search: impl FnOnce(&Arc<AbortChain>) -> u32,
+        search: impl FnOnce(AbortChain) -> u32,
         cuts: impl FnOnce(u32) -> bool,
     ) {
         let kid = &self.kids[k];
         kid.running.fetch_add(1, AcqRel);
-        let bits = search(&kid.stop);
+        let bits = search(self.stop.kid(k));
         if kid
             .state
             .compare_exchange(OPEN, WRITING, AcqRel, Acquire)
@@ -149,7 +175,7 @@ impl Kids {
             }
             kid.bits.store(bits, Relaxed);
             kid.state.store(WRITTEN, Release);
-            kid.stop.raise();
+            self.stop.raise_kid(k);
         }
         kid.running.fetch_sub(1, AcqRel);
     }
@@ -158,19 +184,16 @@ impl Kids {
         self.depth
     }
 
-    /// Searches every kid nobody has taken, in order, until the fan stops; true if it took one.
-    pub(crate) fn search_free(&self, mut search: impl FnMut(usize)) -> bool {
-        let mut ran = false;
+    /// Searches every kid nobody has taken, in order, until the fan stops.
+    pub(crate) fn search_free(&self, mut search: impl FnMut(usize)) {
         for k in 0..self.kids.len() {
             if self.stop.stopped() {
                 break;
             }
             if self.take(k) {
-                ran = true;
                 search(k);
             }
         }
-        ran
     }
 
     /// A kid a helper is still searching and nobody took over yet, now taken over by the caller.
@@ -188,65 +211,106 @@ pub(crate) trait HasKids: Send + Sync {
     fn kids(&self) -> &Kids;
 }
 
+/// On a cache line pair of its own: threads without work read these counts in a loop.
+#[repr(align(128))]
+struct Apart<T>(T);
+
+/// Open fans, each with its kids' depth.
+type Open<F> = Vec<(u32, Arc<F>)>;
+
 /// The fans open right now, for idle threads to pick from.
 pub(crate) struct FanList<F> {
-    fans: RwLock<Vec<Arc<F>>>,
-    n: AtomicUsize,
-    added: AtomicUsize,
+    fans: Apart<Mutex<Open<F>>>,
+    n: Apart<AtomicUsize>,
+    added: Apart<AtomicUsize>,
+    looking: Apart<AtomicUsize>,
 }
 
 impl<F: HasKids> FanList<F> {
     pub(crate) fn new() -> FanList<F> {
         FanList {
-            fans: RwLock::new(Vec::new()),
-            n: AtomicUsize::new(0),
-            added: AtomicUsize::new(0),
+            fans: Apart(Mutex::new(Vec::new())),
+            n: Apart(AtomicUsize::new(0)),
+            added: Apart(AtomicUsize::new(0)),
+            looking: Apart(AtomicUsize::new(0)),
         }
+    }
+
+    /// Held for well under a microsecond, so a thread that finds it taken looks again instead of sleeping.
+    fn lock(&self) -> MutexGuard<'_, Open<F>> {
+        for _ in 0..1000 {
+            if let Ok(g) = self.fans.0.try_lock() {
+                return g;
+            }
+            std::hint::spin_loop();
+        }
+        self.fans.0.lock().unwrap()
+    }
+
+    /// Whether an awake thread found no open fan and looks for the next one.
+    pub(crate) fn wanted(&self) -> bool {
+        self.looking.0.load(Relaxed) > 0
+    }
+
+    /// Whether `news` came within `looks` looks, the caller counted as looking meanwhile.
+    pub(crate) fn look(&self, looks: u32, mut news: impl FnMut() -> bool) -> bool {
+        self.looking.0.fetch_add(1, Relaxed);
+        let found = (0..looks).any(|_| {
+            for _ in 0..16 {
+                std::hint::spin_loop();
+            }
+            news()
+        });
+        self.looking.0.fetch_sub(1, Relaxed);
+        found
     }
 
     /// Counts the fans ever opened: while it stands still, no closed fan has turned open.
     pub(crate) fn added(&self) -> usize {
-        self.added.load(SeqCst)
+        self.added.0.load(SeqCst)
     }
 
     pub(crate) fn add(&self, f: &Arc<F>) {
-        self.fans.write().unwrap().push(f.clone());
-        self.n.fetch_add(1, Relaxed);
-        self.added.fetch_add(1, SeqCst);
-    }
-
-    pub(crate) fn any_open(&self) -> bool {
-        self.n.load(Relaxed) > 0 && self.fans.read().unwrap().iter().any(|f| f.kids().open())
+        self.lock().push((f.kids().depth, f.clone()));
+        self.n.0.fetch_add(1, Relaxed);
+        self.added.0.fetch_add(1, SeqCst);
     }
 
     /// Joins the open fan nearest the root, under `under` if given: its siblings are the largest pieces of work.
-    pub(crate) fn help(
-        &self,
-        under: Option<&AbortChain>,
-        run: impl FnOnce(&Arc<F>) -> bool,
-    ) -> bool {
-        if self.n.load(Relaxed) == 0 {
+    /// False if there was none, true when it is worth asking again.
+    pub(crate) fn help(&self, under: Option<&AbortChain>, run: impl FnOnce(&Arc<F>)) -> bool {
+        if self.n.0.load(Relaxed) == 0 {
             return false;
         }
         let pick = {
-            let fans = self.fans.read().unwrap();
-            fans.iter()
-                .filter(|f| {
-                    let k = f.kids();
-                    k.open() && under.is_none_or(|a| k.stop.descends_from(a))
-                })
-                .max_by_key(|f| f.kids().depth)
-                .map(|f| {
-                    f.kids().helpers.fetch_add(1, AcqRel);
-                    f.clone()
-                })
+            // A thread that finds the list taken looks again later: waiting here would hold up the owners.
+            let Ok(fans) = self.fans.0.try_lock() else {
+                for _ in 0..32 {
+                    std::hint::spin_loop();
+                }
+                return true;
+            };
+            let mut best: Option<&(u32, Arc<F>)> = None;
+            for x in fans.iter() {
+                let k = x.1.kids();
+                if best.is_none_or(|b| x.0 > b.0)
+                    && k.open()
+                    && under.is_none_or(|a| k.stop.descends_from(a))
+                {
+                    best = Some(x);
+                }
+            }
+            best.map(|(_, f)| {
+                f.kids().helpers.fetch_add(1, AcqRel);
+                f.clone()
+            })
         };
         let Some(f) = pick else {
             return false;
         };
-        let ran = run(&f);
+        run(&f);
         f.kids().helpers.fetch_sub(1, AcqRel);
-        ran
+        true
     }
 
     /// Takes back what nobody started and waits out the helpers, helping the fans under this one meanwhile.
@@ -260,8 +324,8 @@ impl<F: HasKids> FanList<F> {
         for k in 0..kids.len() {
             kids.take(k);
         }
-        self.fans.write().unwrap().retain(|x| !Arc::ptr_eq(x, f));
-        self.n.fetch_sub(1, Relaxed);
+        self.lock().retain(|x| !Arc::ptr_eq(&x.1, f));
+        self.n.0.fetch_sub(1, Relaxed);
         let mut idle = 0u32;
         while kids.helpers.load(Acquire) > 0 && !kids.settled() {
             // Only fans below: one elsewhere would hold the owner past its result. A set-aside helper's kid is searched too.

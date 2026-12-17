@@ -32,7 +32,10 @@ fn order_key(x: f32) -> i32 {
 const MAX_KIDS: usize = 34;
 
 /// How often an idle thread looks for work before it sleeps: waking one costs more than most fans take to open.
-const IDLE_LOOKS: u32 = 2000;
+const IDLE_LOOKS: u32 = 300;
+
+/// From this many helpers two start later depths: 16 threads 5-15% faster, 8 threads no different.
+const TWO_AHEAD_WORKERS: usize = 12;
 
 /// Up to `MAX_KIDS` kids, never initialised past the last one pushed: zeroing all of them would cost more than scoring.
 struct KidStack<T: Copy> {
@@ -176,6 +179,8 @@ fn tt_level(depth: u8, relax: u8) -> u32 {
     ((depth as u32) << 8) | relax as u32
 }
 
+/// Aligned to keep what every node reads off the cache line of the `Arc`'s counts.
+#[repr(align(128))]
 pub struct SharedTt {
     buckets: crate::zeroed::ZeroedTable<TtBucket>,
     mask: u64,
@@ -457,19 +462,21 @@ impl Fan {
         self.kids.result(k).map(f32::from_bits)
     }
 
-    fn search_kid(&self, k: usize) {
-        use std::sync::atomic::Ordering;
+    fn search_kid(&self, w: &mut NnueSearch, k: usize) {
         let (pos, flipped) = self.moves[k];
-        let search = |stop: &std::sync::Arc<AbortChain>| {
+        let search = |stop: AbortChain| {
             let mut child = self.board;
             child.apply_flips(pos, flipped);
-            let mut w = self.proto.clone();
-            w.abort = Some(stop.clone());
+            w.abort = Some(stop);
             w.abort_countdown = 1;
+            w.expect_all = self.proto.expect_all;
             let mut acc = w.nn.indices(child.black, child.white);
             let (lo, hi) = (-(self.alpha + PVS_EPS), -self.alpha);
             let v = w.negamax(&child, &mut acc, self.kids.depth(), lo, hi);
-            self.kids.nodes.fetch_add(w.nodes, Ordering::Relaxed);
+            self.kids.nodes.fetch_add(
+                std::mem::take(&mut w.nodes),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             v.to_bits()
         };
         // `ABORTED` is written like any value but never cuts: the kid only failed to finish.
@@ -480,8 +487,9 @@ impl Fan {
         self.kids.run(k, search, cuts);
     }
 
-    fn help(&self) -> bool {
-        self.kids.search_free(|k| self.search_kid(k))
+    fn help(&self) {
+        let mut w = self.proto.clone();
+        self.kids.search_free(|k| self.search_kid(&mut w, k));
     }
 
     /// Searches, alongside its helper, a kid whose helper has not finished; true if there was one.
@@ -489,7 +497,7 @@ impl Fan {
         let Some(k) = self.kids.take_over() else {
             return false;
         };
-        self.search_kid(k);
+        self.search_kid(&mut self.proto.clone(), k);
         true
     }
 }
@@ -622,10 +630,7 @@ impl Pool {
                     || self.queued.load(Ordering::SeqCst) > 0
                     || self.shutdown.load(Ordering::Relaxed)
             };
-            if (0..IDLE_LOOKS).any(|_| {
-                std::hint::spin_loop();
-                news()
-            }) {
+            if self.fans.look(IDLE_LOOKS, news) {
                 continue;
             }
             let q = self.q.lock().unwrap();
@@ -758,7 +763,7 @@ pub struct NnueSearch {
     expect_all: bool,
     /// Times the current line left the first-searched move (0 on the principal variation).
     dev: u32,
-    abort: Option<std::sync::Arc<AbortChain>>,
+    abort: Option<AbortChain>,
     stop: Option<StopHandle>,
     root_move: Option<Position>,
     root_hash: u64,
@@ -1079,10 +1084,11 @@ impl NnueSearch {
                 }
             } else {
                 // One worker starts the next depth and splits it too: 8 threads 29.9 -> 24.9 s; two threads lose, 62.7 -> 64.6 s.
-                if pool.is_some() && workers >= 2 && main_depth < depth {
+                let ahead = u32::from(workers >= 2) + u32::from(workers >= TWO_AHEAD_WORKERS);
+                for d in main_depth + 1..=depth.min(main_depth + ahead) {
                     let mut w = self.worker();
                     w.pool = pool.clone();
-                    slots.push(root_task(w, main_depth + 1));
+                    slots.push(root_task(w, d));
                 }
                 self.pool = pool.clone();
             }
@@ -1259,7 +1265,7 @@ impl NnueSearch {
         from: usize,
         depth: u32,
         alpha: f32,
-        stop: std::sync::Arc<AbortChain>,
+        stop: AbortChain,
         kids_all: bool,
         slot_of: &mut [u8; MAX_KIDS],
     ) -> Option<std::sync::Arc<Fan>> {
@@ -1476,7 +1482,9 @@ impl NnueSearch {
 
         let narrow = is_null_window(alpha, beta);
         let kids_all = narrow && !all_node;
-        let will_split = self.pool.is_some() && depth >= self.split_min;
+        let will_split = self.pool.as_ref().is_some_and(|p| {
+            depth >= self.split_min || (depth + 1 >= self.split_min && p.fans.wanted())
+        });
         // Every move of an expected All node gets searched, so its siblings need not wait for the first.
         let early = will_split && narrow && all_node;
 
@@ -1563,11 +1571,7 @@ impl NnueSearch {
 
         let outer = if will_split { self.abort.clone() } else { None };
         'fanout: loop {
-            let fan_stop = if will_split {
-                Some(AbortChain::child(outer.clone()))
-            } else {
-                None
-            };
+            let mut fan_stop: Option<AbortChain> = None;
             let mut stop_fanout = false;
             let mut fan: Option<std::sync::Arc<Fan>> = None;
             let mut fan_tried = false;
@@ -1588,7 +1592,7 @@ impl NnueSearch {
 
                 if first {
                     if early {
-                        let stop = fan_stop.clone().unwrap();
+                        let stop = AbortChain::child(outer.clone());
                         fan = self.open_fan(
                             b,
                             &kids[..n_kids],
@@ -1596,12 +1600,15 @@ impl NnueSearch {
                             i + 1,
                             depth - 1,
                             alpha,
-                            stop,
+                            stop.clone(),
                             kids_all,
                             &mut slot_of,
                         );
                         fan_tried = true;
-                        self.abort = fan_stop.clone();
+                        if fan.is_some() {
+                            fan_stop = Some(stop);
+                            self.abort = fan_stop.clone();
+                        }
                     }
                     let mut child = *acc;
                     self.nn.ix_apply(&mut child, pos, flipped, mover);
@@ -1639,7 +1646,7 @@ impl NnueSearch {
                 }
 
                 if will_split && !fan_tried {
-                    let stop = fan_stop.clone().unwrap();
+                    let stop = AbortChain::child(outer.clone());
                     fan = self.open_fan(
                         b,
                         &kids[..n_kids],
@@ -1647,11 +1654,14 @@ impl NnueSearch {
                         i,
                         depth - 1,
                         alpha,
-                        stop,
+                        stop.clone(),
                         kids_all,
                         &mut slot_of,
                     );
                     fan_tried = true;
+                    if fan.is_some() {
+                        fan_stop = Some(stop);
+                    }
                 }
                 if let Some(f) = fan.as_ref().filter(|_| slot_of[i] != NO_SLOT) {
                     if !f.kids.take(slot_of[i] as usize) {
@@ -1659,7 +1669,7 @@ impl NnueSearch {
                     }
                 }
 
-                if will_split {
+                if fan_stop.is_some() {
                     self.abort = fan_stop.clone();
                 }
                 let mut child = *acc;
@@ -1668,7 +1678,7 @@ impl NnueSearch {
                 self.expect_all = kids_all;
                 let raw = self.negamax(&nb, &mut child, depth - 1, -(alpha + PVS_EPS), -alpha);
                 self.dev -= 1;
-                if will_split {
+                if fan_stop.is_some() {
                     self.abort = outer.clone();
                 }
                 if raw == ABORTED {

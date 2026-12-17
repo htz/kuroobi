@@ -16,7 +16,7 @@ searches, YBWC does the main work.
 | | Endgame (exact solve) | Game search (with a clock) | Fixed-depth and analysis search |
 | --- | --- | --- | --- |
 | Method | **YBWC** | **YBWC** | **YBWC + Lazy SMP in shallow iterations only** |
-| Nodes that split | 16+ empties (13+ when a thread is free) | 8+ remaining depth | 5+ remaining depth (6+ with 2 threads) |
+| Nodes that split | 16+ empties (13+ when a thread is free) | 9+ remaining depth (5+ when a thread is free) | 5+ remaining depth (6+ with 2 threads), 1 less when a thread is free |
 | Everyone reading the same tree | **Rejected** (idle time turns into duplicate work) | **Rejected** (more nodes) | **Used up to depth 10 only** (no work to split) |
 | Result (1 → 8 threads) | FFO 40–59: 182.3 → 25.9 s | — | **5.0–5.2×** at depth 30 |
 | Matches the sequential search | Value **does** (an exact solve has to) | **Not necessarily** | **Not necessarily** |
@@ -275,7 +275,7 @@ threads near the core count stops helping.
 
 The search that plays the midgame in games with a clock. It uses YBWC only.
 
-- At **8 or more remaining depth**, read the first move alone, then open the siblings (all of them from the start at null-window nodes expected to fail low)
+- At **9 or more remaining depth** (5 or more when a thread is free), read the first move alone, then open the siblings (all of them from the start at null-window nodes expected to fail low)
 - Siblings are read with a null window; at a PV node the parent re-reads the ones that exceeded the window with a wide window once all are in
 - A helper starts from a copy of the parent's history heuristic
 

@@ -4,7 +4,8 @@
 //! siblings shared among threads, and a time rule from the clock alone.
 
 use crate::time::Instant;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::{Relaxed, SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -29,10 +30,13 @@ const PROBE_DEPTH: [i8; 35] = [
 const MARGINS: [i32; 5] = [3, 4, 5, 6, 8];
 /// Past this many discs on the board the rest is searched exactly.
 const EXACT_DISCS: i32 = 60;
-/// Nodes this deep share their siblings after the first, or all of them where every one should fail low;
-/// 8 threads, depth 22, 107 positions: 6 / 7 / 8 gave 4.55 / 4.53 / 4.68 s.
+/// Nodes this deep share their siblings after the first, or all of them where every one should fail low.
 /// ProbCut probes never share: splitting them made 8 threads search 5-10x one thread's nodes in full-depth passes.
+const SPLIT_ALWAYS: i32 = 9;
+/// From here up to `SPLIT_ALWAYS` only while a thread has no work; 16 threads, depth 23: 1.22 -> 1.03 s.
 const SPLIT_MIN: i32 = 7;
+/// From here up only while an awake thread looks for work: waking one costs more than these nodes.
+const SPLIT_MIN_WANTED: i32 = 5;
 /// Looks for an open node before an idle thread sleeps, some 0.2 ms in all: nodes open every few
 /// microseconds and waking a thread costs more than that; with the split depth, 8 threads 8% faster.
 const IDLE_LOOKS: u32 = 1000;
@@ -245,6 +249,8 @@ impl Table {
     }
 }
 
+/// Aligned to keep what every node reads off the cache line of the `Arc`'s counts.
+#[repr(align(128))]
 struct Shared {
     nn: Arc<Nnue>,
     table: Table,
@@ -317,14 +323,14 @@ impl Fan {
     }
 
     fn search_kid(&self, w: &mut Worker, k: usize) {
-        let search = |stop: &Arc<AbortChain>| {
+        let search = |stop: AbortChain| {
             let pos = Position(self.moves[k]);
             let mut nb = self.board;
             let flipped = nb.make_move_bits(pos);
             let mut child = self.acc;
             w.sh.nn
                 .ix_apply(&mut child, pos, flipped, self.board.player());
-            let saved = w.stop.replace(stop.clone());
+            let saved = w.stop.replace(stop);
             w.expect_all = self.kid_all;
             let r = w.search(
                 &nb,
@@ -357,11 +363,10 @@ impl Fan {
         }
     }
 
-    fn help(&self, pool: &Arc<Pool>) -> bool {
+    fn help(&self, pool: &Arc<Pool>) {
         let mut w = self.worker(pool);
-        let ran = self.kids.search_free(|k| self.search_kid(&mut w, k));
+        self.kids.search_free(|k| self.search_kid(&mut w, k));
         self.kids.nodes.fetch_add(w.nodes, Relaxed);
-        ran
     }
 
     fn take_over(&self, pool: &Arc<Pool>) -> bool {
@@ -404,7 +409,7 @@ impl Pool {
 
     fn open_fan(&self, f: &Arc<Fan>) {
         self.fans.add(f);
-        if self.idle.load(Relaxed) > 0 {
+        if f.kids.depth() as i32 + 1 >= SPLIT_MIN && self.idle.load(SeqCst) > 0 {
             let _g = self.m.lock().unwrap();
             self.cv.notify_all();
         }
@@ -420,30 +425,21 @@ impl Pool {
     }
 
     fn worker_loop(self: Arc<Self>) {
-        let mut looks = 0;
-        loop {
-            if self.shutdown.load(Relaxed) {
-                return;
-            }
-            if self.fans.any_open() {
-                self.help(None);
-                looks = 0;
+        while !self.shutdown.load(Relaxed) {
+            let seen = self.fans.added();
+            if self.help(None) {
                 continue;
             }
-            if looks < IDLE_LOOKS {
-                looks += 1;
-                for _ in 0..16 {
-                    std::hint::spin_loop();
-                }
+            let news = || self.fans.added() != seen || self.shutdown.load(Relaxed);
+            if self.fans.look(IDLE_LOOKS, news) {
                 continue;
             }
-            looks = 0;
-            self.idle.fetch_add(1, Relaxed);
             let g = self.m.lock().unwrap();
-            if !self.fans.any_open() && !self.shutdown.load(Relaxed) {
+            self.idle.fetch_add(1, SeqCst);
+            if !news() {
                 drop(self.cv.wait(g).unwrap());
             }
-            self.idle.fetch_sub(1, Relaxed);
+            self.idle.fetch_sub(1, SeqCst);
         }
     }
 
@@ -457,7 +453,7 @@ impl Pool {
 struct Worker<'a> {
     sh: &'a Shared,
     /// The kid this worker searches for a fan, when it does.
-    stop: Option<Arc<AbortChain>>,
+    stop: Option<AbortChain>,
     pool: Option<Arc<Pool>>,
     /// The next search's node is expected to fail low on every move; taken at entry.
     expect_all: bool,
@@ -687,7 +683,7 @@ impl Worker<'_> {
         let mut best_move = NO_MOVE;
         // The kids are leaves outside the exact zone: their values do not depend on the window.
         let leaf_kids = depth == 1 && 64 - (empties - 1) <= EXACT_DISCS;
-        let split = self.pool.is_some() && depth >= SPLIT_MIN && !self.probe;
+        let may_split = self.pool.is_some() && depth >= SPLIT_MIN_WANTED && !self.probe;
         let kid_all = !pv && !all_node;
         let mut next: Option<(u8, Board, u64)> = None;
         let mut j = 0usize;
@@ -696,7 +692,7 @@ impl Worker<'_> {
                 self.rank(b, acc, &list[j..n], depth, &mut keys);
                 list[j] = pick(&mut keys, n - ranked);
             }
-            if split && n - j >= 2 && (j >= 1 || (all_node && !pv)) {
+            if may_split && n - j >= 2 && (j >= 1 || (all_node && !pv)) && self.splits_now(depth) {
                 if j >= ranked {
                     keys.sort_unstable();
                     for (m, &k) in list[j + 1..n].iter_mut().zip(&keys) {
@@ -766,6 +762,14 @@ impl Worker<'_> {
         }
         self.store(h, alpha0, beta, best, best_move, depth);
         Some((best, best_move))
+    }
+
+    /// Whether a node this deep is worth sharing now.
+    fn splits_now(&self, depth: i32) -> bool {
+        depth >= SPLIT_ALWAYS
+            || self.pool.as_ref().is_some_and(|p| {
+                p.fans.wanted() || (depth >= SPLIT_MIN && p.idle.load(Relaxed) > 0)
+            })
     }
 
     /// The siblings not searched yet, searched by every idle thread at once; the node's result.
