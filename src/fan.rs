@@ -1,6 +1,6 @@
 //! Siblings opened to idle threads (young brothers wait): the bookkeeping both searches share.
 
-use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
 use std::sync::{Arc, RwLock};
 
@@ -192,6 +192,7 @@ pub(crate) trait HasKids: Send + Sync {
 pub(crate) struct FanList<F> {
     fans: RwLock<Vec<Arc<F>>>,
     n: AtomicUsize,
+    added: AtomicUsize,
 }
 
 impl<F: HasKids> FanList<F> {
@@ -199,12 +200,19 @@ impl<F: HasKids> FanList<F> {
         FanList {
             fans: RwLock::new(Vec::new()),
             n: AtomicUsize::new(0),
+            added: AtomicUsize::new(0),
         }
+    }
+
+    /// Counts the fans ever opened: while it stands still, no closed fan has turned open.
+    pub(crate) fn added(&self) -> usize {
+        self.added.load(SeqCst)
     }
 
     pub(crate) fn add(&self, f: &Arc<F>) {
         self.fans.write().unwrap().push(f.clone());
         self.n.fetch_add(1, Relaxed);
+        self.added.fetch_add(1, SeqCst);
     }
 
     pub(crate) fn any_open(&self) -> bool {

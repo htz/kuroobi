@@ -104,6 +104,8 @@ const SEED_MIN_EMPTIES: u8 = if PVS_LIMIT > SELECTIVE_MIN_EMPTIES {
 };
 /// A null-window result at `PVS_LIMIT - 1` empties goes to the shared table when it cost this many nodes.
 const SHARE_MIN_NODES: u64 = 256;
+/// A null window from this many empties up looks in the private cache for a child that already cuts it.
+const NULL_WINDOW_ETC_MIN_EMPTIES: u8 = 7;
 const VALUE_INF: i32 = i32::MAX / 2;
 const ABORTED: i32 = i32::MIN + 1;
 const CORNER_MASK: u64 = 0x8100_0000_0000_0081;
@@ -318,6 +320,7 @@ struct SplitPoint {
     tt: *const HashTable,
     ev: *const OrderEval,
     group: *const AbortFlag<'static>,
+    stop: *const StopHandle,
     budget: *const ThreadBudget,
     cursor: std::sync::atomic::AtomicUsize,
     shared_lower: std::sync::atomic::AtomicI32,
@@ -377,6 +380,7 @@ unsafe fn help_split(sp: &SplitPoint) -> bool {
         let mut w = Worker::with_tables(tt, budget, group, sc);
         w.selective = sp.selective;
         w.nnue = sp.nnue.clone();
+        w.stop = unsafe { sp.stop.as_ref() };
         let mut child = m.child(&sp.board);
         if let Some(e) = ev.filter(|_| child.empty_count() >= PVS_LIMIT) {
             w.order_ix = e.indexer().init(child.black, child.white);
@@ -483,16 +487,18 @@ impl EndPool {
         None
     }
 
+    /// Takes the split away, then waits for its guards, which are raised before the split is read: sequentially
+    /// consistent on both sides, or each could miss the other.
     fn unregister_split(&self, i: usize, sp: &SplitPoint) {
         use std::sync::atomic::Ordering;
         let p = sp as *const SplitPoint as *mut SplitPoint;
         let _ = self.split_ptr[i].compare_exchange(
             p,
             std::ptr::null_mut(),
-            Ordering::AcqRel,
+            Ordering::SeqCst,
             Ordering::Relaxed,
         );
-        while self.split_guard[i].load(Ordering::Acquire) != 0 {
+        while self.split_guard[i].load(Ordering::SeqCst) != 0 {
             std::hint::spin_loop();
         }
     }
@@ -501,8 +507,8 @@ impl EndPool {
         use std::sync::atomic::Ordering;
         let mut order: [(u8, u8); SPLIT_SLOTS] = [(u8::MAX, 0); SPLIT_SLOTS];
         for (i, o) in order.iter_mut().enumerate() {
-            self.split_guard[i].fetch_add(1, Ordering::AcqRel);
-            let p = self.split_ptr[i].load(Ordering::Acquire);
+            self.split_guard[i].fetch_add(1, Ordering::SeqCst);
+            let p = self.split_ptr[i].load(Ordering::SeqCst);
             if !p.is_null() {
                 let e = unsafe { (*p).board.empty_count() };
                 *o = (64 - e, i as u8);
@@ -517,8 +523,8 @@ impl EndPool {
 
     fn help_slot(&self, i: usize, wanted: impl Fn(&SplitPoint) -> bool) -> bool {
         use std::sync::atomic::Ordering;
-        self.split_guard[i].fetch_add(1, Ordering::AcqRel);
-        let p = self.split_ptr[i].load(Ordering::Acquire);
+        self.split_guard[i].fetch_add(1, Ordering::SeqCst);
+        let p = self.split_ptr[i].load(Ordering::SeqCst);
         if p.is_null() || !wanted(unsafe { &*p }) {
             self.split_guard[i].fetch_sub(1, Ordering::Release);
             return false;
@@ -683,6 +689,17 @@ const fn build_sort_ladder(steps: [u8; 3]) -> [u8; 64] {
 
 fn child_hash_of(child: &Board) -> u64 {
     zobrist::board_hash(child.player_bb(), child.opponent_bb())
+}
+
+/// The lowest of `moves` in the first of `ranks` that holds any, in none of them last; 0 when there is none.
+#[inline(always)]
+fn first_by_rank(moves: u64, ranks: &[u64; 4]) -> u64 {
+    let mut pick = moves;
+    for r in ranks.iter().rev() {
+        let held = moves & r;
+        pick = if held != 0 { held } else { pick };
+    }
+    pick.isolate_lowest_one()
 }
 
 #[inline]
@@ -1098,7 +1115,7 @@ pub struct Solver {
     threads: usize,
     nnue: Option<NnueProbe>,
     scratch: Option<Scratch>,
-    /// An aborted solve may have stored bounds from a cut-off subtree.
+    /// Set between games.
     wipe: bool,
     budget: Option<std::sync::Arc<ThreadBudget>>,
     budget_handles: Vec<std::thread::JoinHandle<()>>,
@@ -1377,31 +1394,7 @@ impl Solver {
         let tt = &self.hash_table;
         let stop_ref = self.stop.as_ref();
         let root_abort = AbortFlag::root();
-        let watching = std::sync::atomic::AtomicBool::new(true);
-        let (value, nodes, best, root_back, warm) = std::thread::scope(|scope| {
-            struct StopWatch<'a>(&'a std::sync::atomic::AtomicBool);
-            impl Drop for StopWatch<'_> {
-                fn drop(&mut self) {
-                    self.0.store(false, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            let _watch = StopWatch(&watching);
-            // Helpers carry no stop handle; they see a stop through the root's abort flag.
-            // Without threads the root worker's own stop handle is the only way out.
-            if let Some(stop) =
-                stop_ref.filter(|_| cfg!(not(all(target_family = "wasm", target_os = "unknown"))))
-            {
-                let (abort, watching) = (&root_abort, &watching);
-                scope.spawn(move || {
-                    while watching.load(std::sync::atomic::Ordering::Relaxed) {
-                        if stop.is_stopped() {
-                            abort.abort();
-                            return;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                });
-            }
+        let (value, nodes, best, root_back, warm) = 'run: {
             let mut w = Worker::with_tables(tt, budget, &root_abort, root);
             w.stop = stop_ref;
             w.nnue = self.nnue.clone();
@@ -1413,7 +1406,7 @@ impl Solver {
                 let s = w.aspiration_width(&mut b, guess, width, ev);
                 w.selective = None;
                 w.tt.demote_to_seeds();
-                return (s, w.nodes, w.best, w.into_scratch(), None);
+                break 'run (s, w.nodes, w.best, w.into_scratch(), None);
             }
             let mut warm = None;
             if let Some(g) = self.exact_from {
@@ -1426,7 +1419,7 @@ impl Solver {
                     let mut sb = *board;
                     let s = w.aspiration_width(&mut sb, guess, WARM_ASPIRATION_WIDTH, ev);
                     w.selective = None;
-                    if t >= WARM_FALLBACK_T && !root_abort.aborted() {
+                    if t >= WARM_FALLBACK_T && s != ABORTED {
                         warm = Some((s, w.best));
                     }
                     guess = s - (s & 1);
@@ -1443,10 +1436,9 @@ impl Solver {
                 EndSolverMode::Perfect => w.perfect(&mut b, ev),
             };
             (v, w.nodes, w.best, w.into_scratch(), warm)
-        });
+        };
         self.scratch = Some(root_back);
         self.warm_rung = warm;
-        self.wipe = root_abort.aborted();
 
         EndSolverResult {
             best_move: best,
@@ -1769,6 +1761,7 @@ impl Worker<'_> {
             tt: self.tt,
             ev: ev.map_or(std::ptr::null(), |e| e),
             group: (&group as *const AbortFlag<'_>).cast(),
+            stop: self.stop.map_or(std::ptr::null(), |s| s),
             budget: self.budget,
             cursor: AtomicUsize::new(0),
             shared_lower: AtomicI32::new(lower),
@@ -1811,7 +1804,7 @@ impl Worker<'_> {
                 val = -self.pvs_ordered(&mut child, ch, -upper, -val, false, ev, m, mover);
             }
             if val == -ABORTED {
-                unwound = outer.aborted();
+                unwound = outer.aborted() || self.stop.is_some_and(|s| s.is_stopped());
                 cut_short = true;
                 break;
             }
@@ -2433,6 +2426,16 @@ impl Worker<'_> {
             }
             self.nodes += n as u64;
         }
+        if n_empties >= NULL_WINDOW_ETC_MIN_EMPTIES {
+            for c in children[forced..].iter() {
+                let e = cache_slot(&self.nw, zobrist::board_hash(c.player, c.opponent));
+                if e.player == c.player && e.opponent == c.opponent && i32::from(e.upper) <= -beta {
+                    let v = -i32::from(e.upper);
+                    cache_store(&mut self.nw, hash, player, opponent, alpha, beta, v, None);
+                    return v;
+                }
+            }
+        }
         for i in forced..n {
             let mut first = i;
             for j in i + 1..n {
@@ -2664,11 +2667,9 @@ impl Worker<'_> {
         &mut self,
         player: u64,
         opponent: u64,
-        ctx: &bitboard::FlipCtx,
         pos_bit: u64,
         flips: u64,
         empties: u64,
-        next_sibling: u64,
         alpha: i32,
         beta: i32,
         parity: u8,
@@ -2676,15 +2677,6 @@ impl Worker<'_> {
         let cp = opponent ^ flips;
         let co = player | flips | pos_bit;
         let child_hash = zobrist::board_hash(cp, co);
-        if next_sibling != 0 {
-            let jsq = next_sibling.trailing_zeros() as u8;
-            let jb = 1u64 << jsq;
-            let jf = ctx.flip(jsq);
-            if jf != 0 {
-                let h = zobrist::board_hash(opponent ^ jf, player | jf | jb);
-                prefetch(cache_slot(&self.l4, h));
-            }
-        }
         if let Some(h) = cache_cut(&self.l4, child_hash, cp, co, alpha, beta) {
             self.nodes += 1;
             return -h;
@@ -2766,52 +2758,33 @@ impl Worker<'_> {
                 lone |= e;
             }
         }
-        let lone = lone & legal;
-        let odd_moves = legal & odd & !lone;
-        let even_moves = legal & !odd;
-        let classes = [
-            lone,
-            odd_moves & CORNER_MASK,
-            even_moves & CORNER_MASK,
-            odd_moves & !CORNER_MASK,
-            even_moves & !CORNER_MASK,
-        ];
-        let mut best = alpha;
-        let mut class_ix = 0usize;
-        let mut cur = classes[0];
+        let ranks = [lone, odd & CORNER_MASK, CORNER_MASK, odd];
         let ctx = bitboard::FlipCtx::new(player, opponent);
+        let mut best = alpha;
+        let mut rest = legal;
+        let mut pos_bit = first_by_rank(rest, &ranks);
+        let mut flips = ctx.flip(pos_bit.trailing_zeros() as u8);
         loop {
-            while cur == 0 {
-                class_ix += 1;
-                if class_ix == 5 {
-                    cache_store(
-                        &mut self.l56,
-                        hash,
-                        player,
-                        opponent,
-                        alpha,
-                        beta,
-                        best,
-                        None,
-                    );
-                    return best;
-                }
-                cur = unsafe { *classes.get_unchecked(class_ix) };
-            }
-            let sq = cur.trailing_zeros() as u8;
-            cur &= cur - 1;
-            let pos_bit = 1u64 << sq;
-            let flips = ctx.flip(sq);
+            let sq = pos_bit.trailing_zeros() as u8;
+            rest ^= pos_bit;
+            let next_bit = first_by_rank(rest, &ranks);
+            let next_flips = if rest == 0 {
+                0
+            } else {
+                ctx.flip(next_bit.trailing_zeros() as u8)
+            };
             let child_parity = parity ^ quadrant_id(sq);
             let val = if n_empties == 5 {
+                if rest != 0 {
+                    let (cp, co) = (opponent ^ next_flips, player | next_flips | next_bit);
+                    prefetch(cache_slot(&self.l4, zobrist::board_hash(cp, co)));
+                }
                 self.child5(
                     player,
                     opponent,
-                    &ctx,
                     pos_bit,
                     flips,
                     empties,
-                    cur,
                     -beta,
                     -best,
                     child_parity,
@@ -2845,6 +2818,20 @@ impl Worker<'_> {
                 return val;
             }
             best = best.max(val);
+            if rest == 0 {
+                cache_store(
+                    &mut self.l56,
+                    hash,
+                    player,
+                    opponent,
+                    alpha,
+                    beta,
+                    best,
+                    None,
+                );
+                return best;
+            }
+            (pos_bit, flips) = (next_bit, next_flips);
         }
     }
 
@@ -3468,7 +3455,7 @@ impl Worker<'_> {
         };
 
         out.len = n;
-        if n_empties > PVS_LIMIT {
+        if n_empties >= PVS_LIMIT {
             for m in out.iter() {
                 self.tt.prefetch(zobrist::board_hash(
                     o ^ m.flipped,
@@ -4132,6 +4119,39 @@ mod tests {
             ply += 1;
         }
         b
+    }
+
+    #[cfg(not(feature = "nnue-order"))]
+    #[test]
+    fn a_solve_after_a_stopped_one_is_exact() {
+        let ev = OrderEval::zeroed();
+        let stop = StopHandle::new();
+        for threads in [1, 4] {
+            let mut solver = Solver::new(16);
+            solver.set_threads(threads);
+            solver.set_stop(Some(stop.clone()));
+            for empties in 15..=20 {
+                let b = position_with_empties(empties);
+                let solve =
+                    |s: &mut Solver| s.solve_with_eval(EndSolverMode::Perfect, &b, Some(&ev));
+                let want = solve(&mut Solver::new(16)).value;
+                for micros in [100, 1_000, 5_000, 20_000] {
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| {
+                            std::thread::sleep(std::time::Duration::from_micros(micros));
+                            stop.stop();
+                        });
+                        solve(&mut solver);
+                    });
+                    stop.reset();
+                    assert_eq!(
+                        solve(&mut solver).value,
+                        want,
+                        "{empties} empties, {micros} us"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 
 /// The file's contents, decompressed when it starts with a zstd frame.
 pub fn open(path: &Path) -> std::io::Result<Box<dyn Read>> {
-    let f = BufReader::new(std::fs::File::open(path)?);
+    let f = BufReader::with_capacity(1 << 17, std::fs::File::open(path)?);
     #[cfg(not(target_arch = "wasm32"))]
     return unpacked(f);
     #[cfg(target_arch = "wasm32")]

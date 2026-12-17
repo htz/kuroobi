@@ -4,18 +4,33 @@ use crate::color::Color;
 use crate::pattern::Pattern;
 use crate::position::Position;
 
-pub const MAX_MASKS: usize = 80;
+pub const MAX_MASKS: usize = 32;
 const _: () = assert!(MAX_MASKS.is_multiple_of(16));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PatternIndices {
     idx: [u16; MAX_MASKS],
+    /// The same masks with the colours exchanged, kept up to date alongside: cheaper than a table lookup per mask at every evaluation.
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    swapped: [u16; MAX_MASKS],
 }
 
 impl PatternIndices {
     pub const ZERO: PatternIndices = PatternIndices {
         idx: [0u16; MAX_MASKS],
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        swapped: [0u16; MAX_MASKS],
     };
+
+    /// The indices as `player` reads them.
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[inline(always)]
+    pub fn view(&self, player: Color) -> &[u16; MAX_MASKS] {
+        match player {
+            Color::Black => &self.idx,
+            Color::White => &self.swapped,
+        }
+    }
 
     #[inline]
     pub fn raw(&self) -> &[u16; MAX_MASKS] {
@@ -104,6 +119,10 @@ impl PatternIndexer {
                     index = index * 3 + absolute_digit(black, white, sq);
                 }
                 indices.idx[mask_id] = index;
+                #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+                {
+                    indices.swapped[mask_id] = self.swapped_index(mask_id, index as usize) as u16;
+                }
                 mask_id += 1;
             }
         }
@@ -112,16 +131,18 @@ impl PatternIndexer {
 
     #[inline]
     pub fn apply(&self, indices: &mut PatternIndices, pos: Position, flipped: u64, mover: Color) {
-        let mover_digit = mover.index() as u16;
-        let mover_diff = mover_digit.wrapping_sub(2);
-        let flip_diff = mover_digit.wrapping_sub(1 - mover_digit);
+        #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+        let (mover_diff, flip_diff) = {
+            let d = mover.index() as u16;
+            (d.wrapping_sub(2), d.wrapping_sub(1 - d))
+        };
         #[cfg(target_arch = "aarch64")]
         unsafe {
             self.apply_neon(indices, pos.index(), mover_diff, flipped, flip_diff)
         }
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
         unsafe {
-            self.apply_avx2(indices, pos.index(), mover_diff, flipped, flip_diff)
+            self.apply_avx2(indices, pos.index(), flipped, mover)
         }
         #[cfg(not(any(
             target_arch = "aarch64",
@@ -174,40 +195,39 @@ impl PatternIndexer {
         }
     }
 
-    /// [`PatternIndexer::apply_neon`] with sixteen masks per register.
+    /// Both colours' indices at once: the mover's lose two digit weights at `pos` and one at each flip,
+    /// the other side's lose one at `pos` and gain one at each flip.
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    #[inline]
-    unsafe fn apply_avx2(
-        &self,
-        indices: &mut PatternIndices,
-        pos: u8,
-        mover_diff: u16,
-        flipped: u64,
-        flip_diff: u16,
-    ) {
+    #[inline(always)]
+    unsafe fn apply_avx2(&self, indices: &mut PatternIndices, pos: u8, flipped: u64, mover: Color) {
         use core::arch::x86_64::*;
         const V: usize = MAX_MASKS / 16;
-        let dst = indices.idx.as_mut_ptr() as *mut __m256i;
-        let mut acc = [_mm256_setzero_si256(); V];
-        for (i, a) in acc.iter_mut().enumerate() {
-            *a = _mm256_loadu_si256(dst.add(i));
-        }
-        let mul_add = |acc: &mut [__m256i; V], sq: usize, diff: u16| {
+        let weight = |sq: usize, i: usize| {
             let row = self.dense_pow3.get_unchecked(sq).as_ptr() as *const __m256i;
-            let d = _mm256_set1_epi16(diff as i16);
-            for (i, a) in acc.iter_mut().enumerate() {
-                *a = _mm256_add_epi16(*a, _mm256_mullo_epi16(_mm256_loadu_si256(row.add(i)), d));
-            }
+            _mm256_loadu_si256(row.add(i))
         };
-        mul_add(&mut acc, pos as usize, mover_diff);
+        let mut flips = [_mm256_setzero_si256(); V];
         let mut f = flipped;
         while f != 0 {
             let sq = f.trailing_zeros() as usize;
             f &= f - 1;
-            mul_add(&mut acc, sq, flip_diff);
+            for (i, a) in flips.iter_mut().enumerate() {
+                *a = _mm256_add_epi16(*a, weight(sq, i));
+            }
         }
-        for (i, a) in acc.iter().enumerate() {
-            _mm256_storeu_si256(dst.add(i), *a);
+        let (own, other) = match mover {
+            Color::Black => (&mut indices.idx, &mut indices.swapped),
+            Color::White => (&mut indices.swapped, &mut indices.idx),
+        };
+        let own = own.as_mut_ptr() as *mut __m256i;
+        let other = other.as_mut_ptr() as *mut __m256i;
+        for (i, &s) in flips.iter().enumerate() {
+            let p = weight(pos as usize, i);
+            let less = _mm256_add_epi16(_mm256_add_epi16(p, p), s);
+            let a = _mm256_sub_epi16(_mm256_loadu_si256(own.add(i)), less);
+            let b = _mm256_sub_epi16(_mm256_loadu_si256(other.add(i)), _mm256_sub_epi16(p, s));
+            _mm256_storeu_si256(own.add(i), a);
+            _mm256_storeu_si256(other.add(i), b);
         }
     }
 
@@ -259,8 +279,21 @@ impl PatternIndexer {
         score
     }
 
+    /// Each mask's row for the side to move: its `mask_off` plus its index as that side reads it.
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[inline(always)]
+    pub fn player_rows(
+        indices: &PatternIndices,
+        player: Color,
+        mask_off: &[u32; MAX_MASKS],
+    ) -> [u32; MAX_MASKS] {
+        let view = indices.view(player);
+        std::array::from_fn(|m| mask_off[m] + view[m] as u32)
+    }
+
     /// The colour-swapped position's rows: `mask_off[m]` plus mask `m`'s index after [`Self::swapped_index`].
     #[inline]
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
     pub fn swapped_rows(&self, indices: &PatternIndices, mask_off: &[u32]) -> [u32; MAX_MASKS] {
         let mut f = [0u32; MAX_MASKS];
         unsafe {

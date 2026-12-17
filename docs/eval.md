@@ -58,7 +58,9 @@ Implementation notes:
 - The update is a `wrapping_add` of `digit_diff.wrapping_mul(pow3)`. The
   difference is two's complement, but since the true result always fits in
   `0..3^size` the wrapping arithmetic is exactly correct
-- `PatternIndices` is a `Copy` type of `[u16; 80]` (160 bytes). A child's
+- `PatternIndices` is a `Copy` type of `[u16; 32]` (64 bytes). x86-64 builds
+  with AVX2 keep the colour-swapped indices beside it (128 bytes): updating
+  both costs less than a swap-table lookup per mask at each evaluation. A child's
   indices are a copy of the parent's with the move applied, never an
   undo: copying is fewer instructions than walking the flips back, and it
   breaks the dependency chain an undo would form
@@ -115,14 +117,18 @@ more memory traffic than rebuilding at the leaves.
 The search runs the network in integers (`nnue/stack_q.rs`, built by
 `Nnue::quantize`, which must be called after loading):
 
-- Both tables in **i16**, one copy per side to move with White's
-  pre-swapped, so the absolute-colour indices address rows directly and
-  each evaluation reads one copy. NEON sums the rows a lane group at a
+- Both tables in **i16**, each starting on a 64-byte line, read through the side
+  to move's indices. NEON sums the rows a lane group at a
   time in independent registers, prefetching the next rows, so the 32 rows
   do not form one serial dependency chain
 - The stack's two hidden layers in **i8** weights and its output layer in
   **i16**, with i32 sums. The i8 weights are laid out for
-  `vdotq_laneq_s32`; AVX2 and WebAssembly read a copy as i16 pairs
+  `vdotq_laneq_s32`, which is also `vpdpbusd`'s order; WebAssembly reads a copy as i16 pairs
+- On x86-64 (`nnue/stack_q/x86.rs`) the CPU is asked at run time: AVX-512 with
+  VNNI sums both tables in one pass of twelve registers; otherwise AVX2 sums
+  them eight registers at a time, and the hidden layers use AVX-VNNI where
+  there is one, else `vpmaddubsw` on weights bounded so that no pair of
+  products saturates, with the few that exceed the bound added back exactly
 
 **i16 is the precision of the tables.** f32 and i32 cost about five times
 the time for no measurable accuracy; i16 loses about 0.1% of MSE.

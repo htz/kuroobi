@@ -64,8 +64,8 @@ Moves with smaller keys are read first.
 
 | Remaining depth | Key |
 | --- | --- |
-| 1–2 | History, and a static score for corners and squares next to them |
-| 3 or more | The opponent's mobility (replies to corners count double). History only breaks ties |
+| 1 | History, and a static score for corners and squares next to them |
+| 2 or more | The opponent's mobility (replies to corners count double). History only breaks ties |
 | 10 or more | On top of that, the child's eval, at 3 moves of mobility per disc |
 
 - **Corners** get a bonus worth 1 move of mobility; C and X squares a penalty of a tenth of that
@@ -84,7 +84,7 @@ Moves with smaller keys are read first.
 />
 
 **The heavier the scoring, the deeper the nodes it is kept to.** Mobility, a mere count, from
-depth 3; NNUE from depth 10. Some changes helped with moves and values unchanged.
+depth 2; NNUE from depth 10. Some changes helped with moves and values unchanged.
 
 - **ETC** — At null-window nodes of depth 6 or more, every child's transposition-table entry is looked up before reading. Time -2.0%
 - **1 remaining depth** — The children are leaves, so they are evaluated directly without calling the search function. Time -2.5%

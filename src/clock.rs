@@ -30,13 +30,16 @@ const MARGINS: [i32; 5] = [3, 4, 5, 6, 8];
 /// Past this many discs on the board the rest is searched exactly.
 const EXACT_DISCS: i32 = 60;
 /// Nodes this deep share their siblings after the first, or all of them where every one should fail low;
-/// 8 threads, depth 24: 7 / 8 / 10 gave 2.03 / 1.87 / 1.89 s.
+/// 8 threads, depth 22, 107 positions: 6 / 7 / 8 gave 4.55 / 4.53 / 4.68 s.
 /// ProbCut probes never share: splitting them made 8 threads search 5-10x one thread's nodes in full-depth passes.
-const SPLIT_MIN: i32 = 8;
+const SPLIT_MIN: i32 = 7;
+/// Looks for an open node before an idle thread sleeps, some 0.2 ms in all: nodes open every few
+/// microseconds and waking a thread costs more than that; with the split depth, 8 threads 8% faster.
+const IDLE_LOOKS: u32 = 1000;
 const HISTORY_DECAY: i32 = 8;
 /// From this depth the opponent's mobility orders the moves, history only breaking ties;
-/// band at depth 24, 1 thread: 6.1 -> 5.3 s.
-const MOBILITY_ORDER_DEPTH: i32 = 3;
+/// band at depth 24, 1 thread: 6.1 -> 5.3 s from depth 3. From 2 instead, 107 positions at depth 20: 5% fewer nodes.
+const MOBILITY_ORDER_DEPTH: i32 = 2;
 /// From this depth the kid's evaluation joins the key, in mobility units per disc: 5.3 -> 5.0 s.
 const EVAL_ORDER_DEPTH: i32 = 10;
 const EVAL_ORDER_WEIGHT: f32 = 3.0;
@@ -272,6 +275,21 @@ fn kid_board(b: &Board, sq: u8) -> (Board, u64) {
     (nb, flipped)
 }
 
+/// Takes the smallest of the first `n` keys out; its move. Whole vectors, the empty keys included:
+/// a branch per key made the game search 5% slower.
+#[inline(always)]
+fn pick(keys: &mut [i64; 32], n: usize) -> u8 {
+    let mut low = [i64::MAX; 8];
+    for eight in keys.as_chunks::<8>().0.iter().take(n.div_ceil(8)) {
+        for (l, &k) in low.iter_mut().zip(eight) {
+            *l = k.min(*l);
+        }
+    }
+    let k = low.into_iter().fold(i64::MAX, i64::min);
+    keys[(k >> 8) as usize & 31] = i64::MAX;
+    k as u8
+}
+
 /// One node's unsearched siblings, open to every idle thread.
 struct Fan {
     kids: Kids,
@@ -402,14 +420,24 @@ impl Pool {
     }
 
     fn worker_loop(self: Arc<Self>) {
+        let mut looks = 0;
         loop {
             if self.shutdown.load(Relaxed) {
                 return;
             }
             if self.fans.any_open() {
                 self.help(None);
+                looks = 0;
                 continue;
             }
+            if looks < IDLE_LOOKS {
+                looks += 1;
+                for _ in 0..16 {
+                    std::hint::spin_loop();
+                }
+                continue;
+            }
+            looks = 0;
             self.idle.fetch_add(1, Relaxed);
             let g = self.m.lock().unwrap();
             if !self.fans.any_open() && !self.shutdown.load(Relaxed) {
@@ -452,6 +480,12 @@ impl Worker<'_> {
         if self.stop.as_ref().is_some_and(|s| s.stopped()) {
             return true;
         }
+        self.late()
+    }
+
+    /// The clock and the caller's stop, looked at every 1024 nodes.
+    #[inline]
+    fn late(&mut self) -> bool {
         if self.nodes & 1023 == 0 {
             let late =
                 self.sh.epoch.elapsed().as_nanos() as u64 > self.sh.deadline_ns.load(Relaxed);
@@ -496,28 +530,35 @@ impl Worker<'_> {
         best
     }
 
-    fn sort(&self, b: &Board, acc: &PatternIndices, list: &mut [u8], depth: i32) {
-        let side = b.player() as usize & 1;
-        let rank = |m: u8| -(self.history[side][m as usize] + STATIC_BONUS[m as usize]);
-        if depth < MOBILITY_ORDER_DEPTH {
-            list.sort_by_key(|&m| rank(m));
-            return;
-        }
-        list.sort_by_cached_key(|&m| {
-            let (nb, flipped) = kid_board(b, m);
-            let legal = nb.movable();
-            let mobility = (legal.count_ones() + (legal & CORNERS).count_ones()) as i32;
-            let mut key = rank(m) + mobility * MOBILITY_UNIT;
-            if depth >= EVAL_ORDER_DEPTH {
-                let mut child = *acc;
-                self.sh
-                    .nn
-                    .ix_apply(&mut child, Position(m), flipped, b.player());
-                let v = self.sh.nn.eval_from_indices(&child, &nb);
-                key += (v * (EVAL_ORDER_WEIGHT * MOBILITY_UNIT as f32)) as i32;
+    /// Ordering keys for `list`, smallest first, each with its move in the low byte; ties keep the list's order.
+    #[inline]
+    fn rank(&self, b: &Board, acc: &PatternIndices, list: &[u8], depth: i32, keys: &mut [i64; 32]) {
+        let history = &self.history[b.player() as usize & 1];
+        for (i, (&m, out)) in list.iter().zip(keys).enumerate() {
+            let sq = m as usize & 63;
+            let mut key = -(history[sq] + STATIC_BONUS[sq]);
+            if depth >= MOBILITY_ORDER_DEPTH {
+                key += self.reply_key(b, acc, m, depth);
             }
-            key
-        });
+            *out = (key as i64) << 16 | (i << 8) as i64 | m as i64;
+        }
+    }
+
+    /// The part of a move's key that needs the position after it.
+    fn reply_key(&self, b: &Board, acc: &PatternIndices, m: u8, depth: i32) -> i32 {
+        let (nb, flipped) = kid_board(b, m);
+        let legal = nb.movable();
+        let mobility = (legal.count_ones() + (legal & CORNERS).count_ones()) as i32;
+        let mut key = mobility * MOBILITY_UNIT;
+        if depth >= EVAL_ORDER_DEPTH {
+            let mut child = *acc;
+            self.sh
+                .nn
+                .ix_apply(&mut child, Position(m), flipped, b.player());
+            let v = self.sh.nn.eval_from_indices(&child, &nb);
+            key += (v * (EVAL_ORDER_WEIGHT * MOBILITY_UNIT as f32)) as i32;
+        }
+        key
     }
 
     /// (score, best move), `None` once the search was stopped.
@@ -626,14 +667,18 @@ impl Worker<'_> {
                 }
             }
         }
-        let mut sorted = n;
+        // From `ranked` on the moves go by key, each picked as it is needed.
+        let mut ranked = n;
         if tt_move < NO_MOVE && moves >> tt_move & 1 == 1 {
             let i = list[..n].iter().position(|&x| x == tt_move).unwrap();
             list.swap(0, i);
-            sorted = 1;
+            if n > 3 {
+                ranked = 1;
+            }
         } else if n > 2 {
-            self.sort(b, acc, &mut list[..n], depth);
+            ranked = 0;
         }
+        let mut keys = [i64::MAX; 32];
 
         let mover = b.player();
         let side = mover as usize & 1;
@@ -647,10 +692,17 @@ impl Worker<'_> {
         let mut next: Option<(u8, Board, u64)> = None;
         let mut j = 0usize;
         while j < n {
-            if j == sorted && n > j + 2 {
-                self.sort(b, acc, &mut list[j..n], depth);
+            if j == ranked {
+                self.rank(b, acc, &list[j..n], depth, &mut keys);
+                list[j] = pick(&mut keys, n - ranked);
             }
             if split && n - j >= 2 && (j >= 1 || (all_node && !pv)) {
+                if j >= ranked {
+                    keys.sort_unstable();
+                    for (m, &k) in list[j + 1..n].iter_mut().zip(&keys) {
+                        *m = k as u8;
+                    }
+                }
                 let (rest, tried) = (&list[j..n], &list[..j]);
                 return self.split(
                     b, acc, h, rest, tried, depth, alpha, alpha0, beta, pv, best, best_move,
@@ -659,6 +711,9 @@ impl Worker<'_> {
             }
             let sq = list[j];
             j += 1;
+            if j > ranked && j < n {
+                list[j] = pick(&mut keys, n - ranked);
+            }
             let v = if leaf_kids {
                 self.leaf_child(b, acc, sq, alpha, beta, j == 1)?
             } else {
@@ -821,7 +876,7 @@ impl Worker<'_> {
     #[inline]
     fn leaf(&mut self, nb: &Board, acc: &PatternIndices) -> Option<i32> {
         self.nodes += 1;
-        if self.aborted() {
+        if self.late() {
             return None;
         }
         if nb.movable() != 0 {
@@ -833,7 +888,7 @@ impl Worker<'_> {
             return Some(final_score_bb(nb.player_bb(), nb.opponent_bb()));
         }
         self.nodes += 1;
-        if self.aborted() {
+        if self.late() {
             return None;
         }
         Some(-self.eval(&p, acc))

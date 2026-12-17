@@ -1,13 +1,6 @@
 //! The stacked read-out in integers, the form the search runs.
 
-#[cfg(any(
-    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    )
-))]
+#[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 use super::ACC_DIMS;
 use super::{
     so_stage, Dims, MainDims, Nnue, NnueOf, Scratch, H, PA_DIMS, SO_L1, SO_L2, SO_OUT_IN, SO_SKIP,
@@ -18,31 +11,24 @@ use crate::pattern_index::{PatternIndices, MAX_MASKS};
 #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 use std::arch::aarch64::{int16x8_t, int16x8x4_t, int32x4_t, int8x16_t, int8x16x2_t, int8x8_t};
 
+#[cfg(all(
+    target_arch = "x86_64",
+    target_feature = "avx2",
+    not(feature = "nnue-scalar")
+))]
+mod x86;
+
 /// Rows are scaled so that `1.0` is this many steps.
 const ROW_ONE: i32 = 512;
 /// A row lane is clamped at this before the product, two steps short of `ROW_ONE`, so the product of two clamped lanes fits a byte.
 const ROW_CLAMP: i16 = 510;
 /// `L1`'s input, padded to whole 16-byte groups plus two extra chunks of four so the mobility lane (index 256) has a home.
-#[cfg(any(
-    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    )
-))]
+#[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 const L1_IN: usize = SO_SKIP + 8;
 #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 const L1_CHUNKS: usize = L1_IN / 4;
 /// `L2`'s input is `L1`'s output twice: squared and plain.
-#[cfg(any(
-    all(target_arch = "aarch64", not(feature = "nnue-scalar")),
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    )
-))]
+#[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 const L2_IN: usize = SO_L1 * 2;
 #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
 const L2_CHUNKS: usize = L2_IN / 4;
@@ -76,47 +62,13 @@ unsafe fn prefetch_row(ft: *const i16, pa: *const i16, r: u32) {
     }
 }
 
-/// Starts loading every 64 B line of row `r` in both tables.
-#[cfg(all(
-    target_arch = "x86_64",
-    target_feature = "avx2",
-    not(feature = "nnue-scalar")
-))]
-#[inline(always)]
-unsafe fn prefetch_row_x86(ft: *const i16, pa: *const i16, r: u32) {
-    let (hp, pp) = (
-        ft.add(r as usize * ACC_DIMS) as *const u8,
-        pa.add(r as usize * PA_DIMS) as *const u8,
-    );
-    for l in 0..ACC_DIMS * 2 / 64 {
-        crate::prefetch::l1(hp.add(l * 64));
-    }
-    for l in 0..PA_DIMS * 2 / 64 {
-        crate::prefetch::l1(pp.add(l * 64));
-    }
-}
-
-/// Inputs of one layer as 16-bit lanes, aligned for 32 B loads.
-#[cfg(any(
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    ),
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-#[repr(align(32))]
+/// Inputs of one layer as 16-bit lanes.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[repr(align(16))]
 struct Lanes<A>(A);
 
-/// Weights packed for `_mm256_madd_epi16` and `i32x4_dot_i16x8`: for input pair `p` and output `o`, `w[o][2p]` and `w[o][2p + 1]` sit at `(p * n_out + o) * 2`.
-#[cfg(any(
-    all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    ),
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
+/// Weights packed for `i32x4_dot_i16x8`: for input pair `p` and output `o`, `w[o][2p]` and `w[o][2p + 1]` sit at `(p * n_out + o) * 2`.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 fn pair_pack(packed: &[i8], n_out: usize, n_in: usize) -> Vec<i16> {
     let mut out = vec![0i16; n_out * n_in];
     for o in 0..n_out {
@@ -229,39 +181,76 @@ fn packed_index(out: usize, inp: usize, n_out: usize) -> usize {
     (inp / 4 * n_out + out) * 4 + inp % 4
 }
 
+/// A weight table that starts on a 64 B line, so its rows cross no line boundary they do not have to.
+pub(super) struct Aligned<T> {
+    buf: Vec<T>,
+    at: usize,
+}
+
+impl<T: Copy + Default> Aligned<T> {
+    pub(super) fn new(len: usize) -> Self {
+        let mut buf = vec![T::default(); len + 64 / size_of::<T>()];
+        let at = buf.as_ptr().align_offset(64);
+        buf.truncate(at + len);
+        Aligned { buf, at }
+    }
+}
+
+impl<T: Copy + Default> Default for Aligned<T> {
+    fn default() -> Self {
+        Aligned::new(0)
+    }
+}
+
+impl<T: Copy + Default> FromIterator<T> for Aligned<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(it: I) -> Self {
+        let v: Vec<T> = it.into_iter().collect();
+        let mut out = Aligned::new(v.len());
+        out.copy_from_slice(&v);
+        out
+    }
+}
+
+impl<T> std::ops::Deref for Aligned<T> {
+    type Target = [T];
+    #[inline(always)]
+    fn deref(&self) -> &[T] {
+        unsafe { self.buf.get_unchecked(self.at..) }
+    }
+}
+
+impl<T> std::ops::DerefMut for Aligned<T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.buf[self.at..]
+    }
+}
+
 pub(super) struct StackQ<D: Dims> {
     /// Transformer rows, `[feature][ACC]`, read through the side to move's features ([`NnueOf::features_player`]).
-    ft_b: Vec<i16>,
-    ft_bias: Vec<i16>,
+    ft_b: Aligned<i16>,
+    ft_bias: Aligned<i16>,
     /// Phase-adaptive rows, `[bucket][feature][PA]`.
-    pa_b: Vec<i16>,
-    pa_bias: Vec<i16>,
+    pa_b: Aligned<i16>,
+    pa_bias: Aligned<i16>,
     /// Per stage, packed (see [`packed_index`]).
-    l1_w: Vec<i8>,
+    l1_w: Aligned<i8>,
     /// Per stage, with `128 * rowsum` folded in for the shifted input.
-    l1_b: Vec<i32>,
-    l2_w: Vec<i8>,
-    l2_b: Vec<i32>,
-    out_w: Vec<i16>,
+    l1_b: Aligned<i32>,
+    l2_w: Aligned<i8>,
+    l2_b: Aligned<i32>,
+    out_w: Aligned<i16>,
     out_b: Vec<i32>,
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "avx2",
+        not(feature = "nnue-scalar")
+    ))]
+    x86: x86::Extra,
     /// `l1_w` and `l2_w` per stage again, as [`pair_pack`] lays them out.
-    #[cfg(any(
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx2",
-            not(feature = "nnue-scalar")
-        ),
-        all(target_arch = "wasm32", target_feature = "simd128")
-    ))]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     l1_pairs: Vec<i16>,
-    #[cfg(any(
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx2",
-            not(feature = "nnue-scalar")
-        ),
-        all(target_arch = "wasm32", target_feature = "simd128")
-    ))]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     l2_pairs: Vec<i16>,
     /// Evaluations by board, shared by every thread; rebuilt with the weights.
     pub(super) cache: Vec<super::EvalSlot>,
@@ -271,33 +260,25 @@ pub(super) struct StackQ<D: Dims> {
 impl<D: Dims> Default for StackQ<D> {
     fn default() -> Self {
         StackQ {
-            ft_b: Vec::new(),
-            ft_bias: Vec::new(),
-            pa_b: Vec::new(),
-            pa_bias: Vec::new(),
-            l1_w: Vec::new(),
-            l1_b: Vec::new(),
-            l2_w: Vec::new(),
-            l2_b: Vec::new(),
-            out_w: Vec::new(),
+            ft_b: Aligned::default(),
+            ft_bias: Aligned::default(),
+            pa_b: Aligned::default(),
+            pa_bias: Aligned::default(),
+            l1_w: Aligned::default(),
+            l1_b: Aligned::default(),
+            l2_w: Aligned::default(),
+            l2_b: Aligned::default(),
+            out_w: Aligned::default(),
             out_b: Vec::new(),
-            #[cfg(any(
-                all(
-                    target_arch = "x86_64",
-                    target_feature = "avx2",
-                    not(feature = "nnue-scalar")
-                ),
-                all(target_arch = "wasm32", target_feature = "simd128")
+            #[cfg(all(
+                target_arch = "x86_64",
+                target_feature = "avx2",
+                not(feature = "nnue-scalar")
             ))]
+            x86: Default::default(),
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             l1_pairs: Vec::new(),
-            #[cfg(any(
-                all(
-                    target_arch = "x86_64",
-                    target_feature = "avx2",
-                    not(feature = "nnue-scalar")
-                ),
-                all(target_arch = "wasm32", target_feature = "simd128")
-            ))]
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             l2_pairs: Vec::new(),
             cache: Vec::new(),
             dims: std::marker::PhantomData,
@@ -313,12 +294,18 @@ pub(super) fn row(v: f32) -> i16 {
 
 impl<D: Dims> StackQ<D> {
     pub(super) fn build(net: &NnueOf<D>) -> Self {
-        let rows = |t: &[f32]| -> Vec<i16> { t.iter().map(|&v| row(v)).collect() };
+        let rows = |t: &[f32]| {
+            let mut out = Aligned::new(t.len());
+            for (o, &v) in out.iter_mut().zip(t) {
+                *o = row(v);
+            }
+            out
+        };
         StackQ::build_from_rows(net, rows(&net.ft), rows(&net.pa))
     }
 
     /// `ft_b` and `pa_b` are Black's transformer and phase rows already in [`row`] units; the rest comes from `net`.
-    pub(super) fn build_from_rows(net: &NnueOf<D>, ft_b: Vec<i16>, pa_b: Vec<i16>) -> Self {
+    pub(super) fn build_from_rows(net: &NnueOf<D>, ft_b: Aligned<i16>, pa_b: Aligned<i16>) -> Self {
         const {
             assert!(D::SKIP.is_multiple_of(16) && D::OUT_IN.is_multiple_of(16));
             assert!(D::H.is_multiple_of(8) && D::PA.is_multiple_of(8));
@@ -339,10 +326,10 @@ impl<D: Dims> StackQ<D> {
         let pa_bias = net.pa_bias.iter().map(|&v| row(v)).collect();
 
         let qi8 = |v: f32| -> i8 { (v * 64.0).round().clamp(-127.0, 127.0) as i8 };
-        let mut l1_w = vec![0i8; SO_STAGES * l1_chunks * 4 * D::L1];
-        let mut l1_b = vec![0i32; SO_STAGES * D::L1];
-        let mut l2_w = vec![0i8; SO_STAGES * l2_chunks * 4 * D::L2];
-        let mut l2_b = vec![0i32; SO_STAGES * D::L2];
+        let mut l1_w = Aligned::<i8>::new(SO_STAGES * l1_chunks * 4 * D::L1);
+        let mut l1_b = Aligned::<i32>::new(SO_STAGES * D::L1);
+        let mut l2_w = Aligned::<i8>::new(SO_STAGES * l2_chunks * 4 * D::L2);
+        let mut l2_b = Aligned::<i32>::new(SO_STAGES * D::L2);
         for st in 0..SO_STAGES {
             let l1 = &mut l1_w[st * l1_chunks * 4 * D::L1..(st + 1) * l1_chunks * 4 * D::L1];
             for o in 0..D::L1 {
@@ -369,7 +356,7 @@ impl<D: Dims> StackQ<D> {
                 l2_b[st * D::L2 + o] = b + 128 * sum;
             }
         }
-        let mut out_w = vec![0i16; SO_STAGES * out_in];
+        let mut out_w = Aligned::<i16>::new(SO_STAGES * out_in);
         let mut out_b = vec![0i32; SO_STAGES];
         for st in 0..SO_STAGES {
             let mut sum = 0i32;
@@ -382,14 +369,7 @@ impl<D: Dims> StackQ<D> {
             out_b[st] = b + 128 * sum;
         }
 
-        #[cfg(any(
-            all(
-                target_arch = "x86_64",
-                target_feature = "avx2",
-                not(feature = "nnue-scalar")
-            ),
-            all(target_arch = "wasm32", target_feature = "simd128")
-        ))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         let (l1_pairs, l2_pairs) = {
             let (n1, n2) = (l1_chunks * 4 * D::L1, l2_chunks * 4 * D::L2);
             let mut a = Vec::with_capacity(SO_STAGES * n1);
@@ -401,7 +381,8 @@ impl<D: Dims> StackQ<D> {
             (a, b)
         };
 
-        StackQ {
+        #[allow(unused_mut)]
+        let mut q = StackQ {
             ft_b,
             ft_bias,
             pa_b,
@@ -412,23 +393,15 @@ impl<D: Dims> StackQ<D> {
             l2_b,
             out_w,
             out_b,
-            #[cfg(any(
-                all(
-                    target_arch = "x86_64",
-                    target_feature = "avx2",
-                    not(feature = "nnue-scalar")
-                ),
-                all(target_arch = "wasm32", target_feature = "simd128")
+            #[cfg(all(
+                target_arch = "x86_64",
+                target_feature = "avx2",
+                not(feature = "nnue-scalar")
             ))]
+            x86: Default::default(),
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             l1_pairs,
-            #[cfg(any(
-                all(
-                    target_arch = "x86_64",
-                    target_feature = "avx2",
-                    not(feature = "nnue-scalar")
-                ),
-                all(target_arch = "wasm32", target_feature = "simd128")
-            ))]
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             l2_pairs,
             cache: if D::CACHED {
                 (0..1usize << super::EVAL_CACHE_BITS)
@@ -438,7 +411,16 @@ impl<D: Dims> StackQ<D> {
                 Vec::new()
             },
             dims: std::marker::PhantomData,
+        };
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "avx2",
+            not(feature = "nnue-scalar")
+        ))]
+        {
+            q.x86 = x86::Extra::of(&q);
         }
+        q
     }
 
     /// Black's transformer rows and every bucket's phase rows, in [`row`] units.
@@ -604,7 +586,7 @@ impl<D: Dims> StackQ<D> {
         sum
     }
 
-    /// [`StackQ::eval_scalar`] in wasm SIMD: the same integers, eight lanes at a time, as the AVX2 kernel lays them out.
+    /// [`StackQ::eval_scalar`] in wasm SIMD: the same integers, eight lanes at a time.
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     #[allow(clippy::too_many_arguments)]
     #[inline]
@@ -794,9 +776,7 @@ impl StackQ<MainDims> {
         stage: usize,
         mob: usize,
     ) -> i32 {
-        let (ft, pa) = self.tables(net, stage);
-        let st = so_stage(stage);
-        unsafe { self.eval_avx2(ft.as_ptr(), pa.as_ptr(), rows, net.n_masks, st, stage, mob) }
+        self.read_out_x86(net, rows, stage, mob)
     }
 
     #[cfg(not(any(
@@ -851,167 +831,6 @@ impl StackQ<MainDims> {
             self.eval(net, indices.0, player, stage, mob.0),
             self.eval(net, indices.1, player, stage, mob.1),
         )
-    }
-
-    /// [`StackQ::eval_scalar`] in AVX2: the same integers, sixteen lanes at a time.
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_feature = "avx2",
-        not(feature = "nnue-scalar")
-    ))]
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    unsafe fn eval_avx2(
-        &self,
-        ft: *const i16,
-        pa: *const i16,
-        rows: &[u32; MAX_MASKS],
-        n: usize,
-        st: usize,
-        stage: usize,
-        mob: usize,
-    ) -> i32 {
-        use std::arch::x86_64::*;
-
-        /// Sum 128 lanes of `n` rows onto `bias`, wrapping like the 16-bit lanes of the scalar sum.
-        #[inline(always)]
-        unsafe fn sum128(
-            table: *const i16,
-            stride: usize,
-            bias: *const i16,
-            rows: &[u32; MAX_MASKS],
-            n: usize,
-        ) -> [__m256i; 8] {
-            let mut acc = [_mm256_setzero_si256(); 8];
-            for (r, a) in acc.iter_mut().enumerate() {
-                *a = _mm256_loadu_si256(bias.add(r * 16) as *const __m256i);
-            }
-            for m in 0..n {
-                let row = table.add(*rows.get_unchecked(m) as usize * stride);
-                for (r, a) in acc.iter_mut().enumerate() {
-                    *a =
-                        _mm256_add_epi16(*a, _mm256_loadu_si256(row.add(r * 16) as *const __m256i));
-                }
-            }
-            acc
-        }
-
-        for m in 0..n {
-            prefetch_row_x86(ft, pa, *rows.get_unchecked(m));
-        }
-        let clamp = _mm256_set1_epi16(ROW_CLAMP);
-        let (zero, top, shift) = (
-            _mm256_setzero_si256(),
-            _mm256_set1_epi16(255),
-            _mm256_set1_epi16(128),
-        );
-        // `((a << 5) * b) >> 15` as the high half of `(a << 6) * b`, clamped to a byte and shifted by 128.
-        let byte = |a: __m256i, b: __m256i| {
-            let p = _mm256_mulhi_epi16(_mm256_slli_epi16::<6>(a), b);
-            _mm256_sub_epi16(_mm256_min_epi16(_mm256_max_epi16(p, zero), top), shift)
-        };
-
-        let mut x = Lanes([0i16; L1_IN]);
-        let xp = x.0.as_mut_ptr() as *mut __m256i;
-        let lo = sum128(ft, ACC_DIMS, self.ft_bias.as_ptr(), rows, n);
-        let hi = sum128(ft.add(H), ACC_DIMS, self.ft_bias.as_ptr().add(H), rows, n);
-        for r in 0..8 {
-            let a = _mm256_min_epi16(_mm256_max_epi16(lo[r], zero), clamp);
-            _mm256_store_si256(xp.add(r), byte(a, _mm256_min_epi16(hi[r], clamp)));
-        }
-        let pz = sum128(
-            pa,
-            PA_DIMS,
-            self.pa_bias
-                .as_ptr()
-                .add(MainDims::pa_bucket(stage) * PA_DIMS),
-            rows,
-            n,
-        );
-        for (r, &z) in pz.iter().enumerate() {
-            let v = _mm256_min_epi16(z, clamp);
-            _mm256_store_si256(xp.add(H / 16 + r), byte(_mm256_max_epi16(v, zero), v));
-        }
-        x.0[SO_SKIP] = mob_byte(mob) as i16;
-
-        // `L1`: one input pair against eight outputs per `madd`; two chains per output half.
-        let w1 = self.l1_pairs.as_ptr().add(st * L1_IN * SO_L1) as *const __m256i;
-        let mut acc1 = [
-            _mm256_loadu_si256(self.l1_b.as_ptr().add(st * SO_L1) as *const __m256i),
-            _mm256_loadu_si256(self.l1_b.as_ptr().add(st * SO_L1 + 8) as *const __m256i),
-            zero,
-            zero,
-        ];
-        let xi = x.0.as_ptr() as *const i32;
-        for p in 0..L1_IN / 2 {
-            let xv = _mm256_set1_epi32(xi.add(p).read());
-            let c = (p & 1) * 2;
-            acc1[c] = _mm256_add_epi32(
-                acc1[c],
-                _mm256_madd_epi16(_mm256_loadu_si256(w1.add(p * 2)), xv),
-            );
-            acc1[c + 1] = _mm256_add_epi32(
-                acc1[c + 1],
-                _mm256_madd_epi16(_mm256_loadu_si256(w1.add(p * 2 + 1)), xv),
-            );
-        }
-        let mut s1 = [0i32; SO_L1];
-        _mm256_storeu_si256(
-            s1.as_mut_ptr() as *mut __m256i,
-            _mm256_add_epi32(acc1[0], acc1[2]),
-        );
-        _mm256_storeu_si256(
-            s1.as_mut_ptr().add(8) as *mut __m256i,
-            _mm256_add_epi32(acc1[1], acc1[3]),
-        );
-        let mut a1 = Lanes([0i16; L2_IN]);
-        for (o, &s) in s1.iter().enumerate() {
-            let s = s.clamp(-32768, 32767);
-            let sq = ((s * s) >> 15).min(32767) >> 5;
-            a1.0[o] = (sq.min(255) - 128) as i16;
-            a1.0[SO_L1 + o] = ((s >> 6).clamp(0, 255) - 128) as i16;
-        }
-
-        // `L2`: eight registers of eight outputs each.
-        let w2 = self.l2_pairs.as_ptr().add(st * L2_IN * SO_L2) as *const __m256i;
-        let b2 = self.l2_b.as_ptr().add(st * SO_L2) as *const __m256i;
-        let mut acc2 = [zero; SO_L2 / 8];
-        for (j, a) in acc2.iter_mut().enumerate() {
-            *a = _mm256_loadu_si256(b2.add(j));
-        }
-        let ai = a1.0.as_ptr() as *const i32;
-        for p in 0..L2_IN / 2 {
-            let xv = _mm256_set1_epi32(ai.add(p).read());
-            for (j, a) in acc2.iter_mut().enumerate() {
-                *a = _mm256_add_epi32(
-                    *a,
-                    _mm256_madd_epi16(_mm256_loadu_si256(w2.add(p * 8 + j)), xv),
-                );
-            }
-        }
-        let mut s2 = [0i32; SO_L2];
-        for (j, a) in acc2.iter().enumerate() {
-            _mm256_storeu_si256(s2.as_mut_ptr().add(j * 8) as *mut __m256i, *a);
-        }
-        let mut xo = Lanes([0i16; OUT_IN]);
-        for (o, &s) in s2.iter().enumerate() {
-            let v = s.clamp(0, 255 << 6);
-            xo.0[o] = ((((v * v) >> 15) >> 5).min(255) - 128) as i16;
-        }
-        xo.0[SO_L2..].copy_from_slice(&x.0[..SO_SKIP]);
-
-        let ow = self.out_w.as_ptr().add(st * OUT_IN) as *const __m256i;
-        let xq = xo.0.as_ptr() as *const __m256i;
-        let mut o = [zero; 2];
-        for g in 0..OUT_IN / 16 {
-            let m = _mm256_madd_epi16(_mm256_loadu_si256(ow.add(g)), _mm256_load_si256(xq.add(g)));
-            o[g & 1] = _mm256_add_epi32(o[g & 1], m);
-        }
-        let v = _mm256_add_epi32(o[0], o[1]);
-        let h = _mm_add_epi32(_mm256_castsi256_si128(v), _mm256_extracti128_si256::<1>(v));
-        let h = _mm_add_epi32(h, _mm_shuffle_epi32::<0b01_00_11_10>(h));
-        let h = _mm_add_epi32(h, _mm_shuffle_epi32::<0b10_11_00_01>(h));
-        _mm_cvtsi128_si32(h) + self.out_b[st]
     }
 
     #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
@@ -1369,13 +1188,13 @@ impl StackQ<MainDims> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::board::Board;
     use crate::pattern::NNUE_PATTERNS;
     use crate::position::Position;
 
-    fn walk_game(mut f: impl FnMut(&Board, usize)) {
+    pub(super) fn walk_game(mut f: impl FnMut(&Board, usize)) {
         let mut board = Board::new();
         for ply in 0..60 {
             f(&board, ply);

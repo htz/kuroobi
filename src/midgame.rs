@@ -31,6 +31,9 @@ fn order_key(x: f32) -> i32 {
 
 const MAX_KIDS: usize = 34;
 
+/// How often an idle thread looks for work before it sleeps: waking one costs more than most fans take to open.
+const IDLE_LOOKS: u32 = 2000;
+
 /// Up to `MAX_KIDS` kids, never initialised past the last one pushed: zeroing all of them would cost more than scoring.
 struct KidStack<T: Copy> {
     items: [std::mem::MaybeUninit<T>; MAX_KIDS],
@@ -60,7 +63,28 @@ impl<T: Copy> KidStack<T> {
 }
 const NO_SLOT: u8 = u8::MAX;
 
+const LEAF_RATE_SHIFT: u32 = 4;
+
+/// Corner, box, block, then X and C.
+const LEAF_RATE_START: [u16; 64] = {
+    let (mut t, mut sq) = ([0; 64], 0);
+    while sq < 64 {
+        let mut k = 0;
+        while k < 4 {
+            if STATIC_CELL_PRIORITY[k] >> sq & 1 == 1 {
+                t[sq] = [55000, 44000, 33000, 22000][k];
+            }
+            k += 1;
+        }
+        sq += 1;
+    }
+    t
+};
+
 const EVAL_ORDER_DEPTH: u32 = 3;
+
+/// Whether two evaluations at once cost less than two in a row, which would waste the second on a cut.
+const EVAL_PAIRS: bool = cfg!(all(target_arch = "aarch64", not(feature = "nnue-scalar")));
 
 const ABORTED: f32 = f32::NEG_INFINITY;
 
@@ -476,6 +500,34 @@ struct Pool {
     cv: std::sync::Condvar,
     idle: std::sync::atomic::AtomicUsize,
     queued: std::sync::atomic::AtomicUsize,
+    shutdown: std::sync::atomic::AtomicBool,
+}
+
+/// A pool's threads, which end with it.
+struct Crew {
+    pool: std::sync::Arc<Pool>,
+    workers: usize,
+}
+
+impl Crew {
+    fn start(workers: usize) -> Crew {
+        let pool = std::sync::Arc::new(Pool::new());
+        for _ in 0..workers {
+            let p = pool.clone();
+            std::thread::spawn(move || p.worker_loop());
+        }
+        Crew { pool, workers }
+    }
+}
+
+impl Drop for Crew {
+    fn drop(&mut self) {
+        let _q = self.pool.q.lock().unwrap_or_else(|e| e.into_inner());
+        self.pool
+            .shutdown
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.pool.cv.notify_all();
+    }
 }
 
 impl Pool {
@@ -487,6 +539,7 @@ impl Pool {
             fans: crate::fan::FanList::new(),
             idle: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
+            shutdown: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -494,7 +547,7 @@ impl Pool {
         use std::sync::atomic::Ordering;
         let mut q = self.q.lock().unwrap();
         q.push_back(Box::new(f));
-        self.queued.fetch_add(1, Ordering::Relaxed);
+        self.queued.fetch_add(1, Ordering::SeqCst);
         drop(q);
         self.cv.notify_one();
     }
@@ -502,7 +555,7 @@ impl Pool {
     fn open_fan(&self, f: &std::sync::Arc<Fan>) {
         use std::sync::atomic::Ordering;
         self.fans.add(f);
-        if self.idle.load(Ordering::Relaxed) > 0 {
+        if self.idle.load(Ordering::SeqCst) > 0 {
             let _q = self.q.lock().unwrap();
             self.cv.notify_all();
         }
@@ -511,10 +564,6 @@ impl Pool {
     fn close_fan(&self, f: &std::sync::Arc<Fan>) {
         self.fans
             .close(f, |under| self.help(Some(under)), || f.take_over());
-    }
-
-    fn fan_open(&self) -> bool {
-        self.fans.any_open()
     }
 
     fn help(&self, under: Option<&AbortChain>) -> bool {
@@ -555,42 +604,36 @@ impl Pool {
             if idle < 8 {
                 std::hint::spin_loop();
             } else {
+                // Windows rounds so short a sleep up to a millisecond; the search waited on stops within its next node.
                 std::thread::yield_now();
-                if idle > 64 {
-                    std::thread::sleep(std::time::Duration::from_micros(20));
-                }
             }
         }
     }
 
     fn worker_loop(&self) {
         use std::sync::atomic::Ordering;
-        loop {
-            self.idle.fetch_add(1, Ordering::Relaxed);
-            let task = {
-                let mut q = self.q.lock().unwrap();
-                loop {
-                    if let Some(t) = q.pop_front() {
-                        self.queued.fetch_sub(1, Ordering::Relaxed);
-                        break t;
-                    }
-                    drop(q);
-                    if self.fan_open() {
-                        self.idle.fetch_sub(1, Ordering::Relaxed);
-                        self.help(None);
-                        self.idle.fetch_add(1, Ordering::Relaxed);
-                        q = self.q.lock().unwrap();
-                        continue;
-                    }
-                    q = self.q.lock().unwrap();
-                    if !q.is_empty() || self.fan_open() {
-                        continue;
-                    }
-                    q = self.cv.wait(q).unwrap();
-                }
+        while !self.shutdown.load(Ordering::Relaxed) {
+            let seen = self.fans.added();
+            if self.run_one() || self.help(None) {
+                continue;
+            }
+            let news = || {
+                self.fans.added() != seen
+                    || self.queued.load(Ordering::SeqCst) > 0
+                    || self.shutdown.load(Ordering::Relaxed)
             };
-            self.idle.fetch_sub(1, Ordering::Relaxed);
-            task();
+            if (0..IDLE_LOOKS).any(|_| {
+                std::hint::spin_loop();
+                news()
+            }) {
+                continue;
+            }
+            let q = self.q.lock().unwrap();
+            self.idle.fetch_add(1, Ordering::SeqCst);
+            if !news() {
+                drop(self.cv.wait(q).unwrap());
+            }
+            self.idle.fetch_sub(1, Ordering::SeqCst);
         }
     }
 }
@@ -723,9 +766,13 @@ pub struct NnueSearch {
     abort_countdown: u64,
     done: Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
     my_gen: u32,
-    pool: Option<&'static Pool>,
+    /// Set while this search may split.
+    pool: Option<std::sync::Arc<Pool>>,
+    crew: Option<std::sync::Arc<Crew>>,
     mpc_relax: u32,
     split_min: u32,
+    /// By mover and square, how often that move alone cut a depth-1 null-window node it was tried in.
+    leaf_rate: [[u16; 64]; 2],
 }
 
 impl NnueSearch {
@@ -748,23 +795,19 @@ impl NnueSearch {
             done: None,
             my_gen: 0,
             pool: None,
+            crew: None,
             mpc_relax: 0,
             split_min: ybwc_min_depth(),
+            leaf_rate: [LEAF_RATE_START; 2],
         }
     }
 
-    fn shared_pool(&self, workers: usize) -> Option<&'static Pool> {
-        if workers == 0 {
-            return None;
+    /// This search's pool, its threads started anew when their number changed.
+    fn crew_pool(&mut self, workers: usize) -> Option<std::sync::Arc<Pool>> {
+        if self.crew.as_ref().is_none_or(|c| c.workers != workers) {
+            self.crew = (workers > 0).then(|| std::sync::Arc::new(Crew::start(workers)));
         }
-        static POOL: std::sync::OnceLock<&'static Pool> = std::sync::OnceLock::new();
-        Some(*POOL.get_or_init(|| {
-            let pool: &'static Pool = Box::leak(Box::new(Pool::new()));
-            for _ in 0..workers {
-                std::thread::spawn(move || pool.worker_loop());
-            }
-            pool
-        }))
+        self.crew.as_ref().map(|c| c.pool.clone())
     }
 
     fn worker(&self) -> NnueSearch {
@@ -774,7 +817,7 @@ impl NnueSearch {
             stop: self.stop.clone(),
             done: self.done.clone(),
             my_gen: self.my_gen,
-            pool: self.pool,
+            pool: self.pool.clone(),
             mpc_relax: self.mpc_relax,
             split_min: self.split_min,
             ..NnueSearch::new(self.nn.clone(), self.tt.clone())
@@ -828,6 +871,7 @@ impl NnueSearch {
 
     pub fn clear(&mut self) {
         self.tt.clear();
+        self.leaf_rate = [LEAF_RATE_START; 2];
     }
 
     pub fn best_move_deadline(
@@ -1001,7 +1045,7 @@ impl NnueSearch {
         let clock = deadline.map(|dl| (crate::time::Instant::now(), dl));
 
         let workers = self.threads - 1;
-        let pool = self.shared_pool(workers);
+        let pool = self.crew_pool(workers);
         // Two threads lose to the extra split points one ply down; three and more gain.
         self.split_min = ybwc_min_depth() - u32::from(self.threads >= 3);
 
@@ -1019,7 +1063,7 @@ impl NnueSearch {
                 w.my_gen = main_depth;
                 let task_slot = slot.clone();
                 let root = *b;
-                pool.unwrap().push(move || {
+                pool.as_ref().unwrap().push(move || {
                     let mut wacc = w.nn.indices(root.black, root.white);
                     w.negamax(&root, &mut wacc, d, f32::NEG_INFINITY, f32::INFINITY);
                     task_slot.finish(w.nodes);
@@ -1037,10 +1081,10 @@ impl NnueSearch {
                 // One worker starts the next depth and splits it too: 8 threads 29.9 -> 24.9 s; two threads lose, 62.7 -> 64.6 s.
                 if pool.is_some() && workers >= 2 && main_depth < depth {
                     let mut w = self.worker();
-                    w.pool = pool;
+                    w.pool = pool.clone();
                     slots.push(root_task(w, main_depth + 1));
                 }
-                self.pool = pool;
+                self.pool = pool.clone();
             }
 
             self.root_hash = zobrist::board_hash(b.player_bb(), b.opponent_bb());
@@ -1050,7 +1094,7 @@ impl NnueSearch {
 
             gen.store(u32::MAX, Ordering::Relaxed);
             for slot in slots {
-                pool.unwrap().wait(&slot);
+                pool.as_ref().unwrap().wait(&slot);
                 nodes += slot.nodes.load(Ordering::Relaxed);
             }
 
@@ -1152,61 +1196,48 @@ impl NnueSearch {
         n
     }
 
-    fn eval1_nws(&mut self, b: &Board, acc: &mut PatternIndices, alpha: f32) -> f32 {
+    /// `moves` are `b`'s, never empty.
+    fn eval1_nws(&mut self, b: &Board, moves: u64, acc: &PatternIndices, alpha: f32) -> f32 {
         self.nodes += 1;
-        let moves = b.movable();
-        if moves == 0 {
-            let mut nb = *b;
-            nb.pass();
-            if nb.movable() == 0 {
-                return final_value(b);
-            }
-            let raw = self.eval1_nws(&nb, acc, -alpha - PVS_EPS);
-            return -raw;
-        }
+        let nn = &*self.nn;
         let mover = b.player();
+        let rates = &mut self.leaf_rate[mover.index()];
+        let mut left = moves;
+        let mut next = |rates: &[u16; 64]| {
+            let sq = crate::bitboard::iter_bits(left).max_by_key(|&sq| rates[sq as usize])?;
+            left &= !(1u64 << sq);
+            Some(sq)
+        };
+        let kid = |sq: u8| {
+            let mut nb = *b;
+            let flipped = nb.make_move_bits(Position(sq));
+            let mut child = *acc;
+            nn.ix_apply(&mut child, Position(sq), flipped, mover);
+            (nb, child)
+        };
         let mut v = f32::NEG_INFINITY;
-        // The first child cuts 70% of the time; when it does not, the rest are scored in pairs.
-        let mut rest = KidStack::<(Board, PatternIndices)>::new();
-        let mut first = true;
-        for mask in STATIC_CELL_PRIORITY {
-            let mut l = moves & mask;
-            while l != 0 {
-                let pos = Position::from_index(l.trailing_zeros()).unwrap();
-                l &= l - 1;
-                let mut nb = *b;
-                let flipped = nb.make_move_bits(pos);
-                self.nn.prefetch_eval(&nb);
-                let mut child = *acc;
-                self.nn.ix_apply(&mut child, pos, flipped, mover);
-                if !first {
-                    rest.push((nb, child));
-                    continue;
+        // The first child cuts 70% of the time, so it is never scored beside a second.
+        let mut paired = false;
+        while let Some(sq) = next(rates) {
+            let (nb, child) = kid(sq);
+            let mate = if paired { next(rates) } else { None };
+            let (ga, gb) = match mate {
+                Some(sq) => {
+                    let (nb2, child2) = kid(sq);
+                    let (x, y) = nn.eval_pair_from_indices((&child, &nb), (&child2, &nb2));
+                    (-x, Some(-y))
                 }
-                first = false;
-                self.nodes += 1;
-                let g = -self.nn.eval_from_indices(&child, &nb);
-                if g > v {
-                    if g > alpha {
-                        return g;
-                    }
-                    v = g;
-                }
-            }
-        }
-        let rest = rest.as_slice();
-        let n_rest = rest.len();
-        let mut i = 0;
-        while i < n_rest {
-            let (ga, gb) = if i + 1 < n_rest {
-                let (a, b) = (&rest[i], &rest[i + 1]);
-                let (x, y) = self.nn.eval_pair_from_indices((&a.1, &a.0), (&b.1, &b.0));
-                (-x, Some(-y))
-            } else {
-                (-self.nn.eval_from_indices(&rest[i].1, &rest[i].0), None)
+                None => (-nn.eval_from_indices(&child, &nb), None),
             };
-            for g in std::iter::once(ga).chain(gb) {
+            paired = EVAL_PAIRS;
+            for (g, sq) in std::iter::once((ga, sq)).chain(gb.zip(mate)) {
                 self.nodes += 1;
+                let rate = &mut rates[sq as usize];
+                if g > alpha {
+                    *rate += (u16::MAX - *rate) >> LEAF_RATE_SHIFT;
+                } else {
+                    *rate -= *rate >> LEAF_RATE_SHIFT;
+                }
                 if g > v {
                     if g > alpha {
                         return g;
@@ -1214,7 +1245,6 @@ impl NnueSearch {
                     v = g;
                 }
             }
-            i += 2;
         }
         v
     }
@@ -1244,7 +1274,6 @@ impl NnueSearch {
             *slot_of = [NO_SLOT; MAX_KIDS];
             return None;
         }
-        let pool = self.pool.unwrap();
         let mut proto = self.worker();
         proto.abort = None;
         proto.dev = self.dev + 1;
@@ -1256,7 +1285,7 @@ impl NnueSearch {
             alpha,
             proto,
         });
-        pool.open_fan(&fan);
+        self.pool.as_ref().unwrap().open_fan(&fan);
         Some(fan)
     }
 
@@ -1424,7 +1453,7 @@ impl NnueSearch {
         }
 
         if depth == 1 && is_null_window(alpha, beta) {
-            return self.eval1_nws(b, acc, alpha);
+            return self.eval1_nws(b, moves, acc, alpha);
         }
 
         let h = zobrist::board_hash(b.player_bb(), b.opponent_bb());
@@ -1674,7 +1703,7 @@ impl NnueSearch {
 
             let helped = fan.take();
             if let Some(f) = &helped {
-                self.pool.unwrap().close_fan(f);
+                self.pool.as_ref().unwrap().close_fan(f);
                 self.nodes += f.kids.nodes.load(std::sync::atomic::Ordering::Relaxed);
             }
             for i in 0..n_kids {
@@ -1781,6 +1810,22 @@ impl NnueSearch {
 #[cfg(test)]
 mod deadline_tests {
     use super::*;
+
+    #[test]
+    fn a_changed_thread_count_changes_the_helpers() {
+        let mut nn = Nnue::new(crate::nnue::test_patterns());
+        nn.quantize();
+        let tt = std::sync::Arc::new(SharedTt::new(12));
+        let mut s = NnueSearch::new(std::sync::Arc::new(nn), tt);
+        for threads in [2, 4, 1, 3] {
+            s.threads = threads;
+            let (pos, _, reached) = s.best_move_deadline(&Board::new(), 4, None);
+            assert!(pos.is_some() && reached == 4);
+            if threads > 1 {
+                assert_eq!(s.crew.as_ref().map(|c| c.workers), Some(threads - 1));
+            }
+        }
+    }
 
     #[test]
     fn deadline_cuts_the_search_short() {

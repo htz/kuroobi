@@ -130,8 +130,9 @@ import { FigLanes } from '../../../components/notes/FigLanes';
 | 命令セット | 表の行 | L1・L2 |
 | --- | --- | --- |
 | NEON | 8 レーンずつ、独立したレジスタで足す | 符号つき内積 `sdot` |
-| AVX2 | 16 レーンずつ | 重みを入力 2 個ずつに詰め直して `madd` |
-| wasm SIMD | AVX2 と同じ詰め方 ([ブラウザで動かす (wasm)](/notes/wasm/#simd-を書く)) | 同左 |
+| AVX-512 (VNNI) | 32 レーンずつ、2 つの表を 1 回で足す | 内積 `vpdpbusd` |
+| AVX2 | 16 レーンずつ | `vpmaddubsw`。AVX-VNNI があれば `vpdpbusd` |
+| wasm SIMD | 8 レーンずつ ([ブラウザで動かす (wasm)](/notes/wasm/#simd-を書く)) | 重みを入力 2 個ずつに詰め直して `i32x4_dot_i16x8` |
 | それ以外 | スカラー | スカラー |
 
 ### 白番のための表を複製する

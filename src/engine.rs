@@ -169,10 +169,12 @@ pub struct Engine {
     stop: StopHandle,
     book: Option<std::sync::Arc<Book>>,
     book_rand: u64,
-    learned: Book,
+    learned: std::sync::Arc<Book>,
     /// The `learn::learned_gen` the learned book was read at.
     learned_gen: u64,
     book_base: Option<std::sync::Arc<Book>>,
+    /// Of the file `book_base` was read from; `None` once [`Engine::set_book`] replaced it.
+    book_base_key: Option<FilesKey>,
     learn_path: std::path::PathBuf,
     /// The learned file is there but could not be read: never written over.
     learned_unread: bool,
@@ -187,28 +189,32 @@ pub struct EngineAssets {
     nnue: std::sync::Arc<Nnue>,
 }
 
-/// The weights an [`EngineAssets`] was read from: a file replaced in place reads anew.
-type AssetsKey = Vec<(std::path::PathBuf, Option<(std::time::SystemTime, u64)>)>;
+/// The files something was read from: one replaced in place reads anew.
+type FilesKey = Vec<(std::path::PathBuf, Option<(std::time::SystemTime, u64)>)>;
+
+fn files_key(paths: &[&std::path::Path]) -> FilesKey {
+    paths
+        .iter()
+        .map(|p| {
+            let stamp = std::fs::metadata(p)
+                .ok()
+                .map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()));
+            (p.to_path_buf(), stamp)
+        })
+        .collect()
+}
 
 /// Assets alive in this process by the files they came from, so engines on the same weights share
 /// one copy (the network is over a gigabyte); held weakly, so the last engine dropped frees it.
 static SHARED_ASSETS: std::sync::Mutex<Vec<HeldAssets>> = std::sync::Mutex::new(Vec::new());
 
-type HeldAssets = (AssetsKey, std::sync::Weak<OrderEval>, std::sync::Weak<Nnue>);
+type HeldAssets = (FilesKey, std::sync::Weak<OrderEval>, std::sync::Weak<Nnue>);
 
 impl EngineAssets {
     /// As [`Self::load`], but the copy another engine of this process already holds when it was
     /// read from the same files.
     pub fn shared(config: &EngineConfig) -> Result<EngineAssets, String> {
-        let stamp = |p: &std::path::Path| {
-            std::fs::metadata(p)
-                .ok()
-                .map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))
-        };
-        let key: AssetsKey = [&config.eval, &config.endgame]
-            .into_iter()
-            .map(|p| (p.clone(), stamp(p)))
-            .collect();
+        let key = files_key(&[&config.eval, &config.endgame]);
         // Held through a load, so engines started together read the files once.
         let mut held = SHARED_ASSETS.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|(_, o, n)| o.strong_count() > 0 && n.strong_count() > 0);
@@ -229,19 +235,36 @@ impl EngineAssets {
     }
 
     pub fn load(config: &EngineConfig) -> Result<EngineAssets, String> {
-        let mut nn = Nnue::new(NNUE_PATTERNS);
-        nn.load(&config.eval)
-            .map_err(|e| format!("eval {}: {e}", config.eval.display()))?;
-        nn.quantize();
-        let nnue = std::sync::Arc::new(nn);
+        let eval = || -> Result<std::sync::Arc<Nnue>, String> {
+            let mut nn = Nnue::open(NNUE_PATTERNS, &config.eval)
+                .map_err(|e| format!("eval {}: {e}", config.eval.display()))?;
+            nn.quantize();
+            Ok(std::sync::Arc::new(nn))
+        };
         #[cfg(feature = "nnue-order")]
-        let order = OrderEval::new(nnue.clone());
+        let (nnue, order) = {
+            let nnue = eval()?;
+            (nnue.clone(), OrderEval::new(nnue))
+        };
         #[cfg(not(feature = "nnue-order"))]
-        let order = {
+        let (nnue, order) = {
             let path = &config.endgame;
-            let net = crate::endnet::EndNet::load(path)
-                .map_err(|e| format!("endgame {}: {e}", path.display()))?;
-            OrderEval::new(std::sync::Arc::new(net), nnue.clone())
+            let endgame = || {
+                crate::endnet::EndNet::load(path)
+                    .map_err(|e| format!("endgame {}: {e}", path.display()))
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let (nnue, net) = std::thread::scope(|s| {
+                let net = s.spawn(endgame);
+                (eval(), net.join().expect("the endgame network's load"))
+            });
+            #[cfg(target_arch = "wasm32")]
+            let (nnue, net) = (eval(), endgame());
+            let nnue = nnue?;
+            (
+                nnue.clone(),
+                OrderEval::new(std::sync::Arc::new(net?), nnue),
+            )
         };
         Ok(EngineAssets {
             order: std::sync::Arc::new(order),
@@ -310,6 +333,30 @@ fn read_book(path: &std::path::Path) -> Option<Book> {
         .ok()
 }
 
+/// Books alive in this process by the files they came from, held weakly: a copy per engine is 20 MB.
+static SHARED_BOOKS: std::sync::Mutex<Vec<(FilesKey, std::sync::Weak<Book>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The book another engine already holds for `key`, taken before `make` reads the files, or what `make` gives.
+fn shared_book(
+    key: FilesKey,
+    make: impl FnOnce() -> Option<std::sync::Arc<Book>>,
+) -> Option<std::sync::Arc<Book>> {
+    // Held through the read, so engines started together read the file once.
+    let mut held = SHARED_BOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(_, b)| b.strong_count() > 0);
+    if let Some(b) = held
+        .iter()
+        .find(|(k, _)| *k == key)
+        .and_then(|(_, b)| b.upgrade())
+    {
+        return Some(b);
+    }
+    let book = make()?;
+    held.push((key, std::sync::Arc::downgrade(&book)));
+    Some(book)
+}
+
 /// With nothing learned the book is the base itself, shared rather than copied: the web's takes 50 MB of a page.
 fn merged_book(
     base: &Option<std::sync::Arc<Book>>,
@@ -321,6 +368,26 @@ fn merged_book(
     let mut book = base.as_deref().cloned().unwrap_or_default();
     crate::learn::merge_learned(&mut book, learned);
     Some(std::sync::Arc::new(book))
+}
+
+/// The learned book in `path`, `None` when it cannot be read, and `base` with it merged in. `base_key` is of the
+/// file `base` came from, if it came from one.
+fn learned_books(
+    path: &std::path::Path,
+    base: &Option<std::sync::Arc<Book>>,
+    base_key: Option<FilesKey>,
+) -> (Option<std::sync::Arc<Book>>, Option<std::sync::Arc<Book>>) {
+    let key = files_key(&[path]);
+    let learned = shared_book(key.clone(), || read_book(path).map(std::sync::Arc::new));
+    let merge = || match &learned {
+        Some(l) => merged_book(base, l),
+        None => base.clone(),
+    };
+    let book = match base_key {
+        Some(b) => shared_book([b, key].concat(), merge),
+        None => merge(),
+    };
+    (learned, book)
 }
 
 impl Engine {
@@ -346,14 +413,15 @@ impl Engine {
         search.set_stop(Some(stop.clone()));
         solver.set_stop(Some(stop.clone()));
         let learn_path = config.book.with_file_name("book_learn.txt");
-        let book_base = read_book(&config.book)
-            .filter(|b| !b.is_empty())
-            .map(std::sync::Arc::new);
+        let base_key = files_key(&[&config.book]);
+        let book_base = shared_book(base_key.clone(), || {
+            read_book(&config.book).map(std::sync::Arc::new)
+        })
+        .filter(|b| !b.is_empty());
         let learned_gen = crate::learn::learned_gen();
-        let learned = read_book(&learn_path);
+        let (learned, book) = learned_books(&learn_path, &book_base, Some(base_key.clone()));
         let learned_unread = learned.is_none();
         let learned = learned.unwrap_or_default();
-        let book = merged_book(&book_base, &learned);
         let book_rand = crate::time::seed();
         Ok(Engine {
             order,
@@ -365,6 +433,7 @@ impl Engine {
             stop,
             book,
             book_base,
+            book_base_key: Some(base_key),
             book_rand,
             learned,
             learned_gen,
@@ -461,14 +530,19 @@ impl Engine {
 
     pub fn reload_learned(&mut self) {
         self.learned_gen = crate::learn::learned_gen();
-        let learned = read_book(&self.learn_path);
+        let (learned, book) = learned_books(
+            &self.learn_path,
+            &self.book_base,
+            self.book_base_key.clone(),
+        );
         self.learned_unread = learned.is_none();
         self.learned = learned.unwrap_or_default();
-        self.book = merged_book(&self.book_base, &self.learned);
+        self.book = book;
     }
 
     /// Plays from `book` in place of the file the config names, as a page that downloaded it does.
     pub fn set_book(&mut self, book: Book) {
+        self.book_base_key = None;
         self.book_base = Some(book)
             .filter(|b| !b.is_empty())
             .map(std::sync::Arc::new);
@@ -865,7 +939,7 @@ impl Engine {
             .take()
             .map(|b| std::sync::Arc::try_unwrap(b).unwrap_or_else(|a| (*a).clone()))
             .unwrap_or_default();
-        let mut learned = std::mem::take(&mut self.learned);
+        let mut learned = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.learned));
         let done = match job.next(&mut learned, &mut base) {
             JobStep::Search(b) => {
                 let saved_solve = self.config.solve_empties;
@@ -886,7 +960,7 @@ impl Engine {
             self.learned_gen = crate::learn::learned_written();
         }
         self.book = (!base.is_empty()).then(|| std::sync::Arc::new(base));
-        self.learned = learned;
+        self.learned = std::sync::Arc::new(learned);
         save?;
         Ok(done)
     }
@@ -909,7 +983,8 @@ impl Engine {
         kifu: &str,
         changes: &[crate::learn::BackupChange],
     ) -> Result<usize, String> {
-        let n = crate::learn::undo_backup(&mut self.learned, start, kifu, changes)?;
+        let learned = std::sync::Arc::make_mut(&mut self.learned);
+        let n = crate::learn::undo_backup(learned, start, kifu, changes)?;
         self.save_learned(&self.learned)?;
         self.learned_gen = crate::learn::learned_written();
         self.book = merged_book(&self.book_base, &self.learned);
@@ -1027,6 +1102,44 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engines_on_the_same_book_files_share_one_copy() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-books-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (base_file, learned_file) = (dir.join("book.txt"), dir.join("book_learn.txt"));
+        let entry = |depth| crate::book::Entry {
+            depth,
+            complete: true,
+            ..Default::default()
+        };
+        let mut base = Book::new();
+        base.insert_raw((1, 2), entry(10));
+        base.save(&base_file).unwrap();
+        let open = || {
+            let key = files_key(&[&base_file]);
+            let base = shared_book(key.clone(), || read_book(&base_file).map(Into::into));
+            let (_, merged) = learned_books(&learned_file, &base, Some(key));
+            (base.unwrap(), merged.unwrap())
+        };
+        let alone = open();
+        assert!(
+            std::sync::Arc::ptr_eq(&alone.0, &alone.1),
+            "nothing learned"
+        );
+
+        let mut learned = Book::new();
+        learned.insert_raw((3, 4), entry(20));
+        learned.save(&learned_file).unwrap();
+        let (a, b) = (open(), open());
+        assert!(std::sync::Arc::ptr_eq(&a.0, &alone.0) && std::sync::Arc::ptr_eq(&a.1, &b.1));
+        assert_eq!((a.0.len(), a.1.len()), (1, 2));
+
+        learned.insert_raw((5, 6), entry(20));
+        learned.save(&learned_file).unwrap();
+        assert_eq!(open().1.len(), 3, "a rewritten file is read anew");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_candidates_deepen_two_plies_at_the_game_searchs_parity_then_solve() {

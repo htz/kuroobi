@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 #[cfg(feature = "gpu")]
 pub mod gpu;
 mod stack_q;
+use stack_q::Aligned;
 
 /// One stage per disc count from the opening (0) to the full board (60).
 pub const STAGE_COUNT: usize = 61;
@@ -1149,7 +1150,7 @@ impl MpcSigma {
 pub struct NnueOf<D: Dims> {
     indexer: PatternIndexer,
     n_masks: usize,
-    mask_off: Vec<u32>,
+    mask_off: [u32; MAX_MASKS],
     n_features: usize,
 
     ft: Vec<f32>,
@@ -1204,12 +1205,20 @@ impl<D: Dims> NnueOf<D> {
         Self::with_tables(patterns, true)
     }
 
+    /// The network in `path`, holding the f32 tables only if the file does.
+    pub fn open(patterns: &'static [Pattern], path: &std::path::Path) -> std::io::Result<Self> {
+        let mut nn = Self::with_tables(patterns, false);
+        nn.load(path)?;
+        Ok(nn)
+    }
+
     /// Without `tables` the two feature tables stay empty, for a network that only ever holds integer ones.
     fn with_tables(patterns: &'static [Pattern], tables: bool) -> Self {
         let indexer = PatternIndexer::new(patterns);
         let n_masks = indexer.n_masks();
         let n_features = patterns.iter().map(|p| p.table_size()).sum();
-        let mask_off = indexer.mask_offsets();
+        let mut mask_off = [0; MAX_MASKS];
+        mask_off[..n_masks].copy_from_slice(&indexer.mask_offsets());
         let len = |n: usize| if tables { n } else { 0 };
 
         NnueOf {
@@ -1329,10 +1338,14 @@ impl<D: Dims> NnueOf<D> {
 
     #[inline]
     fn features_player(&self, indices: &PatternIndices, player: Color) -> [u32; MAX_MASKS] {
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        return PatternIndexer::player_rows(indices, player, &self.mask_off);
+        #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
         if player == Color::Black {
-            return self.features_black(indices);
+            self.features_black(indices)
+        } else {
+            self.indexer.swapped_rows(indices, &self.mask_off)
         }
-        self.indexer.swapped_rows(indices, &self.mask_off)
     }
 
     #[inline]
@@ -2011,6 +2024,10 @@ impl<D: Dims> NnueOf<D> {
                 "n_features mismatch",
             ));
         }
+        if self.ft.is_empty() {
+            self.ft = vec![0.0; self.n_features * D::ACC];
+            self.pa = vec![0.0; self.n_features * D::PA_BUCKETS * D::PA];
+        }
         // the stage count, which the network no longer reads
         r.read_exact(&mut u)?;
         r.read_exact(&mut u)?;
@@ -2269,8 +2286,8 @@ impl<D: Dims> NnueOf<D> {
     fn read_tail(
         &mut self,
         r: &mut impl std::io::Read,
-        ft_b: Vec<i16>,
-        pa_b: Vec<i16>,
+        ft_b: Aligned<i16>,
+        pa_b: Aligned<i16>,
     ) -> std::io::Result<()> {
         for t in [
             &mut self.ft_bias,
@@ -2293,19 +2310,14 @@ impl<D: Dims> NnueOf<D> {
     /// The integer-row file after its magic; leaves the f32 tables as they are.
     fn read_rows_body(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
         self.read_head(r)?;
-        let i16s = |r: &mut dyn std::io::Read, n: usize| -> std::io::Result<Vec<i16>> {
-            let mut out = Vec::with_capacity(n);
-            let mut buf = vec![0u8; 1 << 17];
-            while out.len() < n {
-                let k = (n - out.len()).min(buf.len() / 2);
-                r.read_exact(&mut buf[..2 * k])?;
-                out.extend(
-                    buf[..2 * k]
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|&c| i16::from_le_bytes(c)),
-                );
+        let i16s = |r: &mut dyn std::io::Read, n: usize| -> std::io::Result<Aligned<i16>> {
+            let mut out = Aligned::<i16>::new(n);
+            // Any two bytes are an i16.
+            let bytes =
+                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), 2 * n) };
+            r.read_exact(bytes)?;
+            if cfg!(target_endian = "big") {
+                out.iter_mut().for_each(|v| *v = v.swap_bytes());
             }
             Ok(out)
         };
@@ -2321,24 +2333,24 @@ impl<D: Dims> NnueOf<D> {
         let ft_steps = read_f32s(r, D::ACC)?;
         let pa_steps = read_f32s(r, D::PA_BUCKETS * D::PA)?;
         // One row at a time, so the i8 tables never sit in memory beside the integer ones.
-        let rows = |r: &mut dyn Read, steps: &[f32], n_rows: usize| -> std::io::Result<Vec<i16>> {
-            let width = steps.len();
-            let mut out = Vec::with_capacity(n_rows * width);
-            let mut buf = vec![0u8; width];
-            for _ in 0..n_rows {
+        let rows = |r: &mut dyn Read, steps: &[f32], out: &mut [i16]| -> std::io::Result<()> {
+            let mut buf = vec![0u8; steps.len()];
+            for row in out.chunks_mut(steps.len()) {
                 r.read_exact(&mut buf)?;
-                out.extend(
-                    buf.iter()
-                        .zip(steps)
-                        .map(|(&k, &s)| stack_q::row(k as i8 as f32 * s)),
-                );
+                for ((v, &k), &s) in row.iter_mut().zip(&buf).zip(steps) {
+                    *v = stack_q::row(k as i8 as f32 * s);
+                }
             }
-            Ok(out)
+            Ok(())
         };
-        let ft_b = rows(r, &ft_steps, self.n_features)?;
-        let mut pa_b = Vec::with_capacity(D::PA_BUCKETS * self.n_features * D::PA);
-        for steps in pa_steps.chunks(D::PA) {
-            pa_b.extend(rows(r, steps, self.n_features)?);
+        let mut ft_b = Aligned::new(self.n_features * D::ACC);
+        rows(r, &ft_steps, &mut ft_b)?;
+        let mut pa_b = Aligned::new(D::PA_BUCKETS * self.n_features * D::PA);
+        for (steps, bucket) in pa_steps
+            .chunks(D::PA)
+            .zip(pa_b.chunks_mut(self.n_features * D::PA))
+        {
+            rows(r, steps, bucket)?;
         }
         self.read_tail(r, ft_b, pa_b)
     }

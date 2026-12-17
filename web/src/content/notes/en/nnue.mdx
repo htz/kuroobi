@@ -134,8 +134,9 @@ cycling through 1,500 positions). M1 Max, before the speed-ups below.
 | Instruction set | Table rows | L1 and L2 |
 | --- | --- | --- |
 | NEON | 8 lanes at a time, independent registers | signed dot product `sdot` |
-| AVX2 | 16 lanes at a time | weights repacked two inputs at a time, `madd` |
-| wasm SIMD | packed as for AVX2 ([Running in the browser (wasm)](/en/notes/wasm/#writing-simd)) | same |
+| AVX-512 (VNNI) | 32 lanes at a time, both tables in one pass | dot product `vpdpbusd` |
+| AVX2 | 16 lanes at a time | `vpmaddubsw`, or `vpdpbusd` where the CPU has AVX-VNNI |
+| wasm SIMD | 8 lanes at a time ([Running in the browser (wasm)](/en/notes/wasm/#writing-simd)) | weights repacked two inputs at a time, `i32x4_dot_i16x8` |
 | Others | scalar | scalar |
 
 ### Duplicating the table for white to move

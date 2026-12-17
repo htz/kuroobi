@@ -45,12 +45,12 @@ the margin hands its best move to the ordering. A model without a
 measured σ searches without ProbCut.
 
 **Ordering.** The table's (or the probe's) move first. The rest are sorted
-only once it has not cut. From depth 3 the key is the opponent's mobility
+only once it has not cut. From depth 2 the key is the opponent's mobility
 after the move, a corner reply counting twice and a corner move worth one
 reply; from depth 10 the child's NNUE evaluation joins it at 3 replies a
 disc. A history count (raised on a cut by the depth, lowered for the moves
 tried before it, divided by 8 between moves) and a penalty for the X and C
-squares break ties, and below depth 3 they and the corner bonus are the
+squares break ties, and at depth 1 they and the corner bonus are the
 whole key. A book entry that does not name a best move seeds its
 best-scored move into the table, so the search tries it first.
 
@@ -69,10 +69,10 @@ older generation gives way to a new one. The size is the midgame
 table's setting (`hash_mid`); a new game clears it.
 
 **Threads.** Helper threads only search siblings (YBWC, the bookkeeping in
-`fan.rs` shared with the midgame search). From depth 8 a node opens the
+`fan.rs` shared with the midgame search). From depth 7 a node opens the
 siblings after its first move to every idle thread; an expected All node
 opens all of them at once. Idle threads join the open node nearest the
-root, and an owner waiting for its helpers helps only under its own node or
+root, looking for one for about 0.2 ms before they sleep, and an owner waiting for its helpers helps only under its own node or
 searches a sibling a helper has not finished. A sibling that beats alpha
 cuts a null-window node and stops the others; on the PV the others go on
 and the ones that beat alpha are searched again afterwards. Nodes inside a
@@ -134,9 +134,13 @@ one's best move through the table. With a deadline:
   table's move is not searched first (an expected All node about to
   split, below) it still sorts first.
 - **Depth-1 null-window nodes** have their own routine: no table, no list,
-  no ordering. Legal moves are scanned in a fixed square-type order
-  (corner → box → block → X/C) and it returns the moment alpha is
-  exceeded. They are the most numerous nodes and sit below every split, so
+  no scoring of the moves. Each side keeps a rate per square of how often
+  that move cut such a node when tried (a running average over about the
+  last 16 tries, starting from the square types: corner, box, block, then
+  X/C), and the move with the highest rate goes first; the node returns the
+  moment alpha is exceeded. Against the fixed square-type order this
+  searches 5-8% fewer nodes. They are the most numerous nodes and sit
+  below every split, so
   the table's round trips there would be pure sequential cost. (The four
   centre squares are in none of the four masks; they are never legal.)
 - **Depth 0** evaluates without probing the table, and a pass at depth 0
@@ -200,8 +204,11 @@ table.
 
 ### Parallel search
 
-The search runs in a thread pool that lives for the whole process.
-Results are not bit-identical to the sequential search, by design.
+The search keeps its helper threads from one move to the next and starts
+them anew when the thread count changes. An idle one looks for work for a
+few tens of microseconds before it sleeps, since waking it takes longer
+than the next node takes to open its siblings. Results are not
+bit-identical to the sequential search, by design.
 
 **Shallow depths: Lazy SMP** (depths 1-10). Each helper searches the root
 on its own, some ahead of the main depth (helper `i` by twice the
@@ -308,6 +315,9 @@ window and then the value, 8 discs at a time beyond it, then to ±64.
 shared table. A reply the opponent answers at most once is searched at
 once; the rest are ordered by opponent mobility, corner stability, an odd
 region and square value, as the static ordering does.
+
+From 7 empties, before any of those is searched, the cache is asked for a child
+whose bound already cuts the node: 4% fewer nodes.
 
 Results at 12 empties that cost 256 nodes or more go to the main table
 and **are kept from rung to rung**: no rung cuts below 13 empties, so such
@@ -504,8 +514,9 @@ black ^ data u64 | white ^ data.rotl(32) u64 | data u64: lower i8 | upper i8 | d
 
 The table is kept across solves: a new solve advances the date, which
 turns older entries at 13 or more empties into seeds that keep only
-their move. It is wiped only when the date would wrap, after a solve that
-was aborted, and between games (`Engine::clear_tables`).
+their move. That holds after a stopped solve too: no search below 13 empties
+is cut short. The table is wiped only when the date would wrap and between
+games (`Engine::clear_tables`).
 
 ### Replacement policy
 
@@ -525,7 +536,7 @@ has), the stronger its survival.
 The small caches are **sized for latency rather than hit rate**: at these
 layers transpositions are dense, but under empty-count replacement they
 always lose the fight for slots in the main table, and a cache that stays
-in L1/L2 is worth more than one that holds more. Above 13 empties move
+in L1/L2 is worth more than one that holds more. From 13 empties move
 generation prefetches each child's line of the main table; at 5 empties the
 next sibling's line of `l4` is prefetched while a child is searched.
 

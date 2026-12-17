@@ -150,7 +150,7 @@ Rather than recount everything after each move, **only the patterns
 containing a changed square** are updated (incremental pattern indices).
 
 The evaluation is an NNUE over these groups, quantized to integers and
-running on NEON or AVX2. A second, smaller network over the same groups
+running on NEON, AVX2 or AVX-512. A second, smaller network over the same groups
 orders moves in the endgame solver at 30 empties and fewer and gives its
 warm-up the first estimate there. Details in
 [Evaluation function](docs/eval.md).
@@ -188,7 +188,7 @@ src/
 ├── pattern.rs         evaluation pattern definitions
 ├── pattern_index.rs   incremental pattern indices
 ├── endnet.rs          endgame network (i8 tables, NEON / AVX2)
-├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON / AVX2)
+├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON / AVX2 / AVX-512)
 ├── record.rs          training record format
 ├── wthor.rs           WTHOR archive reader (.wtb)
 ├── clock.rs           the search for games on a clock, time rule included

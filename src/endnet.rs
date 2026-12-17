@@ -234,10 +234,23 @@ struct AlignedBytes {
 
 impl AlignedBytes {
     fn new(data: &[i8]) -> AlignedBytes {
-        let mut buf = vec![0i8; data.len() + 127];
+        let mut t = AlignedBytes::zeroed(data.len());
+        t.buf[t.start..][..data.len()].copy_from_slice(data);
+        t
+    }
+
+    fn zeroed(len: usize) -> AlignedBytes {
+        let buf = vec![0i8; len + 127];
         let start = buf.as_ptr().align_offset(128);
-        buf[start..start + data.len()].copy_from_slice(data);
         AlignedBytes { buf, start }
+    }
+
+    fn read(len: usize, r: &mut impl Read) -> std::io::Result<AlignedBytes> {
+        let mut t = AlignedBytes::zeroed(len);
+        let data = &mut t.buf[t.start..][..len];
+        // An i8 is any byte.
+        r.read_exact(unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr().cast(), len) })?;
+        Ok(t)
     }
 
     #[cfg(any(
@@ -263,7 +276,7 @@ impl EndNet {
     pub fn from_weights(w: &EndNetWeights) -> EndNet {
         let table: Vec<i8> = w.rows.iter().map(|x| round_to(x * ONE, 127.0)).collect();
         EndNet::assemble(
-            &table,
+            AlignedBytes::new(&table),
             w.bias.iter().map(|x| round_to(x * ONE, 32767.0)).collect(),
             w.out
                 .iter()
@@ -281,7 +294,7 @@ impl EndNet {
     }
 
     fn assemble(
-        table: &[i8],
+        table: AlignedBytes,
         bias: Vec<i16>,
         out: Vec<i16>,
         out_bias: Vec<i32>,
@@ -297,7 +310,7 @@ impl EndNet {
             indexer: EndIndexer::new(),
             offset,
             rows: at,
-            table: AlignedBytes::new(table),
+            table,
             bias,
             out,
             out_bias,
@@ -308,7 +321,7 @@ impl EndNet {
     #[cfg(test)]
     pub fn zeroed() -> EndNet {
         EndNet::assemble(
-            &vec![0; BUCKETS * rows() * WIDTH],
+            AlignedBytes::zeroed(BUCKETS * rows() * WIDTH),
             vec![0; BUCKETS * WIDTH],
             vec![0; PLIES * WIDTH],
             vec![0; PLIES],
@@ -563,15 +576,12 @@ impl EndNet {
                 .map(|c| i32::from_le_bytes(*c))
                 .collect()
         };
-        let table: Vec<i8> = bytes(&mut f, BUCKETS * rows() * WIDTH)?
-            .into_iter()
-            .map(|x| x as i8)
-            .collect();
+        let table = AlignedBytes::read(BUCKETS * rows() * WIDTH, &mut f)?;
         let bias = i16s(bytes(&mut f, 2 * BUCKETS * WIDTH)?);
         let out = i16s(bytes(&mut f, 2 * PLIES * WIDTH)?);
         let out_bias = i32s(bytes(&mut f, 4 * PLIES)?);
         let mobility = i32s(bytes(&mut f, 4 * PLIES)?);
-        Ok(EndNet::assemble(&table, bias, out, out_bias, mobility))
+        Ok(EndNet::assemble(table, bias, out, out_bias, mobility))
     }
 }
 
