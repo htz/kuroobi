@@ -18,20 +18,22 @@ const MOVE_ORDERING_LIMIT: u8 = 7;
 /// Null windows from here to `PVS_LIMIT` run in [`Worker::null_window`]; 7 and 8 cost 1.8% on FFO 53-58.
 const NULL_WINDOW_MIN_EMPTIES: u8 = 6;
 const TT_MIN_EMPTIES: u8 = 11;
-const EVAL_ORDER_EMPTIES: u8 = 14;
 /// A null-window node the search expects to visit every child of is ordered by mobility alone when the table holds a
 /// move that did not cut it, or when its value is this far under the window.
 const EXPECT_ALL_MARGIN: f32 = 10.0;
 
 #[cfg(not(feature = "nnue-order"))]
 mod order_tuning {
-    pub const SORT_STEPS: [u8; 3] = [20, 29, 64];
+    /// Measured on FFO 40-59 by time, not nodes: deeper steps cut nodes further but cost more than they save.
+    pub const SORT_STEPS: [u8; 3] = [20, 21, 27];
     /// Per lookahead depth: the deeper the value, the less the mobility under it says.
-    pub const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 15, 15];
+    pub const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 10, 15];
     /// Per empty square beside the mover's discs.
     pub const POTENTIAL_ORDER_WEIGHT: i32 = 8;
+    pub const CORNER_ORDER_WEIGHT: i32 = 12;
     /// The lookahead's leaves count their mover's mobility too.
-    pub const LEAF_MOBILITY_WEIGHT: f32 = 0.30;
+    pub const LEAF_MOBILITY_WEIGHT: f32 = 0.5;
+    pub const EVAL_ORDER_EMPTIES: u8 = super::PVS_LIMIT;
     /// At this many empties or fewer only the moves mobility puts first are evaluated; every move costs 1% on FFO 53-58.
     pub const FEW_EVALS_MAX_EMPTIES: u8 = 15;
     pub const FEW_EVALS: usize = 3;
@@ -43,8 +45,10 @@ mod order_tuning {
     pub const MOBILITY_ORDER_WEIGHT: [i32; 4] = [24, 16, 10, 8];
     /// Per empty square beside the mover's discs.
     pub const POTENTIAL_ORDER_WEIGHT: i32 = 7;
+    pub const CORNER_ORDER_WEIGHT: i32 = 8;
     /// The lookahead's leaves count their mover's mobility too.
     pub const LEAF_MOBILITY_WEIGHT: f32 = 1.0;
+    pub const EVAL_ORDER_EMPTIES: u8 = 14;
     pub const FEW_EVALS_MAX_EMPTIES: u8 = 0;
     pub const FEW_EVALS: usize = 3;
 }
@@ -3505,7 +3509,7 @@ impl Worker<'_> {
                 sm.legal = legal;
                 wm * MOBILITY_ORDER_WEIGHT[sort_depth as usize]
                     + potential_mobility(cp, co) * POTENTIAL_ORDER_WEIGHT
-                    - corner_stability_bb(co) * 8
+                    - corner_stability_bb(co) * CORNER_ORDER_WEIGHT
             };
         }
         let mut evaluated = moves.len();
