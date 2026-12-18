@@ -348,7 +348,7 @@ impl Fan {
     }
 
     /// A helper searching this fan's kids, starting from the owner's history.
-    fn worker<'a>(&'a self, pool: &Arc<Pool>) -> Worker<'a> {
+    fn worker<'a>(&'a self, pool: Option<Arc<Pool>>) -> Worker<'a> {
         Worker {
             sh: &self.sh,
             nodes: 0,
@@ -357,23 +357,24 @@ impl Fan {
             root_mask: 0,
             root_depth: -1,
             stop: None,
-            pool: Some(pool.clone()),
+            pool,
             expect_all: false,
             probe: false,
         }
     }
 
     fn help(&self, pool: &Arc<Pool>) {
-        let mut w = self.worker(pool);
+        let mut w = self.worker(Some(pool.clone()));
         self.kids.search_free(|k| self.search_kid(&mut w, k));
         self.kids.nodes.fetch_add(w.nodes, Relaxed);
     }
 
-    fn take_over(&self, pool: &Arc<Pool>) -> bool {
+    /// Searched alone: helpers joining the copy's splits wasted their time (depth 22: 4 threads 1.108 -> 1.062 s, 8 threads 0.771 -> 0.696 s).
+    fn take_over(&self) -> bool {
         let Some(k) = self.kids.take_over() else {
             return false;
         };
-        let mut w = self.worker(pool);
+        let mut w = self.worker(None);
         self.search_kid(&mut w, k);
         self.kids.nodes.fetch_add(w.nodes, Relaxed);
         true
@@ -421,7 +422,7 @@ impl Pool {
 
     fn close_fan(self: &Arc<Self>, f: &Arc<Fan>) {
         self.fans
-            .close(f, |under| self.help(Some(under)), || f.take_over(self));
+            .close(f, |under| self.help(Some(under)), || f.take_over());
     }
 
     fn worker_loop(self: Arc<Self>) {

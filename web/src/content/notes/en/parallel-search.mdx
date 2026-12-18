@@ -278,6 +278,7 @@ The search that plays the midgame in games with a clock. It uses YBWC only.
 - At **9 or more remaining depth** (5 or more when a thread is free), read the first move alone, then open the siblings (all of them from the start at null-window nodes expected to fail low)
 - Siblings are read with a null window; at a PV node the parent re-reads the ones that exceeded the window with a wide window once all are in
 - A helper starts from a copy of the parent's history heuristic
+- When the parent takes over a sibling, it reads it alone: helpers that joined the copy's splits only repeated work (depth 22: 4 threads 1.108 → 1.062 s, 8 threads 0.771 → 0.696 s)
 
 <FigBars
   caption="Lower limit of remaining depth for splitting (8 threads, depth 24)"
