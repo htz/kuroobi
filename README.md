@@ -141,8 +141,8 @@ directions at once instead of looping. Details in
 
 ![Evaluation patterns](docs/img/patterns.svg)
 
-The board is cut into **32 square groups (patterns) of 7 to 9 squares**,
-drawn above as 9 kinds with their orientations: the dark green is the
+The board is cut into **32 square groups (patterns) of 6 to 10 squares**,
+drawn above as 8 kinds with their orientations: the dark green is the
 first orientation and the pale green the others. Each group's arrangement
 indexes the evaluation network's tables.
 

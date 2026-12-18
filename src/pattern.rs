@@ -1,4 +1,4 @@
-//! The NNUE's pattern set: 32 shapes, one table each, and the same masks with symmetric ones sharing a table.
+//! KUROOBI's pattern set, read with symmetric masks sharing a table or with every mask its own.
 
 use crate::color::Color;
 
@@ -67,226 +67,34 @@ impl Pattern {
     }
 }
 
-pub const NNUE_PATTERNS: &[Pattern] = &[
+/// KUROOBI's pattern set: eight shapes in their orientations, symmetric masks sharing a table.
+pub const KUROOBI_PATTERNS: &[Pattern] = &[
     Pattern {
-        name: "InnerTop",
-        size: 8,
-        masks: &[&[C2, D2, E2, F2, C3, D3, E3, F3]],
-    },
-    Pattern {
-        name: "InnerBottom",
-        size: 8,
-        masks: &[&[C7, D7, E7, F7, C6, D6, E6, F6]],
-    },
-    Pattern {
-        name: "InnerLeft",
-        size: 8,
-        masks: &[&[B3, B4, B5, B6, C3, C4, C5, C6]],
-    },
-    Pattern {
-        name: "InnerRight",
-        size: 8,
-        masks: &[&[G3, G4, G5, G6, F3, F4, F5, F6]],
-    },
-    Pattern {
-        name: "DiagA1H8",
-        size: 8,
-        masks: &[&[A1, B2, C3, D4, E5, F6, G7, H8]],
-    },
-    Pattern {
-        name: "DiagH1A8",
-        size: 8,
-        masks: &[&[H1, G2, F3, E4, D5, C6, B7, A8]],
-    },
-    Pattern {
-        name: "Center2x4H",
-        size: 8,
-        masks: &[&[C4, D4, E4, F4, C5, D5, E5, F5]],
-    },
-    Pattern {
-        name: "Center2x4V",
-        size: 8,
-        masks: &[&[D3, E3, D4, E4, D5, E5, D6, E6]],
-    },
-    Pattern {
-        name: "Row1",
-        size: 8,
-        masks: &[&[A1, B1, C1, D1, E1, F1, G1, H1]],
-    },
-    Pattern {
-        name: "Row8",
-        size: 8,
-        masks: &[&[A8, B8, C8, D8, E8, F8, G8, H8]],
-    },
-    Pattern {
-        name: "ColA",
-        size: 8,
-        masks: &[&[A1, A2, A3, A4, A5, A6, A7, A8]],
-    },
-    Pattern {
-        name: "ColH",
-        size: 8,
-        masks: &[&[H1, H2, H3, H4, H5, H6, H7, H8]],
-    },
-    Pattern {
-        name: "EdgeTop",
-        size: 8,
-        masks: &[&[B1, C1, D1, E1, B2, C2, D2, E2]],
-    },
-    Pattern {
-        name: "EdgeTopMirror",
-        size: 8,
-        masks: &[&[G1, F1, E1, D1, G2, F2, E2, D2]],
-    },
-    Pattern {
-        name: "EdgeBottom",
-        size: 8,
-        masks: &[&[B8, C8, D8, E8, B7, C7, D7, E7]],
-    },
-    Pattern {
-        name: "EdgeBottomMirror",
-        size: 8,
-        masks: &[&[G8, F8, E8, D8, G7, F7, E7, D7]],
-    },
-    Pattern {
-        name: "EdgeLeft",
-        size: 8,
-        masks: &[&[A2, A3, A4, A5, B2, B3, B4, B5]],
-    },
-    Pattern {
-        name: "EdgeLeftMirror",
-        size: 8,
-        masks: &[&[A7, A6, A5, A4, B7, B6, B5, B4]],
-    },
-    Pattern {
-        name: "EdgeRight",
-        size: 8,
-        masks: &[&[H2, H3, H4, H5, G2, G3, G4, G5]],
-    },
-    Pattern {
-        name: "EdgeRightMirror",
-        size: 8,
-        masks: &[&[H7, H6, H5, H4, G7, G6, G5, G4]],
-    },
-    Pattern {
-        name: "CornerA1",
-        size: 9,
-        masks: &[&[A1, B1, C1, A2, B2, C2, A3, B3, C3]],
-    },
-    Pattern {
-        name: "CornerH1",
-        size: 9,
-        masks: &[&[H1, G1, F1, H2, G2, F2, H3, G3, F3]],
-    },
-    Pattern {
-        name: "CornerA8",
-        size: 9,
-        masks: &[&[A8, B8, C8, A7, B7, C7, A6, B6, C6]],
-    },
-    Pattern {
-        name: "CornerH8",
-        size: 9,
-        masks: &[&[H8, G8, F8, H7, G7, F7, H6, G6, F6]],
-    },
-    Pattern {
-        name: "Center3x3NW",
-        size: 9,
-        masks: &[&[B2, C2, D2, B3, C3, D3, B4, C4, D4]],
-    },
-    Pattern {
-        name: "Center3x3NE",
-        size: 9,
-        masks: &[&[G2, F2, E2, G3, F3, E3, G4, F4, E4]],
-    },
-    Pattern {
-        name: "Center3x3SW",
-        size: 9,
-        masks: &[&[B7, C7, D7, B6, C6, D6, B5, C5, D5]],
-    },
-    Pattern {
-        name: "Center3x3SE",
-        size: 9,
-        masks: &[&[G7, F7, E7, G6, F6, E6, G5, F5, E5]],
-    },
-    Pattern {
-        name: "DiagB1H7",
-        size: 7,
-        masks: &[&[B1, C2, D3, E4, F5, G6, H7]],
-    },
-    Pattern {
-        name: "DiagA2G8",
-        size: 7,
-        masks: &[&[A2, B3, C4, D5, E6, F7, G8]],
-    },
-    Pattern {
-        name: "DiagG1A7",
-        size: 7,
-        masks: &[&[G1, F2, E3, D4, C5, B6, A7]],
-    },
-    Pattern {
-        name: "DiagH2B8",
-        size: 7,
-        masks: &[&[H2, G3, F4, E5, D6, C7, B8]],
-    },
-];
-
-/// `NNUE_PATTERNS`' masks in the same order, symmetric ones sharing a table: the order network's input,
-/// which reads the search's own indices (80,919 features against 297,432).
-pub const NNUE_TIED_PATTERNS: &[Pattern] = &[
-    Pattern {
-        name: "InnerTop",
+        name: "Corner4x2",
         size: 8,
         masks: &[
-            &[C2, D2, E2, F2, C3, D3, E3, F3],
-            &[C7, D7, E7, F7, C6, D6, E6, F6],
-            &[B3, B4, B5, B6, C3, C4, C5, C6],
-            &[G3, G4, G5, G6, F3, F4, F5, F6],
+            &[A1, B1, C1, D1, A2, B2, C2, D2],
+            &[H1, G1, F1, E1, H2, G2, F2, E2],
+            &[A8, B8, C8, D8, A7, B7, C7, D7],
+            &[H8, G8, F8, E8, H7, G7, F7, E7],
+            &[A1, A2, A3, A4, B1, B2, B3, B4],
+            &[H1, H2, H3, H4, G1, G2, G3, G4],
+            &[A8, A7, A6, A5, B8, B7, B6, B5],
+            &[H8, H7, H6, H5, G8, G7, G6, G5],
         ],
     },
     Pattern {
-        name: "DiagA1H8",
-        size: 8,
+        name: "EdgeX",
+        size: 10,
         masks: &[
-            &[A1, B2, C3, D4, E5, F6, G7, H8],
-            &[H1, G2, F3, E4, D5, C6, B7, A8],
+            &[A1, B1, C1, D1, E1, F1, G1, H1, B2, G2],
+            &[A8, B8, C8, D8, E8, F8, G8, H8, B7, G7],
+            &[A1, A2, A3, A4, A5, A6, A7, A8, B2, B7],
+            &[H1, H2, H3, H4, H5, H6, H7, H8, G2, G7],
         ],
     },
     Pattern {
-        name: "Center2x4H",
-        size: 8,
-        masks: &[&[C4, D4, E4, F4, C5, D5, E5, F5]],
-    },
-    Pattern {
-        name: "Center2x4V",
-        size: 8,
-        masks: &[&[D3, E3, D4, E4, D5, E5, D6, E6]],
-    },
-    Pattern {
-        name: "Row1",
-        size: 8,
-        masks: &[
-            &[A1, B1, C1, D1, E1, F1, G1, H1],
-            &[A8, B8, C8, D8, E8, F8, G8, H8],
-            &[A1, A2, A3, A4, A5, A6, A7, A8],
-            &[H1, H2, H3, H4, H5, H6, H7, H8],
-        ],
-    },
-    Pattern {
-        name: "EdgeTop",
-        size: 8,
-        masks: &[
-            &[B1, C1, D1, E1, B2, C2, D2, E2],
-            &[G1, F1, E1, D1, G2, F2, E2, D2],
-            &[B8, C8, D8, E8, B7, C7, D7, E7],
-            &[G8, F8, E8, D8, G7, F7, E7, D7],
-            &[A2, A3, A4, A5, B2, B3, B4, B5],
-            &[A7, A6, A5, A4, B7, B6, B5, B4],
-            &[H2, H3, H4, H5, G2, G3, G4, G5],
-            &[H7, H6, H5, H4, G7, G6, G5, G4],
-        ],
-    },
-    Pattern {
-        name: "CornerA1",
+        name: "Corner3x3",
         size: 9,
         masks: &[
             &[A1, B1, C1, A2, B2, C2, A3, B3, C3],
@@ -296,26 +104,76 @@ pub const NNUE_TIED_PATTERNS: &[Pattern] = &[
         ],
     },
     Pattern {
-        name: "Center3x3NW",
-        size: 9,
+        name: "Diag8",
+        size: 8,
         masks: &[
-            &[B2, C2, D2, B3, C3, D3, B4, C4, D4],
-            &[G2, F2, E2, G3, F3, E3, G4, F4, E4],
-            &[B7, C7, D7, B6, C6, D6, B5, C5, D5],
-            &[G7, F7, E7, G6, F6, E6, G5, F5, E5],
+            &[A1, B2, C3, D4, E5, F6, G7, H8],
+            &[H1, G2, F3, E4, D5, C6, B7, A8],
         ],
     },
     Pattern {
-        name: "DiagB1H7",
+        name: "Diag7",
         size: 7,
         masks: &[
             &[B1, C2, D3, E4, F5, G6, H7],
-            &[A2, B3, C4, D5, E6, F7, G8],
             &[G1, F2, E3, D4, C5, B6, A7],
-            &[H2, G3, F4, E5, D6, C7, B8],
+            &[B8, C7, D6, E5, F4, G3, H2],
+            &[G8, F7, E6, D5, C4, B3, A2],
+        ],
+    },
+    Pattern {
+        name: "Bell",
+        size: 10,
+        masks: &[
+            &[D1, E1, C2, D2, E2, F2, C3, D3, E3, F3],
+            &[D8, E8, C7, D7, E7, F7, C6, D6, E6, F6],
+            &[A4, A5, B3, B4, B5, B6, C3, C4, C5, C6],
+            &[H4, H5, G3, G4, G5, G6, F3, F4, F5, F6],
+        ],
+    },
+    Pattern {
+        name: "Center4x2",
+        size: 8,
+        masks: &[
+            &[C4, D4, E4, F4, C5, D5, E5, F5],
+            &[D3, D4, D5, D6, E3, E4, E5, E6],
+        ],
+    },
+    Pattern {
+        name: "Diag6",
+        size: 6,
+        masks: &[
+            &[C1, D2, E3, F4, G5, H6],
+            &[F1, E2, D3, C4, B5, A6],
+            &[C8, D7, E6, F5, G4, H3],
+            &[F8, E7, D6, C5, B4, A3],
         ],
     },
 ];
+
+/// `KUROOBI_PATTERNS` with every mask its own table (641,520 rows), in the same mask order.
+pub const KUROOBI_PATTERNS_UNTIED: &[Pattern] = &untie::<32>(KUROOBI_PATTERNS);
+
+const fn untie<const N: usize>(patterns: &'static [Pattern]) -> [Pattern; N] {
+    let mut out = [patterns[0]; N];
+    let mut n = 0;
+    let mut p = 0;
+    while p < patterns.len() {
+        let mut m = 0;
+        while m < patterns[p].masks.len() {
+            out[n] = Pattern {
+                name: patterns[p].name,
+                size: patterns[p].size,
+                masks: std::slice::from_ref(&patterns[p].masks[m]),
+            };
+            n += 1;
+            m += 1;
+        }
+        p += 1;
+    }
+    assert!(n == N, "N must be the number of masks");
+    out
+}
 
 #[cfg(test)]
 mod tests {
@@ -324,25 +182,24 @@ mod tests {
 
     #[test]
     fn test_pattern_counts() {
-        assert_eq!(NNUE_PATTERNS.len(), 32, "the unshared set has 32 patterns");
+        assert_eq!(KUROOBI_PATTERNS.len(), 8);
+        let rows: usize = KUROOBI_PATTERNS_UNTIED.iter().map(|p| p.table_size()).sum();
+        assert_eq!(rows, 641_520);
     }
 
     #[test]
-    fn test_tied_set_keeps_the_unshared_mask_order() {
+    fn test_untied_set_keeps_the_mask_order() {
         let flat = |ps: &[Pattern]| {
             ps.iter()
                 .flat_map(|p| p.masks.iter().map(|m| m.to_vec()))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(flat(NNUE_TIED_PATTERNS), flat(NNUE_PATTERNS));
-        for p in NNUE_TIED_PATTERNS {
-            assert!(p.masks.iter().all(|m| m.len() == p.size), "{}", p.name);
-        }
+        assert_eq!(flat(KUROOBI_PATTERNS_UNTIED), flat(KUROOBI_PATTERNS));
     }
 
     #[test]
     fn test_mask_sizes_match_declared_size() {
-        for p in NNUE_PATTERNS.iter().chain(NNUE_TIED_PATTERNS) {
+        for p in KUROOBI_PATTERNS.iter().chain(KUROOBI_PATTERNS_UNTIED) {
             assert!(!p.masks.is_empty(), "{}: needs at least one mask", p.name);
             for (i, mask) in p.masks.iter().enumerate() {
                 assert_eq!(
@@ -360,7 +217,7 @@ mod tests {
 
     #[test]
     fn test_no_duplicate_squares_within_mask() {
-        for p in NNUE_PATTERNS.iter().chain(NNUE_TIED_PATTERNS) {
+        for p in KUROOBI_PATTERNS.iter().chain(KUROOBI_PATTERNS_UNTIED) {
             for (i, mask) in p.masks.iter().enumerate() {
                 let mut seen = 0u64;
                 for &s in mask.iter() {
@@ -382,7 +239,7 @@ mod tests {
 
     #[test]
     fn test_empty_board_index_is_all_twos() {
-        for p in NNUE_PATTERNS.iter().chain(NNUE_TIED_PATTERNS) {
+        for p in KUROOBI_PATTERNS.iter().chain(KUROOBI_PATTERNS_UNTIED) {
             for mask in p.masks.iter() {
                 let idx = Pattern::mask_index(mask, 0, 0, Color::Black);
                 assert_eq!(idx, p.table_size() - 1, "{}: empty-board index", p.name);
@@ -402,13 +259,13 @@ mod tests {
     #[test]
     fn test_center_pattern_sees_initial_pieces() {
         let b = Board::new();
-        let center = &NNUE_PATTERNS[6];
-        assert_eq!(center.name, "Center2x4H");
+        let center = &KUROOBI_PATTERNS_UNTIED[26];
+        assert_eq!(center.masks[0], &[C4, D4, E4, F4, C5, D5, E5, F5]);
         for idx in center.indices(b.black, b.white, b.player()) {
             assert_ne!(
                 idx,
                 center.table_size() - 1,
-                "Center2x4H must see center discs"
+                "the centre mask must see the starting discs"
             );
         }
     }
@@ -416,7 +273,7 @@ mod tests {
     #[test]
     fn test_player_perspective_flips_digits() {
         let b = Board::new();
-        let center = &NNUE_PATTERNS[6];
+        let center = &KUROOBI_PATTERNS_UNTIED[26];
         let black_view: Vec<usize> = center.indices(b.black, b.white, Color::Black).collect();
         let white_view: Vec<usize> = center.indices(b.black, b.white, Color::White).collect();
         assert_ne!(

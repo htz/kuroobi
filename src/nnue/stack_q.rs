@@ -1191,7 +1191,7 @@ impl StackQ<MainDims> {
 pub(super) mod tests {
     use super::*;
     use crate::board::Board;
-    use crate::pattern::NNUE_PATTERNS;
+    use crate::pattern::KUROOBI_PATTERNS_UNTIED;
     use crate::position::Position;
 
     pub(super) fn walk_game(mut f: impl FnMut(&Board, usize)) {
@@ -1230,7 +1230,7 @@ pub(super) mod tests {
 
     #[test]
     fn vector_kernel_matches_scalar() {
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.init_weights();
         nn.quantize();
         walk_game(|board, ply| {
@@ -1246,7 +1246,7 @@ pub(super) mod tests {
 
     #[test]
     fn pair_kernel_matches_two_singles() {
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.init_weights();
         nn.quantize();
         walk_game(|board, _| {
@@ -1287,7 +1287,7 @@ pub(super) mod tests {
             || crate::resources::Resources::default().eval_path(),
             Into::into,
         );
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.load(&path).expect("weights load");
         nn.quantize();
         let mut checked = 0;
@@ -1309,7 +1309,7 @@ pub(super) mod tests {
     fn integer_stack_matches_f32_on_trained_weights() {
         let path = std::env::var("KUROOBI_STACK_WEIGHTS")
             .expect("KUROOBI_STACK_WEIGHTS must name the file the trainer wrote");
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.load_f32(std::path::Path::new(&path))
             .expect("weights load");
         nn.quantize();

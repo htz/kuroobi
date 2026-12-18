@@ -519,28 +519,28 @@ fn main() -> ExitCode {
     if args.order {
         // `--order` is only accepted with the feature.
         #[cfg(feature = "order-nnue")]
-        return run::<kuroobi::nnue::OrderDims>(args, pattern::NNUE_TIED_PATTERNS, None);
+        return run::<kuroobi::nnue::OrderDims>(args, pattern::KUROOBI_PATTERNS, None);
     }
     #[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
     if args.endgame {
         return run_endgame(args);
     }
-    run::<MainDims>(args, pattern::NNUE_PATTERNS, None)
+    run::<MainDims>(args, pattern::KUROOBI_PATTERNS_UNTIED, None)
 }
 
 /// The endgame network: the phase tables and output layer of `--init-from-nnue`, trained alone.
 #[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
 fn run_endgame(args: Args) -> ExitCode {
-    let mut nn = NnueOf::<EndDims>::new(pattern::NNUE_PATTERNS);
+    let mut nn = NnueOf::<EndDims>::new(pattern::KUROOBI_PATTERNS_UNTIED);
     if let Some(p) = &args.init_from_nnue {
-        let mut from = Nnue::new(pattern::NNUE_PATTERNS);
+        let mut from = Nnue::new(pattern::KUROOBI_PATTERNS_UNTIED);
         if let Err(e) = from.load(p) {
             eprintln!("load {} failed: {e}", p.display());
             return ExitCode::FAILURE;
         }
         nn.start_from(&from);
     }
-    run::<EndDims>(args, pattern::NNUE_PATTERNS, Some(nn))
+    run::<EndDims>(args, pattern::KUROOBI_PATTERNS_UNTIED, Some(nn))
 }
 
 /// Trains the network of size `D` on `patterns`: the engine's, with `--order` the one that orders the web's solve, or with `--endgame` the endgame network.
@@ -671,7 +671,10 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
             nn.init_weights();
             if let Some(p) = &init_from_web {
                 let read = std::fs::File::open(p).and_then(|f| {
-                    nn.init_from_web(pattern::NNUE_PATTERNS, &mut std::io::BufReader::new(f))
+                    nn.init_from_web(
+                        pattern::KUROOBI_PATTERNS_UNTIED,
+                        &mut std::io::BufReader::new(f),
+                    )
                 });
                 match read {
                     Ok(()) => println!("tables from {}", p.display()),

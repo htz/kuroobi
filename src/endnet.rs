@@ -4,7 +4,7 @@
 //! out by one set of weights per ply, plus a per-ply weight on the mover's weighted mobility.
 
 use crate::color::Color;
-use crate::pattern::NNUE_PATTERNS;
+use crate::pattern::KUROOBI_PATTERNS_UNTIED;
 use crate::position::Position;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -52,7 +52,11 @@ impl Default for EndIndexer {
 impl EndIndexer {
     pub fn new() -> EndIndexer {
         let mut weight = vec![[0u16; LANES]; 64];
-        for (lane, mask) in NNUE_PATTERNS.iter().flat_map(|p| p.masks).enumerate() {
+        for (lane, mask) in KUROOBI_PATTERNS_UNTIED
+            .iter()
+            .flat_map(|p| p.masks)
+            .enumerate()
+        {
             for (j, &sq) in mask.iter().rev().enumerate() {
                 weight[sq as usize][lane] = 3u16.pow(j as u32);
                 weight[sq as usize][lane + MASKS] = 3u16.pow(j as u32);
@@ -211,7 +215,7 @@ pub struct EndNetWeights {
 
 /// Rows in one bucket's table.
 pub fn rows() -> usize {
-    NNUE_PATTERNS.iter().map(|p| p.table_size()).sum()
+    KUROOBI_PATTERNS_UNTIED.iter().map(|p| p.table_size()).sum()
 }
 
 /// Row tables and read-outs in the integers the search runs.
@@ -302,7 +306,7 @@ impl EndNet {
     ) -> EndNet {
         let mut offset = [0u32; MASKS];
         let mut at = 0usize;
-        for (o, p) in offset.iter_mut().zip(NNUE_PATTERNS) {
+        for (o, p) in offset.iter_mut().zip(KUROOBI_PATTERNS_UNTIED) {
             *o = at as u32;
             at += p.table_size();
         }

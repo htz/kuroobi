@@ -11,7 +11,7 @@ fn main() -> ExitCode {
 fn main() -> ExitCode {
     use kuroobi::endnet::EndNet;
     use kuroobi::nnue::{EndDims, NnueOf};
-    use kuroobi::pattern::NNUE_PATTERNS;
+    use kuroobi::pattern::KUROOBI_PATTERNS_UNTIED;
     use std::path::Path;
 
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -19,7 +19,7 @@ fn main() -> ExitCode {
         eprintln!("usage: endnet_from_nnue <trained.bin> <endgame.bin>");
         return ExitCode::FAILURE;
     };
-    let mut nn = NnueOf::<EndDims>::new(NNUE_PATTERNS);
+    let mut nn = NnueOf::<EndDims>::new(KUROOBI_PATTERNS_UNTIED);
     if let Err(e) = nn.load_f32(Path::new(from)) {
         eprintln!("{from}: {e}");
         return ExitCode::FAILURE;

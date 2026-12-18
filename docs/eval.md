@@ -13,21 +13,21 @@ indices are kept up to date as moves are played:
 
 ![Evaluation patterns](img/patterns.svg)
 
-*The NNUE's set: 32 masks, drawn as 9 kinds with their orientations. Dark green is the first orientation, pale green the others.*
+*KUROOBI's pattern set: 32 masks, drawn as 8 kinds with their orientations. Dark green is the first orientation, pale green the others.*
 
 For every fixed group of squares (a mask), the disc configuration is
 converted into a base-3 index with `0 = own, 1 = opponent, 2 = empty`
 (the leading square is the most significant digit), so a table read by a
 mask has `3^size` rows.
 
-Two sets are kept, both constants in `pattern.rs`:
+One set is defined, `KUROOBI_PATTERNS` in `pattern.rs`, and read in two ways:
 
-| Set | Patterns | Masks incl. orientations | Read by |
+| Constant | Tables | Masks | Read by |
 |---|---|---|---|
-| `NNUE_PATTERNS` | 32 | 32 | The NNUE's feature set: 7- to 9-square shapes, every orientation its own table |
-| `NNUE_TIED_PATTERNS` | 9 | 32 | The web build's order network: `NNUE_PATTERNS`' masks in the same order, symmetric ones sharing a table |
+| `KUROOBI_PATTERNS` | 8 | 32 | The web build's order network: symmetric masks sharing a table |
+| `KUROOBI_PATTERNS_UNTIED` | 32 | 32 | The evaluation and endgame networks: the same masks in the same order, every mask its own table (641,520 rows) |
 
-Trying another set means editing these constants and retraining; a
+Trying another set means editing this constant and retraining; a
 weights file records its table sizes, so weights of another set do not
 load.
 
@@ -93,12 +93,12 @@ through a network that can express interactions between features.
   values and the side to move's mobility; its output also takes the 256
   inputs directly
 
-The trainer writes f32 (`BBRVNN11`, 1.2 GB). The engines load what
-`nnue_to_engine` writes from it (`BBRVNNI1`, 611 MB, zstd-compressed to
-181 MB): both tables as the i16 rows the search reads, so it searches
+The trainer writes f32 (`BBRVNN11`, 2.6 GB). The engines load what
+`nnue_to_engine` writes from it (`BBRVNNI1`, 1.3 GB, zstd-compressed to
+553 MB): both tables as the i16 rows the search reads, so it searches
 exactly like the f32 file but cannot be trained further. The endgame
-network ships zstd-compressed the same way (`endnet_from_nnue`, 114 MB to
-58 MB); the loader reads compressed and plain files alike. The browser loads the web model `nnue_to_web`
+network ships zstd-compressed the same way (`endnet_from_nnue`, 246 MB to
+178 MB); the loader reads compressed and plain files alike. The browser loads the web model `nnue_to_web`
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
 model's own ProbCut calibration — σ(empties, depth, probe depth) and the

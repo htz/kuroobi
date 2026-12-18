@@ -10,7 +10,7 @@ fn main() -> ExitCode {
         eprintln!("usage: nnue_to_engine IN.bin OUT.bin");
         return ExitCode::FAILURE;
     };
-    let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::NNUE_PATTERNS);
+    let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::KUROOBI_PATTERNS_UNTIED);
     if let Err(e) = nn.load(Path::new(input)) {
         eprintln!("{input}: {e}");
         return ExitCode::FAILURE;

@@ -15,7 +15,7 @@ use kuroobi::book::Book;
 use kuroobi::color::Color;
 use kuroobi::engine::{Engine, EngineAssets, EngineConfig, MoveEval};
 use kuroobi::nnue::Nnue;
-use kuroobi::pattern::{NNUE_PATTERNS, NNUE_TIED_PATTERNS};
+use kuroobi::pattern::{KUROOBI_PATTERNS, KUROOBI_PATTERNS_UNTIED};
 
 /// 32 MB each; with the model's integer tables an instance stays near 250 MB.
 const MIDGAME_TABLE_BITS: u32 = 20;
@@ -78,7 +78,10 @@ pub unsafe extern "C" fn load_model(
     order_len: usize,
     threads: u32,
 ) -> i32 {
-    let Ok(nn) = Nnue::read_web(NNUE_PATTERNS, &mut std::slice::from_raw_parts(ptr, len)) else {
+    let Ok(nn) = Nnue::read_web(
+        KUROOBI_PATTERNS_UNTIED,
+        &mut std::slice::from_raw_parts(ptr, len),
+    ) else {
         return 1;
     };
     let config = EngineConfig {
@@ -92,7 +95,7 @@ pub unsafe extern "C" fn load_model(
         EngineAssets::from_nnue(nn)
     } else {
         let mut order = std::slice::from_raw_parts(order_ptr, order_len);
-        let Ok(order) = kuroobi::nnue::OrderNnue::read_web(NNUE_TIED_PATTERNS, &mut order) else {
+        let Ok(order) = kuroobi::nnue::OrderNnue::read_web(KUROOBI_PATTERNS, &mut order) else {
             return 1;
         };
         EngineAssets::from_nnue_and_order(nn, Arc::new(order))

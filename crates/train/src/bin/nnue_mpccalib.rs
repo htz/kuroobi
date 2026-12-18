@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kuroobi::midgame::{mpc_reduced_depth, NnueSearch, SharedTt};
 use kuroobi::nnue::{MpcAlpha, MpcSigma, Nnue};
-use kuroobi::pattern::NNUE_PATTERNS;
+use kuroobi::pattern::KUROOBI_PATTERNS_UNTIED;
 use kuroobi::trainer::load_examples_binary;
 
 const DISC_LIMIT: f32 = 64.0;
@@ -336,7 +336,7 @@ fn main() -> ExitCode {
 }
 
 fn load_quantized(nnue_path: &Path) -> Option<std::sync::Arc<Nnue>> {
-    let mut nn = Nnue::new(NNUE_PATTERNS);
+    let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
     if let Err(err) = nn.load(nnue_path) {
         eprintln!("failed to load {}: {err}", nnue_path.display());
         return None;
@@ -346,7 +346,7 @@ fn load_quantized(nnue_path: &Path) -> Option<std::sync::Arc<Nnue>> {
 }
 
 fn rewrite_model(nnue_path: &Path, set: impl FnOnce(&mut Nnue)) -> bool {
-    let mut nn = Nnue::new(NNUE_PATTERNS);
+    let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
     if let Err(err) = nn.load(nnue_path) {
         eprintln!("failed to re-read {}: {err}", nnue_path.display());
         return false;

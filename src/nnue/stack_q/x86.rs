@@ -477,11 +477,11 @@ mod tests {
     use super::*;
     use crate::board::Board;
     use crate::nnue::stack_q::tests::walk_game;
-    use crate::pattern::NNUE_PATTERNS;
+    use crate::pattern::KUROOBI_PATTERNS_UNTIED;
 
     /// Weights far past a trained network's, so that many pairs exceed [`PAIR_MAX`] and every clamp is reached.
     fn heavy() -> Nnue {
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.init_weights();
         for w in nn.ft.iter_mut().chain(&mut nn.pa) {
             *w *= 4.0;

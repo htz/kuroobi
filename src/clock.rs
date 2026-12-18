@@ -1319,10 +1319,10 @@ impl ClockSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pattern::NNUE_PATTERNS;
+    use crate::pattern::KUROOBI_PATTERNS_UNTIED;
 
     fn search() -> ClockSearch {
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.quantize();
         ClockSearch::new(Arc::new(nn), 16, 1, None)
     }
@@ -1435,7 +1435,7 @@ mod tests {
         let mut solver = crate::Solver::new(18);
         for threads in [1, 4] {
             let stop = StopHandle::new();
-            let mut nn = Nnue::new(NNUE_PATTERNS);
+            let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
             nn.quantize();
             let mut s = ClockSearch::new(Arc::new(nn), 16, threads, Some(stop.clone()));
             for seed in 1..=4 {
@@ -1486,7 +1486,7 @@ mod tests {
     #[test]
     fn a_stopped_ponder_returns_at_once_and_the_reply_keeps_its_budget() {
         let stop = StopHandle::new();
-        let mut nn = Nnue::new(NNUE_PATTERNS);
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
         nn.quantize();
         let mut s = ClockSearch::new(Arc::new(nn), 16, 4, Some(stop.clone()));
         for seed in 1..=4 {

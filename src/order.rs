@@ -100,7 +100,7 @@ mod nnue_order {
             }
         }
 
-        /// Orders up to [`ORDER_NNUE_MAX_EMPTIES`] with `order`, which must read the search's indices (`NNUE_TIED_PATTERNS`).
+        /// Orders up to [`ORDER_NNUE_MAX_EMPTIES`] with `order`, which must read the search's indices (`KUROOBI_PATTERNS`).
         #[cfg(feature = "order-nnue")]
         pub fn with_order_nnue(nn: Arc<Nnue>, order: Arc<crate::nnue::OrderNnue>) -> OrderEval {
             OrderEval {

@@ -7,7 +7,7 @@ use crate::clock::ClockSearch;
 use crate::midgame::{NnueSearch, SharedTt, StopHandle};
 use crate::nnue::Nnue;
 use crate::order::OrderEval;
-use crate::pattern::NNUE_PATTERNS;
+use crate::pattern::KUROOBI_PATTERNS_UNTIED;
 use crate::solver::{final_score, EndSolverMode, EndSolverResult, Solver};
 use crate::{Board, Position};
 
@@ -236,7 +236,7 @@ impl EngineAssets {
 
     pub fn load(config: &EngineConfig) -> Result<EngineAssets, String> {
         let eval = || -> Result<std::sync::Arc<Nnue>, String> {
-            let mut nn = Nnue::open(NNUE_PATTERNS, &config.eval)
+            let mut nn = Nnue::open(KUROOBI_PATTERNS_UNTIED, &config.eval)
                 .map_err(|e| format!("eval {}: {e}", config.eval.display()))?;
             nn.quantize();
             Ok(std::sync::Arc::new(nn))

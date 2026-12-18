@@ -33,14 +33,14 @@ fn main() -> ExitCode {
 }
 
 fn web(input: &str, bytes: &mut Vec<u8>) -> std::io::Result<()> {
-    let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::NNUE_PATTERNS);
+    let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::KUROOBI_PATTERNS_UNTIED);
     nn.load_f32(Path::new(input))?;
     nn.write_web(bytes)
 }
 
 #[cfg(feature = "order-nnue")]
 fn order_web(input: &str, bytes: &mut Vec<u8>) -> std::io::Result<()> {
-    let mut nn = kuroobi::nnue::OrderNnue::new(kuroobi::pattern::NNUE_TIED_PATTERNS);
+    let mut nn = kuroobi::nnue::OrderNnue::new(kuroobi::pattern::KUROOBI_PATTERNS);
     nn.load_f32(Path::new(input))?;
     nn.write_web(bytes)
 }
