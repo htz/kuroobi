@@ -426,7 +426,8 @@ unsafe fn help_split(sp: &SplitPoint) -> bool {
     false
 }
 
-const SPLIT_SLOTS: usize = 32;
+/// Each thread holds one slot per split it nests; 32 slots refused 60% of the splits on 32 threads.
+const SPLIT_SLOTS: usize = 256;
 /// How long a waiting owner sleeps between looks for a split under its own; 50 and 500 us measured the same.
 const OWNER_POLL: std::time::Duration = std::time::Duration::from_micros(200);
 
@@ -509,24 +510,32 @@ impl EndPool {
 
     fn try_help_splits(&self) -> bool {
         use std::sync::atomic::Ordering;
-        let mut order: [(u8, u8); SPLIT_SLOTS] = [(u8::MAX, 0); SPLIT_SLOTS];
-        for (i, o) in order.iter_mut().enumerate() {
+        let mut order = [(0u8, 0u8); SPLIT_SLOTS];
+        let mut n = 0;
+        for (i, ptr) in self.split_ptr.iter().enumerate() {
+            if ptr.load(Ordering::Relaxed).is_null() {
+                continue;
+            }
             self.split_guard[i].fetch_add(1, Ordering::SeqCst);
-            let p = self.split_ptr[i].load(Ordering::SeqCst);
+            let p = ptr.load(Ordering::SeqCst);
             if !p.is_null() {
-                let e = unsafe { (*p).board.empty_count() };
-                *o = (64 - e, i as u8);
+                order[n] = (64 - unsafe { (*p).board.empty_count() }, i as u8);
+                n += 1;
             }
             self.split_guard[i].fetch_sub(1, Ordering::Release);
         }
-        order.sort_unstable();
-        order
+        order[..n].sort_unstable();
+        order[..n]
             .iter()
             .any(|&(_, slot)| self.help_slot(slot as usize, |_| true))
     }
 
     fn help_slot(&self, i: usize, wanted: impl Fn(&SplitPoint) -> bool) -> bool {
         use std::sync::atomic::Ordering;
+        // Most slots are empty: a plain look keeps every scan off the guards' shared lines.
+        if self.split_ptr[i].load(Ordering::Relaxed).is_null() {
+            return false;
+        }
         self.split_guard[i].fetch_add(1, Ordering::SeqCst);
         let p = self.split_ptr[i].load(Ordering::SeqCst);
         if p.is_null() || !wanted(unsafe { &*p }) {

@@ -156,6 +156,9 @@ descendants took 8 threads from **3.69× → 4.25×** the speed of 1 thread (FFO
 - Splits are nested, so **follow the parent links so an outer cutoff stops inner searches too**
 - **The child the parent is reading itself** also stops when a helper cuts. Watching only the outer
   abort reads an already cut subtree to the end
+- **Leave room for one split per nesting level per thread.** With 32 slots, 32 threads had 60% of
+  their splits refused and read them alone (FFO 40–59 with 256 slots: 32 threads 7.01 → 6.05 s, 16
+  threads −4.8%)
 
 ### Where it stands
 
