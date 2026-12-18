@@ -559,7 +559,13 @@ mod tests {
             "8x8 SynchroRand Reversi clock: 3:00//0:30, 10 rounds rrobin"
         );
 
-        td_apply(&mut td, me, "join: kestrel joins tournament 31", false, 1005);
+        td_apply(
+            &mut td,
+            me,
+            "join: kestrel joins tournament 31",
+            false,
+            1005,
+        );
         td_apply(&mut td, me, "join: kuroobi joins tournament 31", true, 1010);
         assert!(td.tourneys[0].joined);
         assert_eq!(td.tourneys[0].n_players, 2);
