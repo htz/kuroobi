@@ -12,8 +12,8 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  engine:
-    name: Engine (fmt / clippy / test)
+  lint:
+    name: Format and clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -31,14 +31,68 @@ jobs:
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      # Trained weights (weights/) are out of git for size; the tests
-      # needing them are #[ignore]d, so they do not run here.
-      - name: Test
-        run: cargo test --release
+  # Trained weights (weights/) are out of git for size; the tests
+  # needing them are #[ignore]d, so they do not run here.
+  os:
+    name: OS / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: macOS, os: macos-latest }
+          # Side by side, tests on this runner held a stopped search up for 0.4 s, past what its test allows.
+          - { name: Windows, os: windows-latest, test-threads: 1 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Build feature combinations
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        shell: bash
+        run: cargo test --release -- ${{ matrix.test-threads && '--test-threads 1' }}
+
+  # The engine's code for each CPU, whose tests compare it with the scalar code. The target is named so that
+  # build scripts are not built for a CPU the runner may not be.
+  cpu:
+    name: CPU / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: portable, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, flags: -C target-cpu=x86-64, args: --features nnue-scalar }
+          - { name: AVX2, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, flags: -C target-cpu=x86-64-v3 }
+          - { name: AVX-512, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, flags: -C target-cpu=x86-64-v4, needs: avx512_vnni }
+          - { name: NEON, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: clippy
+        run: cargo clippy -p kuroobi --target ${{ matrix.target }} --all-targets ${{ matrix.args }} -- -D warnings
+
+      # Runners come with and without AVX-512.
+      - name: Test
         run: |
-          cargo build --release --features nnue-scalar
+          if [ -n "${{ matrix.needs }}" ] && ! grep -qw "${{ matrix.needs }}" /proc/cpuinfo; then
+            echo "::warning::this runner has no ${{ matrix.name }}: its code was compiled, not run"
+            exit 0
+          fi
+          cargo test -p kuroobi --release --target ${{ matrix.target }} ${{ matrix.args }}
 
   # crates/web is outside default-members (nnue-web would shrink every
   # binary built with it), so the root job never reaches it.
@@ -129,9 +183,15 @@ jobs:
         run: npm run build
 
   gui-app:
-    name: GUI app (clippy / test / build)
-    runs-on: macos-latest
+    name: GUI app / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     needs: gui-ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
     steps:
       - uses: actions/checkout@v7
 
@@ -148,6 +208,7 @@ jobs:
 
       - name: Build the frontend (produces the ui/ Tauri embeds)
         working-directory: crates/gui
+        shell: bash
         run: |
           npm ci
           npm run build
