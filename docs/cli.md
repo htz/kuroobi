@@ -166,6 +166,16 @@ nnue_mpccalib --alpha --threads 8 --stride 7 --write \
   trained.bin sample.rec
 ```
 
+`--model` fits the game search's per-empties mean and σ instead, from
+every depth from 1 to `--max-depth` and each empties count from
+`--min-empties` to `--max-empties` (a row pools its neighbours within two).
+It takes the options of the sigma fit above, `--from-csv` included.
+
+```sh
+nnue_mpccalib --model --threads 10 --max-depth 14 --min-empties 16 \
+  --max-empties 50 --write trained.bin sample.rec
+```
+
 ### nnue_to_engine
 
 Writes a trained network as it ships (`eval.bin`): both feature tables as

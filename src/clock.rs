@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::bitboard;
 use crate::fan::{AbortChain, FanList, HasKids, Kids};
 use crate::midgame::StopHandle;
-use crate::nnue::{MpcSigma, Nnue};
+use crate::nnue::{MpcModel, MpcSigma, Nnue};
 use crate::pattern_index::PatternIndices;
 use crate::solver::final_score_bb;
 use crate::zobrist;
@@ -256,6 +256,8 @@ struct Shared {
     table: Table,
     /// Without a measured sigma the model searches without ProbCut.
     sigma: Option<MpcSigma>,
+    /// Supersedes `sigma` where the weights carry it.
+    model: Option<MpcModel>,
     /// Set at the deadline or by `stop`: everything unwinds and the pass is dropped.
     timeout: AtomicBool,
     deadline_ns: AtomicU64,
@@ -623,17 +625,22 @@ impl Worker<'_> {
 
         let probe = PROBE_DEPTH.get(depth as usize).filter(|&&d| d >= 0);
         if let (false, Some(sigma), Some(&d1)) = (pv, self.sh.sigma, probe) {
-            let sigma = sigma.value(empties as u32, depth as u32, d1 as u32);
+            let (mu, sigma) = match &self.sh.model {
+                Some(m) => m.value(empties as u32, depth as u32, d1 as u32),
+                None => (0.0, sigma.value(empties as u32, depth as u32, d1 as u32)),
+            };
+            let mu = mu.round() as i32;
             let s = ((sigma * self.margin as f32) / 2.0).round().max(1.0) as i32;
+            let (lo, hi) = ((alpha - s - mu).max(MIN), (beta + s - mu).min(MAX));
             self.expect_all = all_node;
             let outer = std::mem::replace(&mut self.probe, true);
-            let r = self.search(b, acc, d1 as i32, alpha - s, beta + s, false);
+            let r = self.search(b, acc, d1 as i32, lo, hi, false);
             self.probe = outer;
             let (v, mv) = r?;
-            if v >= beta + s {
+            if v >= hi && hi < MAX {
                 return Some((beta, mv));
             }
-            if v <= alpha - s {
+            if v <= lo && lo > MIN {
                 return Some((alpha, mv));
             }
             if mv < NO_MOVE && (tt_move >= NO_MOVE || d1 as i32 >= tt_depth) {
@@ -1055,10 +1062,12 @@ impl ClockSearch {
         stop: Option<StopHandle>,
     ) -> ClockSearch {
         let sigma = nn.mpc_sigma();
+        let model = nn.mpc_model().cloned();
         let sh = Arc::new(Shared {
             nn,
             table: Table::new(table_bits),
             sigma,
+            model,
             timeout: AtomicBool::new(false),
             deadline_ns: AtomicU64::new(u64::MAX),
             epoch: Instant::now(),

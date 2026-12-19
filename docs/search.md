@@ -41,8 +41,10 @@ searched exactly without a table. ProbCut applies at null-window nodes
 from depth 2: the probe depth comes from `PROBE_DEPTH` (none from depth
 35 up), the margin is the model's σ(empties, depth, probe depth) from the
 weights file times the pass's half-sigmas, and a probe that fails inside
-the margin hands its best move to the ordering. A model without a
-measured σ searches without ProbCut.
+the margin hands its best move to the ordering. Where the weights carry
+the per-empties model, its σ replaces the fitted one and the probe's
+window moves down by its mean μ (deep minus shallow, rounded to a disc).
+A model without a measured σ searches without ProbCut.
 
 **Ordering.** The table's (or the probe's) move first. The rest are sorted
 only once it has not cut. From depth 2 the key is the opponent's mobility
@@ -272,7 +274,11 @@ linear combination of the three (six coefficients), and writes it into
 the weights file it was given (`--write`). With `--alpha` it also
 measures a per-position factor α from own and opponent mobility (4 × 4
 bands) at several depths and empties, interpolated linearly in both, and
-writes it next to σ.
+writes it next to σ. With `--model` it fits, for each empties count, the
+mean and spread of deep minus shallow over every same-parity depth pair at
+least two plies apart: the mean linear in both depths, ln σ linear in the
+shallow depth and √(deep depth). The game search reads the row of the
+nearest fitted empties count.
 
 In the midgame search (`mpc_cut`):
 

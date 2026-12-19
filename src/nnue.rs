@@ -1077,20 +1077,7 @@ impl MpcAlpha {
         Ok(())
     }
 
-    /// `None` at the end of the file: weights written before the table existed.
-    fn read_from(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcAlpha>> {
-        let mut magic = [0u8; 8];
-        match r.read_exact(&mut magic) {
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e),
-            Ok(()) => {}
-        }
-        if &magic != Self::MAGIC {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "unknown section after the weights",
-            ));
-        }
+    fn read_body(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcAlpha>> {
         let mut u = [0u8; 4];
         let mut next = |r: &mut dyn std::io::Read| -> std::io::Result<[u8; 4]> {
             r.read_exact(&mut u)?;
@@ -1119,6 +1106,89 @@ impl MpcAlpha {
             empties,
             cells,
         }))
+    }
+}
+
+/// Mean and spread of a deep search's value minus a shallower one's, fitted per empties count.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MpcModel {
+    /// Ascending.
+    pub empties: Vec<u32>,
+    /// Per empties: mean `m0 + m1 * shallow + m2 * depth`, then ln sigma `k0 + k1 * shallow + k2 * sqrt(depth)`.
+    pub rows: Vec<[f32; 6]>,
+}
+
+impl MpcModel {
+    const MAGIC: &'static [u8; 8] = b"MPCMODEL";
+
+    /// (mean, sigma) from the row of the nearest fitted empties count, the fewer on a tie.
+    pub fn value(&self, empties: u32, depth: u32, shallow: u32) -> (f32, f32) {
+        let i = self.empties.partition_point(|&e| e < empties);
+        let i = if i == self.empties.len()
+            || (i > 0 && empties - self.empties[i - 1] <= self.empties[i] - empties)
+        {
+            i - 1
+        } else {
+            i
+        };
+        let [m0, m1, m2, k0, k1, k2] = self.rows[i];
+        let (d, s) = (depth as f32, shallow as f32);
+        (m0 + m1 * s + m2 * d, (k0 + k1 * s + k2 * d.sqrt()).exp())
+    }
+
+    fn write_to(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
+        w.write_all(Self::MAGIC)?;
+        w.write_all(&(self.empties.len() as u32).to_le_bytes())?;
+        for (e, row) in self.empties.iter().zip(&self.rows) {
+            w.write_all(&e.to_le_bytes())?;
+            for v in row {
+                w.write_all(&v.to_le_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_body(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcModel>> {
+        let mut u = [0u8; 4];
+        r.read_exact(&mut u)?;
+        let n = u32::from_le_bytes(u) as usize;
+        let (mut empties, mut rows) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for _ in 0..n {
+            r.read_exact(&mut u)?;
+            empties.push(u32::from_le_bytes(u));
+            let mut row = [0.0f32; 6];
+            for v in row.iter_mut() {
+                r.read_exact(&mut u)?;
+                *v = f32::from_le_bytes(u);
+            }
+            rows.push(row);
+        }
+        Ok((n > 0).then_some(MpcModel { empties, rows }))
+    }
+}
+
+/// The optional sections after the weights, in any order, up to the end of the file.
+fn read_sections(
+    r: &mut impl std::io::Read,
+) -> std::io::Result<(Option<MpcAlpha>, Option<MpcModel>)> {
+    let (mut alpha, mut model) = (None, None);
+    loop {
+        let mut magic = [0u8; 8];
+        match r.read_exact(&mut magic) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok((alpha, model)),
+            Err(e) => return Err(e),
+            Ok(()) => {}
+        }
+        if &magic == MpcAlpha::MAGIC {
+            alpha = MpcAlpha::read_body(r)?;
+        } else if &magic == MpcModel::MAGIC {
+            model = MpcModel::read_body(r)?;
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unknown section after the weights",
+            ));
+        }
     }
 }
 
@@ -1168,6 +1238,7 @@ pub struct NnueOf<D: Dims> {
 
     mpc_sigma: Option<MpcSigma>,
     mpc_alpha: Option<MpcAlpha>,
+    mpc_model: Option<MpcModel>,
 }
 
 /// 2 MB, inside L2: the game search at 1 thread, 2^14..2^18 slots, 2.17 / 2.11 / 2.11 / 2.13 / 2.16 s.
@@ -1239,6 +1310,7 @@ impl<D: Dims> NnueOf<D> {
             sq: stack_q::StackQ::default(),
             mpc_sigma: None,
             mpc_alpha: None,
+            mpc_model: None,
         }
     }
 
@@ -1256,6 +1328,14 @@ impl<D: Dims> NnueOf<D> {
 
     pub fn set_mpc_sigma(&mut self, sigma: Option<MpcSigma>) {
         self.mpc_sigma = sigma;
+    }
+
+    pub fn mpc_model(&self) -> Option<&MpcModel> {
+        self.mpc_model.as_ref()
+    }
+
+    pub fn set_mpc_model(&mut self, model: Option<MpcModel>) {
+        self.mpc_model = model;
     }
 
     pub fn quantize(&mut self) {
@@ -1967,6 +2047,9 @@ impl<D: Dims> NnueOf<D> {
         if let Some(a) = &self.mpc_alpha {
             a.write_to(w)?;
         }
+        if let Some(m) = &self.mpc_model {
+            m.write_to(w)?;
+        }
         Ok(())
     }
 }
@@ -2064,7 +2147,7 @@ impl<D: Dims> NnueOf<D> {
         read_into(r, &mut self.so_out_b)?;
         read_into(r, &mut self.pa)?;
         read_into(r, &mut self.pa_bias)?;
-        self.mpc_alpha = MpcAlpha::read_from(&mut r)?;
+        (self.mpc_alpha, self.mpc_model) = read_sections(&mut r)?;
         Ok(())
     }
 
@@ -2125,6 +2208,9 @@ impl<D: Dims> NnueOf<D> {
         }
         if let Some(a) = &self.mpc_alpha {
             a.write_to(w)?;
+        }
+        if let Some(m) = &self.mpc_model {
+            m.write_to(w)?;
         }
         Ok(())
     }
@@ -2302,7 +2388,7 @@ impl<D: Dims> NnueOf<D> {
             let n = t.len();
             *t = read_f32s(r, n)?;
         }
-        self.mpc_alpha = MpcAlpha::read_from(r)?;
+        (self.mpc_alpha, self.mpc_model) = read_sections(r)?;
         self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
         Ok(())
     }
@@ -2478,6 +2564,7 @@ mod tests {
             -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
         ])));
         nn.set_mpc_alpha(Some(alpha_for_test()));
+        nn.set_mpc_model(Some(model_for_test()));
         let mut bytes = Vec::new();
         nn.write_web(&mut bytes).unwrap();
 
@@ -2493,6 +2580,7 @@ mod tests {
 
         assert_eq!(web.mpc_sigma(), nn.mpc_sigma());
         assert_eq!(web.mpc_alpha(), nn.mpc_alpha());
+        assert_eq!(web.mpc_model(), nn.mpc_model());
         let boards = walk_boards();
         assert!(boards.len() > 100);
         for b in &boards {
@@ -2511,6 +2599,7 @@ mod tests {
             -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
         ])));
         nn.set_mpc_alpha(Some(alpha_for_test()));
+        nn.set_mpc_model(Some(model_for_test()));
         nn.quantize();
         let mut bytes = Vec::new();
         nn.write_rows(&mut bytes).unwrap();
@@ -2520,6 +2609,7 @@ mod tests {
         assert!(rows.ft.is_empty() && rows.pa.is_empty());
         assert_eq!(rows.mpc_sigma(), nn.mpc_sigma());
         assert_eq!(rows.mpc_alpha(), nn.mpc_alpha());
+        assert_eq!(rows.mpc_model(), nn.mpc_model());
         for b in &walk_boards() {
             let ix = nn.indexer.init(b.black, b.white);
             let want = nn.eval_from_indices(&ix, b).to_bits();
@@ -2609,6 +2699,62 @@ mod tests {
 
         std::fs::remove_file(&path).ok();
         std::fs::remove_dir(&dir).ok();
+    }
+
+    fn model_for_test() -> MpcModel {
+        MpcModel {
+            empties: vec![20, 30],
+            rows: vec![
+                [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+                [-1.0, 0.1, 0.0, 1.0, 0.0, 0.0],
+            ],
+        }
+    }
+
+    #[test]
+    fn a_file_carries_its_model_beside_its_alpha_and_one_without_them_still_loads() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.bin");
+
+        let mut nn = Nnue::new(test_patterns());
+        nn.init_weights();
+        nn.save(&path).unwrap();
+        let mut back = Nnue::new(test_patterns());
+        back.load(&path).unwrap();
+        assert_eq!(back.mpc_model(), None);
+
+        nn.set_mpc_model(Some(model_for_test()));
+        nn.save(&path).unwrap();
+        let mut back = Nnue::new(test_patterns());
+        back.load(&path).unwrap();
+        assert_eq!(back.mpc_model(), Some(&model_for_test()));
+        assert_eq!(back.mpc_alpha(), None);
+
+        nn.set_mpc_alpha(Some(alpha_for_test()));
+        nn.save(&path).unwrap();
+        let mut back = Nnue::new(test_patterns());
+        back.load(&path).unwrap();
+        assert_eq!(back.mpc_model(), Some(&model_for_test()));
+        assert_eq!(back.mpc_alpha(), Some(&alpha_for_test()));
+
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_dir(&dir).ok();
+    }
+
+    #[test]
+    fn the_model_reads_the_row_of_the_nearest_fitted_empties() {
+        let m = model_for_test();
+        for e in [0, 20, 24, 25] {
+            assert_eq!(m.value(e, 8, 4), (0.5, 1.0), "{e}");
+        }
+        for e in [26, 30, 60] {
+            let (mu, sigma) = m.value(e, 8, 4);
+            assert!(
+                (mu - -0.6).abs() < 1e-6 && (sigma - 1f32.exp()).abs() < 1e-6,
+                "{e}"
+            );
+        }
     }
 
     #[test]

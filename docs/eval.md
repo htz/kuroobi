@@ -101,8 +101,8 @@ network ships zstd-compressed the same way (`endnet_from_nnue`, 246 MB to
 178 MB); the loader reads compressed and plain files alike. The browser loads the web model `nnue_to_web`
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
-model's own ProbCut calibration — σ(empties, depth, probe depth) and the
-per-position factor α — written by `nnue_mpccalib`
+model's own ProbCut calibration — σ(empties, depth, probe depth), the
+per-position factor α and the per-empties mean and σ — written by `nnue_mpccalib`
 (see [Search](search.md#probcut-mpc)); a file without σ searches without
 ProbCut.
 

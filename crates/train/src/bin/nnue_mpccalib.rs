@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kuroobi::midgame::{mpc_reduced_depth, NnueSearch, SharedTt};
-use kuroobi::nnue::{MpcAlpha, MpcSigma, Nnue};
+use kuroobi::nnue::{MpcAlpha, MpcModel, MpcSigma, Nnue};
 use kuroobi::pattern::KUROOBI_PATTERNS_UNTIED;
 use kuroobi::trainer::load_examples_binary;
 
@@ -168,6 +168,7 @@ struct Args {
     write: bool,
     alpha: bool,
     alpha_per_stage: usize,
+    model: bool,
 }
 
 fn parse_args() -> Args {
@@ -190,6 +191,7 @@ fn parse_args() -> Args {
         write: false,
         alpha: false,
         alpha_per_stage: 2000usize,
+        model: false,
     };
 
     // An unparsable value keeps the default.
@@ -220,6 +222,7 @@ fn parse_args() -> Args {
             "--cells" => a.show_cells = true,
             "--write" => a.write = true,
             "--alpha" => a.alpha = true,
+            "--model" => a.model = true,
             "--alpha-per-stage" => set(&mut a.alpha_per_stage, it.next()),
             "--depths" => {
                 if let Some(v) = it.next() {
@@ -250,13 +253,14 @@ fn main() -> ExitCode {
         write,
         alpha,
         alpha_per_stage,
+        model,
     } = parse_args();
     let want_data = from_csv.is_none();
     if paths.is_empty() || (want_data && paths.len() < 2) {
         eprintln!(
             "usage: nnue_mpccalib [--threads N] [--stride N] [--max N] [--max-depth 12] \
              [--depths a,b,c] [--min-empties 20] [--max-empties 58] \
-             [--min-cell 20] [--empties-bin 3] [--csv out.csv] [--cells] [--write] \
+             [--min-cell 20] [--empties-bin 3] [--csv out.csv] [--cells] [--model] [--write] \
              <eval.bin> <file.rec>..."
         );
         return ExitCode::FAILURE;
@@ -266,8 +270,16 @@ fn main() -> ExitCode {
     if alpha {
         return calibrate_alpha(&nnue_path, &paths, stride, alpha_per_stage, threads, write);
     }
-    let Some(pairs) = depth_pairs(max_depth, &mut depths) else {
-        return ExitCode::FAILURE;
+    if model && depths.is_empty() {
+        depths = (1..=max_depth).collect();
+    }
+    let pairs = if model {
+        Vec::new()
+    } else {
+        let Some(pairs) = depth_pairs(max_depth, &mut depths) else {
+            return ExitCode::FAILURE;
+        };
+        pairs
     };
     let rows = match &from_csv {
         Some(path) => read_csv(path, &mut depths),
@@ -294,6 +306,25 @@ fn main() -> ExitCode {
     if kept.is_empty() {
         eprintln!("nothing left to fit");
         return ExitCode::FAILURE;
+    }
+    if model {
+        let Some(m) = fit_model(&kept, &depths, min_empties, max_empties, min_cell) else {
+            eprintln!("too few cells to fit a model; measure more positions");
+            return ExitCode::FAILURE;
+        };
+        report_model(&m);
+        if !write {
+            println!(
+                "not written (pass --write to store this in {})",
+                nnue_path.display()
+            );
+            return ExitCode::SUCCESS;
+        }
+        if !rewrite_model(&nnue_path, |nn| nn.set_mpc_model(Some(m))) {
+            return ExitCode::FAILURE;
+        }
+        println!("model written to {}", nnue_path.display());
+        return ExitCode::SUCCESS;
     }
     let cells = build_cells(&kept, &pairs, &depths, empties_bin, min_cell);
     eprintln!(
@@ -835,4 +866,103 @@ fn calibrate_alpha(
     }
     println!("alpha written to {}", nnue_path.display());
     ExitCode::SUCCESS
+}
+
+/// Rows of each empties count pool its neighbours within this many, the count itself weighted double.
+const MODEL_WINDOW: u32 = 2;
+
+/// Per empties count: the mean of deep - shallow over every measured pair of the same parity at
+/// least two plies apart, linear in both depths; its log spread linear in shallow and sqrt(deep).
+fn fit_model(
+    kept: &[&(u32, Vec<f32>)],
+    depths: &[u32],
+    min_empties: u32,
+    max_empties: u32,
+    min_cell: usize,
+) -> Option<MpcModel> {
+    let mut pairs = Vec::new();
+    for (i, &d) in depths.iter().enumerate() {
+        for (j, &s) in depths.iter().enumerate() {
+            if d >= s + 2 && (d - s) % 2 == 0 {
+                pairs.push((d, s, i, j));
+            }
+        }
+    }
+    let (mut empties, mut rows) = (Vec::new(), Vec::new());
+    for e in min_empties..=max_empties {
+        let mut mean_rows = Vec::new();
+        let mut sigma_rows = Vec::new();
+        for &(d, s, i, j) in &pairs {
+            if d >= e {
+                continue;
+            }
+            let (mut n, mut sum, mut sq) = (0.0f64, 0.0f64, 0.0f64);
+            for (re, v) in kept {
+                if re.abs_diff(e) > MODEL_WINDOW {
+                    continue;
+                }
+                let w = if *re == e { 2.0 } else { 1.0 };
+                let x = (v[i] - v[j]) as f64;
+                n += w;
+                sum += w * x;
+                sq += w * x * x;
+            }
+            if n < min_cell as f64 {
+                continue;
+            }
+            let mu = sum / n;
+            let sd = (sq / n - mu * mu).max(1e-6).sqrt();
+            mean_rows.push(([1.0, s as f64, d as f64], mu, n));
+            sigma_rows.push(([1.0, s as f64, (d as f64).sqrt()], sd.ln(), n));
+        }
+        if mean_rows.len() < 6 {
+            continue;
+        }
+        let (Some(m), Some(k)) = (least_squares(&mean_rows), least_squares(&sigma_rows)) else {
+            continue;
+        };
+        empties.push(e);
+        rows.push([m[0], m[1], m[2], k[0], k[1], k[2]].map(|x| x as f32));
+    }
+    (!empties.is_empty()).then_some(MpcModel { empties, rows })
+}
+
+fn least_squares(rows: &[([f64; 3], f64, f64)]) -> Option<[f64; 3]> {
+    let mut a = [[0.0f64; 4]; 3];
+    for (x, y, w) in rows {
+        for r in 0..3 {
+            for c in 0..3 {
+                a[r][c] += w * x[r] * x[c];
+            }
+            a[r][3] += w * x[r] * y;
+        }
+    }
+    for col in 0..3 {
+        let p = (col..3).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
+        a.swap(col, p);
+        if a[col][col].abs() < 1e-12 {
+            return None;
+        }
+        for r in 0..3 {
+            if r != col {
+                let f = a[r][col] / a[col][col];
+                for c in col..4 {
+                    a[r][c] -= f * a[col][c];
+                }
+            }
+        }
+    }
+    Some([a[0][3] / a[0][0], a[1][3] / a[1][1], a[2][3] / a[2][2]])
+}
+
+fn report_model(m: &MpcModel) {
+    println!("empties  mean(8,4)  sigma(8,4)  mean(14,6)  sigma(14,6)  mean(20,8)  sigma(20,8)");
+    for &e in &m.empties {
+        let v = |d, s| m.value(e, d, s);
+        let (a, b, c) = (v(8, 4), v(14, 6), v(20, 8));
+        println!(
+            "{e:7} {:10.2} {:11.2} {:11.2} {:12.2} {:11.2} {:12.2}",
+            a.0, a.1, b.0, b.1, c.0, c.1
+        );
+    }
 }
