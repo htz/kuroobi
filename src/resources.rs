@@ -237,8 +237,7 @@ impl Resources {
 }
 
 fn nnue_header(p: &std::path::Path) -> Option<String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(p).ok()?;
+    let mut f = crate::weights_file::open(p).ok()?;
     let mut head = [0u8; 12];
     f.read_exact(&mut head).ok()?;
     let magic = std::str::from_utf8(&head[..8]).ok()?;

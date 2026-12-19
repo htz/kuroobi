@@ -962,7 +962,7 @@ async fn pick_resource(handle: tauri::AppHandle, kind: String) -> Result<Option<
             .blocking_pick_file()
             .map(|p| p.to_string()),
         _ => d
-            .add_filter(i18n::t("backend.filter.weights"), &["bin"])
+            .add_filter(i18n::t("backend.filter.weights"), &["zst", "bin"])
             .blocking_pick_file()
             .map(|p| p.to_string()),
     };
