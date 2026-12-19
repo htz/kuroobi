@@ -4,60 +4,9 @@ use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughpu
 
 use kuroobi::{bitboard, Board, EndSolverMode, Position, Solver};
 
-/// Deterministic mid-game position (see tests/solver_integration.rs).
-fn position_with_empties(empties: u8, seed: u64) -> Board {
-    let mut board = Board::new();
-    let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-    while board.empty_count() > empties {
-        let moves = board.movable();
-        if moves == 0 {
-            let mut p = board;
-            p.pass();
-            if p.movable() == 0 {
-                break;
-            }
-            board = p;
-            continue;
-        }
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        let count = moves.count_ones() as u64;
-        let mut nth = (state >> 33) % count;
-        let mut m = moves;
-        while nth > 0 {
-            m &= m - 1;
-            nth -= 1;
-        }
-        board.make_move_bits(Position::from_index(m.trailing_zeros()).unwrap());
-    }
-    board
-}
-
-fn perft(board: &Board, depth: u32) -> u64 {
-    if depth == 0 {
-        return 1;
-    }
-    let moves = board.movable();
-    if moves == 0 {
-        let mut passed = *board;
-        passed.pass();
-        if passed.movable() == 0 {
-            return 1;
-        }
-        return perft(&passed, depth);
-    }
-    let mut nodes = 0;
-    let mut m = moves;
-    while m != 0 {
-        let bit = m.trailing_zeros();
-        m &= m - 1;
-        let mut child = *board;
-        child.make_move_bits(Position::from_index(bit).unwrap());
-        nodes += perft(&child, depth - 1);
-    }
-    nodes
-}
+#[path = "../tests/common/mod.rs"]
+mod common;
+use common::{perft, position_with_empties};
 
 fn bench_primitives(c: &mut Criterion) {
     let mid = position_with_empties(30, 3);

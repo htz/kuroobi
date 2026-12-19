@@ -3,26 +3,8 @@
 use kuroobi::engine::{Engine, EngineConfig};
 use kuroobi::{Board, Position};
 
-const KIFU: &str = "e6f4c3d6f6e7f5g5e3g4c7d3f3c4c6c5b4b6d7b5c2a3f8e8d8c8b8d2g3e2\
-                    a6c1d1e1f2f1f7h3a5a7a8b7g2g8h8g1b3a4a2b2a1b1g7g6h6h7h5h4h2h1";
-
-fn replay_until_empties(kifu: &str, empties: u8) -> Board {
-    let b0: Vec<char> = kifu.chars().collect();
-    let mut board = Board::new();
-    for mv in b0.chunks(2) {
-        if board.empty_count() == empties {
-            break;
-        }
-        let file = mv[0] as u8 - b'a';
-        let rank = mv[1] as u8 - b'1';
-        let pos = Position::from_file_rank(file, rank).expect("record coordinates");
-        if board.movable() == 0 {
-            board.pass();
-        }
-        board.make_move_bits(pos);
-    }
-    board
-}
+mod common;
+use common::game_at;
 
 #[test]
 #[ignore = "requires real files in weights/ (not in git)"]
@@ -60,7 +42,7 @@ fn deepening_solves_when_depth_reaches_the_end() {
     };
     let mut engine = Engine::new(cfg).expect("engine init");
 
-    let board = replay_until_empties(KIFU, 10);
+    let board = game_at(10);
     assert_eq!(board.empty_count(), 10, "measuring at 10 empties");
     assert!(board.movable() != 0, "the mover has legal moves");
 
@@ -90,7 +72,7 @@ fn the_midgame_deadline_is_honoured() {
     };
     let mut engine = Engine::new(cfg).expect("engine init");
 
-    let board = replay_until_empties(KIFU, 44);
+    let board = game_at(44);
     assert_eq!(board.empty_count(), 44);
 
     let cap = std::time::Duration::from_secs(5);
@@ -121,7 +103,7 @@ fn the_deadline_holds_when_two_engines_share_the_machine() {
                     ..Default::default()
                 };
                 let mut engine = Engine::new(cfg).expect("engine init");
-                let board = replay_until_empties(KIFU, 44 - i);
+                let board = game_at(44 - i);
                 let mut worst = std::time::Duration::ZERO;
                 let mut ok = true;
                 for _ in 0..6 {
@@ -156,7 +138,7 @@ fn a_search_that_cannot_finish_is_still_cut() {
         ..Default::default()
     };
     let mut engine = Engine::new(cfg).expect("engine init");
-    let board = replay_until_empties(KIFU, 43);
+    let board = game_at(43);
     let cap = std::time::Duration::from_secs(10);
     let t0 = std::time::Instant::now();
     let mv = engine.choose_within(&board, Some(t0 + cap));
@@ -180,7 +162,7 @@ fn the_deadline_holds_for_a_single_engine() {
         ..Default::default()
     };
     let mut engine = Engine::new(cfg).expect("engine init");
-    let board = replay_until_empties(KIFU, 44);
+    let board = game_at(44);
     let cap = std::time::Duration::from_secs(5);
     let mut worst = std::time::Duration::ZERO;
     for _ in 0..6 {
@@ -207,7 +189,7 @@ fn the_deadline_cuts_the_endgame_solver() {
         ..Default::default()
     };
     let mut engine = Engine::new(cfg).expect("engine init");
-    let board = replay_until_empties(KIFU, 26);
+    let board = game_at(26);
     assert_eq!(board.empty_count(), 26);
     let cap = std::time::Duration::from_secs(2);
     let t0 = std::time::Instant::now();

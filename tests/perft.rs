@@ -2,33 +2,8 @@
 
 use kuroobi::{bitboard, Board};
 
-fn perft(board: &Board, depth: u32) -> u64 {
-    if depth == 0 {
-        return 1;
-    }
-
-    let moves = board.movable();
-    if moves == 0 {
-        let mut passed = *board;
-        passed.pass();
-        if passed.movable() == 0 {
-            return 1; // game over
-        }
-        return perft(&passed, depth);
-    }
-
-    let mut nodes = 0u64;
-    let mut m = moves;
-    while m != 0 {
-        let bit = m.trailing_zeros();
-        m &= m - 1;
-        let pos = kuroobi::Position::from_index(bit).unwrap();
-        let mut next = *board;
-        next.make_move_bits(pos);
-        nodes += perft(&next, depth - 1);
-    }
-    nodes
-}
+mod common;
+use common::perft;
 
 #[test]
 fn perft_shallow() {
