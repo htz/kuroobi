@@ -3,7 +3,7 @@ import { PlayDock } from './PlayDock';
 import { useGame, type EngineSide } from './state';
 import { fmtSecs, secsText, useGgs } from './ggs';
 import { flipped, usePrefs } from './prefs';
-import type { GameView, FetchedGgf } from './types';
+import type { FetchedGgf } from './types';
 import { api, emitApp, ggsApi, jsLog, onApp, serveControl, type ControlRequest } from './api';
 import { useActivity, useEngineSettings, useEngineTurn, useGraph, useHints, useLearnLog, useStartGame, type AskArgs } from './engine';
 import { connOf, evalsOf, ggsPlaying, movesOf, navBadges, sqName } from './adapt';
@@ -363,12 +363,6 @@ export function App() {
     }).catch(() => {});
   }, []);
 
-  const applyLoaded = (v: GameView) => {
-    g.setMoveSource({});
-    g.setThinkTotal({ black: 0, white: 0 });
-    g.setPlaying(false);
-    g.setView(v);
-  };
   // Loading a record replaces the one play and study share, so a board with a record asks first
   // (the same question from every way in: open in study, load, paste).
   const replaceOk = async () => {
@@ -379,9 +373,9 @@ export function App() {
   };
   const loadFromText = async (text: string, ply?: number) => {
     try {
-      applyLoaded(await api.loadKifuText(text));
+      const v = await api.loadKifuText(text);
       setPaste(false);
-      if (ply !== undefined) await g.jumpTo(ply);
+      await g.load(v, ply);
     } catch (e) { g.say(tErr(e)); }
   };
   // "Open in study" from another screen replaces the record play and study share, so a record asks first.
@@ -401,7 +395,7 @@ export function App() {
   const startFromEdit = async (to: 'play' | 'study') => {
     if (!ed.st || ed.dead || !await replaceOk()) return;
     try {
-      applyLoaded(await api.loadBoard(boardText(ed.st.pos)));
+      await g.load(await api.loadBoard(boardText(ed.st.pos)));
       setNav(to);
     } catch (e) { g.say(tErr(e)); }
   };

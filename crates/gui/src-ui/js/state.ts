@@ -216,6 +216,19 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     return () => clearInterval(id);
   }, [clockSecs, playing, say]);
 
+  /** Shows a record or position loaded in place of the game, at move `ply` when given. */
+  const load = useCallback(async (v: GameView, ply?: number) => {
+    setMoveSource({});
+    setThinkTotal({ black: 0, white: 0 });
+    setPlaying(false);
+    resume.current = false;
+    apply(v);
+    if (ply === undefined) return;
+    // Not `seek`: the caller's may be from a render in which the old game was still on, and would resume it.
+    api.stopSearch().catch(() => {});
+    apply(await api.goto(ply));
+  }, [apply]);
+
   const newGame = useCallback(async () => {
     api.stopSearch().catch(() => {});
     void pushLevels();
@@ -303,11 +316,7 @@ export function useGame(clockSecs: number, learnOn: boolean) {
       case 'new_game': return newGame();
       case 'load_board': case 'load_kifu_text': {
         const v = await withEngine(run) as GameView;
-        setMoveSource({});
-        setThinkTotal({ black: 0, white: 0 });
-        setPlaying(false);
-        resume.current = false;
-        apply(v);
+        await load(v);
         return v;
       }
       case 'think': case 'eval_at':
@@ -333,7 +342,7 @@ export function useGame(clockSecs: number, learnOn: boolean) {
       }
       default: return run();
     }
-  }, [thinking, enginesTurn, playing, moved, takeBack, seek, newGame, withEngine, apply, setLevels]);
+  }, [thinking, enginesTurn, playing, moved, takeBack, seek, newGame, load, withEngine, setLevels]);
 
   const stop = useCallback(() => {
     setPlaying(false);
@@ -358,7 +367,7 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     moveSource, setMoveSource,
     toasts, say, dismiss,
     engineSides, pushLevels, refreshHints, setBoardShown, holdHints,
-    play, newGame, undo, jumpTo, stop, runOutside, hintsAgain,
+    play, load, newGame, undo, jumpTo, stop, runOutside, hintsAgain,
     clockSecs, clock, resetClock,
   };
 }
