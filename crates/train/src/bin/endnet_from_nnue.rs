@@ -1,13 +1,13 @@
 //! Writes the endgame network (`endgame.zst`) out of one `nnue_train --endgame` trained.
 use std::process::ExitCode;
 
-#[cfg(any(feature = "nnue-web", feature = "order-nnue"))]
+#[cfg(feature = "nnue-web")]
 fn main() -> ExitCode {
     eprintln!("this build trains the web's networks only");
     ExitCode::FAILURE
 }
 
-#[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+#[cfg(not(feature = "nnue-web"))]
 fn main() -> ExitCode {
     use kuroobi::endnet::EndNet;
     use kuroobi::nnue::{EndDims, NnueOf};

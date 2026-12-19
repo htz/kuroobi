@@ -1,4 +1,4 @@
-//! Search tuning knobs: constants in the default build, environment variables under `tunable`.
+//! Test switches: constants in the default build, environment variables under `tunable`.
 
 macro_rules! knob {
     ($vis:vis fn $name:ident() -> $t:ty = $env:literal or $default:expr) => {
