@@ -38,19 +38,39 @@ impl Api {
         format!("Bearer {}", self.token)
     }
 
-    pub fn call(&self, action: &str, mut body: serde_json::Map<String, Value>) -> Reply {
-        body.insert("action".into(), Value::from(action));
-        let url = format!("{}/flipsight/bot_match_api.php", self.base);
-        let res = self
+    fn post(&self, body: &Value) -> Result<(u16, ureq::Response), String> {
+        let sent = self
             .agent
-            .post(&url)
+            .post(&format!("{}/flipsight/bot_match_api.php", self.base))
             .set("Authorization", &self.auth())
             .set("Content-Type", "application/json")
-            .send_string(&Value::Object(body).to_string());
-        let (status, text) = match res {
-            Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
-            Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
-            Err(e) => return Reply::Failed(e.kind().to_string()),
+            .send_string(&body.to_string());
+        match sent {
+            Ok(r) => Ok((r.status(), r)),
+            Err(ureq::Error::Status(code, r)) => Ok((code, r)),
+            Err(e) => Err(e.kind().to_string()),
+        }
+    }
+
+    /// The site's public state, asked without the token.
+    fn public_state(&self, query: &str) -> Result<Value, String> {
+        let url = format!(
+            "{}/flipsight/bot_match_api.php?action=state{query}",
+            self.base
+        );
+        let r = self.agent.get(&url).call().map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("HTTP {code}"),
+            e => e.kind().to_string(),
+        })?;
+        serde_json::from_str(&r.into_string().map_err(|e| e.kind().to_string())?)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn call(&self, action: &str, mut body: serde_json::Map<String, Value>) -> Reply {
+        body.insert("action".into(), Value::from(action));
+        let (status, text) = match self.post(&Value::Object(body)) {
+            Ok((status, r)) => (status, r.into_string().unwrap_or_default()),
+            Err(e) => return Reply::Failed(e),
         };
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if status == 200 && v["ok"] == Value::Bool(true) {
@@ -67,22 +87,13 @@ impl Api {
     /// per line of its answer.
     pub fn games(&self, since: i64) -> Result<Vec<Value>, String> {
         let body = serde_json::json!({"action": "agent_games", "since": since, "max": 300});
-        let url = format!("{}/flipsight/bot_match_api.php", self.base);
-        let res = self
-            .agent
-            .post(&url)
-            .set("Authorization", &self.auth())
-            .set("Content-Type", "application/json")
-            .send_string(&body.to_string());
-        let text = match res {
-            Ok(r) => r.into_string().map_err(|e| e.kind().to_string())?,
-            Err(ureq::Error::Status(code, r)) => {
-                let v: Value = serde_json::from_str(&r.into_string().unwrap_or_default())
-                    .unwrap_or(Value::Null);
-                return Err(format!("{code}: {}", v["error"].as_str().unwrap_or("-")));
-            }
-            Err(e) => return Err(e.kind().to_string()),
-        };
+        let (status, r) = self.post(&body)?;
+        if status >= 400 {
+            let v: Value =
+                serde_json::from_str(&r.into_string().unwrap_or_default()).unwrap_or(Value::Null);
+            return Err(format!("{status}: {}", v["error"].as_str().unwrap_or("-")));
+        }
+        let text = r.into_string().map_err(|e| e.kind().to_string())?;
         Ok(text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
@@ -93,13 +104,7 @@ impl Api {
     /// Every bot on the site with its rating, whether it is online and its games now: the public
     /// list the site's own bot page reads, asked without the token.
     pub fn roster(&self) -> Result<Value, String> {
-        let url = format!("{}/flipsight/bot_match_api.php?action=state", self.base);
-        let r = self.agent.get(&url).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("HTTP {code}"),
-            e => e.kind().to_string(),
-        })?;
-        let v: Value = serde_json::from_str(&r.into_string().map_err(|e| e.kind().to_string())?)
-            .map_err(|e| e.to_string())?;
+        let v = self.public_state("")?;
         match v.get("bots") {
             Some(b) if b.is_array() => Ok(b.clone()),
             _ => Err("no list of bots".into()),
@@ -110,16 +115,7 @@ impl Api {
     /// place a bot on move events sees the evals sent after the boards split (the stream's move
     /// events carry none).
     pub fn public_match(&self, id: i64) -> Result<Value, String> {
-        let url = format!(
-            "{}/flipsight/bot_match_api.php?action=state&match_id={id}",
-            self.base
-        );
-        let r = self.agent.get(&url).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("HTTP {code}"),
-            e => e.kind().to_string(),
-        })?;
-        let v: Value = serde_json::from_str(&r.into_string().map_err(|e| e.kind().to_string())?)
-            .map_err(|e| e.to_string())?;
+        let v = self.public_state(&format!("&match_id={id}"))?;
         v["matches"]
             .as_array()
             .and_then(|a| a.iter().find(|m| m["id"].as_i64() == Some(id)))
