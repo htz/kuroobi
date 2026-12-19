@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::str::FromStr;
 
 /// Writes a weights file as it ships: zstd-compressed, which the engines' loader reads as it reads a plain one.
 pub fn write_shipped(
@@ -29,8 +30,41 @@ pub fn write_shipped(
     std::fs::rename(&tmp, path)
 }
 
+/// The value after `flag` on the command line.
+pub fn value(flag: &str, args: &mut impl Iterator<Item = String>) -> Result<String, String> {
+    args.next().ok_or_else(|| format!("{flag} needs a value"))
+}
+
+/// [`value`] as a number, or whatever else `T` parses from.
+pub fn num<T: FromStr>(flag: &str, args: &mut impl Iterator<Item = String>) -> Result<T, String> {
+    let v = value(flag, args)?;
+    v.parse()
+        .map_err(|_| format!("{flag} {v}: not a valid value"))
+}
+
+pub fn shuffle<T>(v: &mut [T], mut rand: impl FnMut() -> u64) {
+    for i in (1..v.len()).rev() {
+        v.swap(i, (rand() % (i as u64 + 1)) as usize);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_or_unreadable_value_names_its_flag() {
+        let args = |v: &[&str]| {
+            v.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(super::num("--max", &mut args(&["12"])), Ok(12));
+        assert!(super::num::<u32>("--max", &mut args(&["x"])).is_err_and(|e| e.contains("--max x")));
+        assert!(
+            super::num::<u32>("--max", &mut args(&[])).is_err_and(|e| e.contains("--max needs"))
+        );
+    }
+
     #[test]
     fn a_compressed_file_is_only_written_under_a_zst_name() {
         let dir = std::env::temp_dir().join(format!("kuroobi-ship-{}", std::process::id()));

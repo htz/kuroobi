@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use kuroobi::book::{board_from_key, Book, Candidate, Entry};
 use kuroobi::engine::{Engine, EngineConfig};
 use kuroobi::{wthor, Board, Position};
+use train::{num, value};
 
 struct Args {
     scan: Option<PathBuf>,
@@ -22,10 +23,6 @@ struct Args {
     max_cands: usize,
     all_moves: bool,
     min_empties: u8,
-}
-
-fn num<T: std::str::FromStr<Err: std::fmt::Display>>(v: String) -> Result<T, String> {
-    v.parse().map_err(|e: T::Err| e.to_string())
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -46,32 +43,24 @@ fn parse_args() -> Result<Args, String> {
         all_moves: false,
         min_empties: 0,
     };
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < argv.len() {
-        let val = |i: &mut usize| -> Result<String, String> {
-            *i += 1;
-            argv.get(*i)
-                .cloned()
-                .ok_or_else(|| format!("missing value for {}", argv[*i - 1]))
-        };
-        match argv[i].as_str() {
-            "--scan" => a.scan = Some(PathBuf::from(val(&mut i)?)),
+    let args = &mut std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--scan" => a.scan = Some(PathBuf::from(value(&flag, args)?)),
             "--deepen" => a.deepen = true,
-            "--out" | "--book" => a.out = PathBuf::from(val(&mut i)?),
-            "--max-ply" => a.max_ply = num(val(&mut i)?)?,
-            "--min-games" => a.min_games = num(val(&mut i)?)?,
-            "--depth" => a.depth = num(val(&mut i)?)?,
-            "--solve" => a.solve = num(val(&mut i)?)?,
-            "--threads" => a.threads = num(val(&mut i)?)?,
-            "--limit" => a.limit = num(val(&mut i)?)?,
-            "--hash-bits" => a.hash_bits = num(val(&mut i)?)?,
-            "--max-cands" => a.max_cands = num(val(&mut i)?)?,
+            "--out" | "--book" => a.out = PathBuf::from(value(&flag, args)?),
+            "--max-ply" => a.max_ply = num(&flag, args)?,
+            "--min-games" => a.min_games = num(&flag, args)?,
+            "--depth" => a.depth = num(&flag, args)?,
+            "--solve" => a.solve = num(&flag, args)?,
+            "--threads" => a.threads = num(&flag, args)?,
+            "--limit" => a.limit = num(&flag, args)?,
+            "--hash-bits" => a.hash_bits = num(&flag, args)?,
+            "--max-cands" => a.max_cands = num(&flag, args)?,
             "--all-moves" => a.all_moves = true,
-            "--min-empties" => a.min_empties = num(val(&mut i)?)?,
+            "--min-empties" => a.min_empties = num(&flag, args)?,
             other => return Err(format!("unknown option {other}")),
         }
-        i += 1;
     }
     Ok(a)
 }

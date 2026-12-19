@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use kuroobi::engine::{Engine, EngineAssets, EngineConfig};
 use kuroobi::record::{Record, ScoreKind, SIZE as RECORD};
 use kuroobi::{Board, Color, Position};
+use train::{num, shuffle, value};
 
 struct Args {
     out_dir: PathBuf,
@@ -42,11 +43,7 @@ struct Args {
     starts_ply: Option<u8>,
 }
 
-fn parse_args() -> Args {
-    parse_args_from(std::env::args().skip(1).collect())
-}
-
-fn parse_args_from(args: Vec<String>) -> Args {
+fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut a = Args {
         out_dir: PathBuf::from("out"),
         jobs: std::thread::available_parallelism().map_or(4, |n| n.get()),
@@ -68,34 +65,34 @@ fn parse_args_from(args: Vec<String>) -> Args {
         starts: Vec::new(),
         starts_ply: None,
     };
-    let mut it = args.into_iter();
-    while let Some(f) = it.next() {
-        let mut val = || it.next().expect("missing value");
+    let args = &mut args.into_iter();
+    while let Some(f) = args.next() {
         match f.as_str() {
-            "--out-dir" => a.out_dir = PathBuf::from(val()),
-            "--jobs" => a.jobs = val().parse().expect("--jobs"),
-            "--threads" => a.threads = val().parse().expect("--threads"),
-            "--positions" => a.positions = val().parse().expect("--positions"),
-            "--games" => a.games = val().parse().expect("--games"),
+            "--out-dir" => a.out_dir = PathBuf::from(value(&f, args)?),
+            "--jobs" => a.jobs = num(&f, args)?,
+            "--threads" => a.threads = num(&f, args)?,
+            "--positions" => a.positions = num(&f, args)?,
+            "--games" => a.games = num(&f, args)?,
             "--random-plies" => {
-                a.random_plies = val()
+                a.random_plies = value(&f, args)?
                     .split(',')
-                    .map(|s| s.trim().parse().expect("--random-plies"))
-                    .collect()
+                    .map(|s| s.trim().parse())
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("{f}: {e}"))?
             }
-            "--depth" => a.depth = val().parse().expect("--depth"),
+            "--depth" => a.depth = num(&f, args)?,
             "--no-mpc" => a.mpc = false,
-            "--solve-empties" => a.solve_empties = val().parse().expect("--solve-empties"),
-            "--selective" => a.selective = parse_selective(&val()),
-            "--hash-mid" => a.hash_mid = val().parse().expect("--hash-mid"),
-            "--hash-end" => a.hash_end = val().parse().expect("--hash-end"),
-            "--endgame" => a.endgame = PathBuf::from(val()),
-            "--eval" => a.eval = PathBuf::from(val()),
-            "--shard-size" => a.shard_size = val().parse().expect("--shard-size"),
-            "--seed" => a.seed = val().parse().expect("--seed"),
-            "--starts" => a.starts.push(PathBuf::from(val())),
-            "--starts-ply" => a.starts_ply = Some(val().parse().expect("--starts-ply")),
-            other => panic!("unknown flag {other}"),
+            "--solve-empties" => a.solve_empties = num(&f, args)?,
+            "--selective" => a.selective = parse_selective(&value(&f, args)?)?,
+            "--hash-mid" => a.hash_mid = num(&f, args)?,
+            "--hash-end" => a.hash_end = num(&f, args)?,
+            "--endgame" => a.endgame = PathBuf::from(value(&f, args)?),
+            "--eval" => a.eval = PathBuf::from(value(&f, args)?),
+            "--shard-size" => a.shard_size = num(&f, args)?,
+            "--seed" => a.seed = num(&f, args)?,
+            "--starts" => a.starts.push(PathBuf::from(value(&f, args)?)),
+            "--starts-ply" => a.starts_ply = Some(num(&f, args)?),
+            other => return Err(format!("unknown option {other}")),
         }
     }
     if a.seed == 0 {
@@ -105,25 +102,29 @@ fn parse_args_from(args: Vec<String>) -> Args {
             .finish()
             | 1;
     }
-    assert!(!a.random_plies.is_empty(), "--random-plies is empty");
-    assert!(
-        a.jobs > 0 && a.threads > 0,
-        "--jobs and --threads must be at least 1"
-    );
-    a
+    if a.jobs == 0 || a.threads == 0 {
+        return Err("--jobs and --threads must be at least 1".into());
+    }
+    Ok(a)
 }
 
 /// `21:1.1,22:0.8`, or `none` for the midgame search everywhere above the solve.
-fn parse_selective(v: &str) -> Vec<(u32, f32)> {
+fn parse_selective(v: &str) -> Result<Vec<(u32, f32)>, String> {
     if v == "none" {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     v.split(',')
         .map(|p| {
-            let (e, t) = p.trim().split_once(':').expect("--selective: empties:t");
-            let t: f32 = t.parse().expect("--selective: t");
-            assert!(t > 0.0 && t < 6.3, "--selective: t outside 0..6.3");
-            (e.parse().expect("--selective: empties"), t)
+            let (e, t) = p
+                .trim()
+                .split_once(':')
+                .and_then(|(e, t)| Some((e.parse().ok()?, t.parse::<f32>().ok()?)))
+                .ok_or_else(|| format!("--selective {p}: needs empties:t"))?;
+            if t > 0.0 && t < 6.3 {
+                Ok((e, t))
+            } else {
+                Err(format!("--selective {p}: t outside 0..6.3"))
+            }
         })
         .collect()
 }
@@ -187,16 +188,12 @@ fn load_starts(a: &Args) -> std::io::Result<Vec<Board>> {
                 } else {
                     (r.opponent, r.mover)
                 };
-                let b = Board {
-                    black,
-                    white,
-                    player: if r.black_to_move {
-                        Color::Black
-                    } else {
-                        Color::White
-                    },
-                    empty_count: 64 - (black | white).count_ones() as u8,
+                let player = if r.black_to_move {
+                    Color::Black
+                } else {
+                    Color::White
                 };
+                let b = Board::from_discs(black, white, player);
                 if seen.insert(start_key(&b)) {
                     starts.push(b);
                 }
@@ -205,9 +202,7 @@ fn load_starts(a: &Args) -> std::io::Result<Vec<Board>> {
         })?;
     }
     let mut rng = Rng(a.seed);
-    for i in (1..starts.len()).rev() {
-        starts.swap(i, (rng.next() % (i as u64 + 1)) as usize);
-    }
+    shuffle(&mut starts, || rng.next());
     Ok(starts)
 }
 
@@ -316,7 +311,13 @@ fn adopt_leftovers(dir: &Path) -> std::io::Result<usize> {
 }
 
 fn main() {
-    let a = parse_args();
+    let a = match parse_args(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("gendata: {e}");
+            std::process::exit(1);
+        }
+    };
     std::fs::create_dir_all(&a.out_dir).expect("create out dir");
     match adopt_leftovers(&a.out_dir) {
         Ok(0) => {}
@@ -565,15 +566,14 @@ mod tests {
     fn selective_flag_reads_pairs_or_none() {
         assert_eq!(
             parse_selective("21:1.1, 22:0.8"),
-            vec![(21, 1.1), (22, 0.8)]
+            Ok(vec![(21, 1.1), (22, 0.8)])
         );
-        assert!(parse_selective("none").is_empty());
+        assert_eq!(parse_selective("none"), Ok(Vec::new()));
     }
 
     #[test]
-    #[should_panic(expected = "outside")]
     fn selective_t_must_fit_the_depth_field() {
-        parse_selective("21:6.4");
+        assert!(parse_selective("21:6.4").is_err());
     }
 
     #[test]
@@ -605,10 +605,11 @@ mod tests {
         records.extend(after.iter().map(|b| rec(b, 1)));
         records.push(rec(&after[0], 1));
         let path = dir.join("in.rec");
-        kuroobi::record::write_all(&path, &records).unwrap();
+        let bytes: Vec<u8> = records.iter().flat_map(|r| r.to_bytes()).collect();
+        std::fs::write(&path, bytes).unwrap();
         std::fs::write(dir.join("games_00.txt"), format!("{} c4 +0 0\n", after[1])).unwrap();
 
-        let mut a = parse_args_from(Vec::new());
+        let mut a = parse_args([]).unwrap();
         a.out_dir = dir.clone();
         a.starts = vec![path];
         a.starts_ply = Some(1);
@@ -624,7 +625,7 @@ mod tests {
 
     #[test]
     fn the_solve_wins_over_a_selective_entry() {
-        let mut a = parse_args_from(Vec::new());
+        let mut a = parse_args([]).unwrap();
         a.solve_empties = 22;
         assert_eq!(selective_t(&a, 22), None);
         assert_eq!(selective_t(&a, 23), Some(0.6));
