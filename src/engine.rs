@@ -85,8 +85,8 @@ impl Default for EngineConfig {
             mpc: true,
             midgame_hash_bits: 22,
             solver_hash_bits: 22,
-            endgame: PathBuf::from("weights/endgame.bin"),
-            eval: PathBuf::from("weights/eval.bin"),
+            endgame: PathBuf::from("weights/endgame.zst"),
+            eval: PathBuf::from("weights/eval.zst"),
             book: PathBuf::from("weights/book.txt"),
             use_book: true,
             book_tolerance: 1.0,
@@ -1265,8 +1265,8 @@ mod tests {
     fn building_on_loaded_assets_reads_no_files() {
         let assets = EngineAssets::load(&EngineConfig::default()).expect("assets");
         let config = EngineConfig {
-            endgame: PathBuf::from("/nonexistent/endgame.bin"),
-            eval: PathBuf::from("/nonexistent/eval.bin"),
+            endgame: PathBuf::from("/nonexistent/endgame.zst"),
+            eval: PathBuf::from("/nonexistent/eval.zst"),
             ..Default::default()
         };
         Engine::with_assets(assets, config).expect("built without touching disk");

@@ -95,10 +95,12 @@ through a network that can express interactions between features.
 
 The trainer writes f32 (`BBRVNN11`, 2.6 GB). The engines load what
 `nnue_to_engine` writes from it (`BBRVNNI1`, 1.3 GB, zstd-compressed to
-553 MB): both tables as the i16 rows the search reads, so it searches
+553 MB as `eval.zst`): both tables as the i16 rows the search reads, so it searches
 exactly like the f32 file but cannot be trained further. The endgame
 network ships zstd-compressed the same way (`endnet_from_nnue`, 246 MB to
-178 MB); the loader reads compressed and plain files alike. The browser loads the web model `nnue_to_web`
+178 MB, `endgame.zst`); the loader reads compressed and plain files alike.
+A compressed file is named `*.zst`: the tools that compress refuse any
+other name, and nothing that writes uncompressed accepts it. The browser loads the web model `nnue_to_web`
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
 model's own ProbCut calibration — σ(empties, depth, probe depth), the
@@ -152,7 +154,7 @@ Training is in [Learning](learning.md#nnue-training-nnue_train).
 
 ## The endgame network (`endnet.rs`)
 
-`weights/endgame.bin` evaluates positions of 30 empties and fewer for the
+`weights/endgame.zst` evaluates positions of 30 empties and fewer for the
 solver. It reads the NNUE's 32 masks, one row of 128 per pattern index, in
 one of three ten-ply buckets:
 

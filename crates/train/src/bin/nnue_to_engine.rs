@@ -1,5 +1,5 @@
 //! Writes a trained NNUE as it ships, its feature tables as the i16 rows the search reads, zstd-compressed:
-//! `nnue_to_engine IN.bin OUT.bin`. Training keeps the f32 file; the output cannot be trained further.
+//! `nnue_to_engine IN.bin OUT.zst`. Training keeps the f32 file; the output cannot be trained further.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -7,7 +7,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output] = args.as_slice() else {
-        eprintln!("usage: nnue_to_engine IN.bin OUT.bin");
+        eprintln!("usage: nnue_to_engine IN.bin OUT.zst");
         return ExitCode::FAILURE;
     };
     let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::KUROOBI_PATTERNS_UNTIED);

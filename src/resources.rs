@@ -23,7 +23,7 @@ pub fn default_dir() -> PathBuf {
     }
     for c in ["weights", "../weights", "../../weights"] {
         let p = PathBuf::from(c);
-        if p.join("eval.bin").exists() {
+        if p.join("eval.zst").exists() {
             return p;
         }
     }
@@ -199,13 +199,13 @@ impl Resources {
     pub fn endgame_path(&self) -> PathBuf {
         self.endgame
             .clone()
-            .unwrap_or_else(|| self.dir().join("endgame.bin"))
+            .unwrap_or_else(|| self.dir().join("endgame.zst"))
     }
 
     pub fn eval_path(&self) -> PathBuf {
         self.eval
             .clone()
-            .unwrap_or_else(|| self.dir().join("eval.bin"))
+            .unwrap_or_else(|| self.dir().join("eval.zst"))
     }
 
     pub fn book_path(&self) -> PathBuf {
@@ -272,7 +272,7 @@ mod tests {
             dir: Some(PathBuf::from("/tmp/w")),
             ..Default::default()
         };
-        assert_eq!(r.eval_path(), PathBuf::from("/tmp/w/eval.bin"));
+        assert_eq!(r.eval_path(), PathBuf::from("/tmp/w/eval.zst"));
         assert_eq!(r.book_path(), PathBuf::from("/tmp/w/book.txt"));
     }
 
@@ -284,7 +284,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(r.book_path(), PathBuf::from("/other/opening.txt"));
-        assert_eq!(r.endgame_path(), PathBuf::from("/tmp/w/endgame.bin"));
+        assert_eq!(r.endgame_path(), PathBuf::from("/tmp/w/endgame.zst"));
     }
 
     #[test]

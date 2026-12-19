@@ -11,8 +11,8 @@ Argument parsing is hand-rolled. Called without arguments most print
 their usage; `kuroobi-gtp` starts serving, `gendata` starts generating and
 `bookgen` reports the book it finds. None has `--help`.
 
-Paths default relative to the working directory (`weights/eval.bin`,
-`weights/endgame.bin`, `weights/book.txt`), so run the tools from the
+Paths default relative to the working directory (`weights/eval.zst`,
+`weights/endgame.zst`, `weights/book.txt`), so run the tools from the
 repository root or pass the paths.
 
 | Purpose | Command |
@@ -95,7 +95,7 @@ Plus the target and filter options above.
 | `--start-epoch <n>` | 1 | Enter the cosine schedule at epoch n, for continuing trained weights |
 | `--train-stages <lo-hi>` | all | Train only the per-stage heads of that stage range, which has to cover whole 10-stage buckets (e.g. `50-59`). Needs `--wd 0` and no `--lookahead` |
 | `--order` | off | Train the far smaller network that orders the web's endgame solve instead of the engine's (`order-nnue` feature; recipe in [web/README.md](../web/README.md)) |
-| `--endgame` | off | Train the endgame network ([learning.md](learning.md#the-endgame-network-nnue_train---endgame)); `endnet_from_nnue` turns the output into `endgame.bin` |
+| `--endgame` | off | Train the endgame network ([learning.md](learning.md#the-endgame-network-nnue_train---endgame)); `endnet_from_nnue` turns the output into `endgame.zst` |
 | `--init-from-nnue <path>` | — | With `--endgame`: start from this network's phase tables and their output weights |
 | `--out <path>` | `weights/eval.bin` | Where the best epoch's weights go. The latest epoch is always written beside it with the extension replaced by `.last.bin` (`eval.bin` → `eval.last.bin`) |
 | `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`eval.bin` → `eval.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
@@ -129,7 +129,7 @@ off** -- the search is correct but much slower. Sigma belongs to the
 evaluator, so every new model needs its own.
 
 ```sh
-nnue_mpccalib [OPTIONS] <eval.bin> <file.rec>...
+nnue_mpccalib [OPTIONS] <trained.bin> <file.rec>...
 
 nnue_mpccalib --threads 10 --max 6000 --write \
   trained.bin sample.rec
@@ -142,7 +142,7 @@ printed. Every argument that is not an option is taken as a file.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--write` | off | Store the result in `<eval.bin>` |
+| `--write` | off | Store the result in `<trained.bin>` (a `.zst` file is refused: write the trained file, then `nnue_to_engine`) |
 | `--threads <n>` | cores | Search threads |
 | `--max <n>` | 2000 | Positions to measure |
 | `--stride <n>` | 997 | Step through the data n positions at a time |
@@ -180,13 +180,13 @@ nnue_mpccalib --model --threads 10 --max 600 --max-depth 16 \
 
 ### nnue_to_engine
 
-Writes a trained network as it ships (`eval.bin`): both feature tables as
+Writes a trained network as it ships (`eval.zst`): both feature tables as
 the i16 rows the search reads, zstd-compressed. It searches exactly like
 the trainer's f32 file at a seventh of its size, but cannot be trained
 further, so run it last, after `nnue_mpccalib`.
 
 ```sh
-nnue_to_engine <trained.bin> <eval.bin>
+nnue_to_engine <trained.bin> <eval.zst>
 ```
 
 ### endnet_from_nnue
@@ -195,7 +195,7 @@ Writes the endgame network a `nnue_train --endgame` run trained, rows
 rounded to i8, zstd-compressed.
 
 ```sh
-endnet_from_nnue <trained.bin> <endgame.bin>
+endnet_from_nnue <trained.bin> <endgame.zst>
 ```
 
 ## Data and the book
@@ -229,7 +229,7 @@ gendata --out-dir out-val --starts-ply 7 --starts openings.rec
 | `--solve-empties <n>` | 20 | Solve exactly from this many empties |
 | `--selective <list>` | `21:1.1,22:0.8,23:0.6,24:0.4` | `empties:t` pairs solved selectively at ProbCut confidence t (sigmas) instead of searched; `none` turns it off. Entries at or below `--solve-empties` are solved exactly |
 | `--hash-mid <n>` / `--hash-end <n>` | 22 / 22 | Midgame and endgame transposition table size (2^n), per job |
-| `--endgame <path>` / `--eval <path>` | `weights/endgame.bin` / `weights/eval.bin` | Networks |
+| `--endgame <path>` / `--eval <path>` | `weights/endgame.zst` / `weights/eval.zst` | Networks |
 | `--shard-size <n>` | 100000 | Records per `shard_WW_NNNN.rec` |
 | `--seed <n>` | random | Seed for the random moves; the one used is printed at start |
 | `--starts <file.rec>` | — | Start each game from a position of these records (repeatable) instead of the opening: no random moves, every distinct start played once, in an order shuffled by the seed. A restart skips the starts the transcripts in `--out-dir` already hold |
@@ -310,8 +310,8 @@ Engine options `kuroobi-gtp` and `kuroobi-ggs` share:
 | `--threads <n>` | Search threads |
 | `--solve-empties <n>` | Solve exactly from this many empties |
 | `--no-mpc` | Search without ProbCut |
-| `--endgame <path>` | Endgame network (`weights/endgame.bin`) |
-| `--eval <path>` | Evaluation network (`weights/eval.bin`) |
+| `--endgame <path>` | Endgame network (`weights/endgame.zst`) |
+| `--eval <path>` | Evaluation network (`weights/eval.zst`) |
 
 ### kuroobi-gtp
 
@@ -331,7 +331,7 @@ remaining time; without it the server deducts its own search time.
 `clear_board` restores both sides to the full `main`.
 
 ```sh
-kuroobi-gtp -l 12 -t 4 --eval weights/eval.bin
+kuroobi-gtp -l 12 -t 4 --eval weights/eval.zst
 ```
 
 | Option | Default | Meaning |
@@ -419,7 +419,7 @@ FS_BOT_TOKEN=fsbm_... kuroobi-flipsight [--weights DIR] [--threads N] [--pause N
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--weights <dir>` | the files the GUI uses | Folder holding `endgame.bin`, `eval.bin` and `book.txt` |
+| `--weights <dir>` | the files the GUI uses | Folder holding `endgame.zst`, `eval.zst` and `book.txt` |
 | `--threads <n>` | half the GUI's setting | Threads for each leg's engine, as FlipSight counts and limits them (declared to the site); a match's two legs think at once, so it takes twice that |
 | `--book` | off | Use the opening book |
 | `--margin <s>` | 2.0 | Seconds kept back from the clock on every move, on top of the 2 s the engine keeps of any clock |

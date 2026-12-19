@@ -2031,6 +2031,12 @@ impl<D: Dims> NnueOf<D> {
 impl<D: Dims> NnueOf<D> {
     /// Writes the f32 network, or the integer rows when it was read without its f32 tables.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if path.extension().is_some_and(|e| e == "zst") {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "this writes uncompressed; write the trained file and ship it again",
+            ));
+        }
         let tmp = path.with_extension("tmp");
         {
             let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
@@ -2668,6 +2674,15 @@ mod tests {
         assert!(!owns_whole_buckets(48, 59));
         assert!(!owns_whole_buckets(50, 55));
         assert!(!owns_whole_buckets(50, 60));
+    }
+
+    #[test]
+    fn a_compressed_name_is_never_written_uncompressed() {
+        let path = std::env::temp_dir().join(format!("kuroobi-zst-{}.zst", std::process::id()));
+        let mut nn = Nnue::new(test_patterns());
+        nn.init_weights();
+        assert!(nn.save(&path).is_err());
+        assert!(!path.exists());
     }
 
     #[test]

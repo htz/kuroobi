@@ -125,9 +125,9 @@ layer that reads them. `nnue_train --endgame` trains it as a network size
 of its own (`EndDims`): the other layers are present, start at zero and,
 with every gradient they get zero, stay there, so the GPU trainer, its
 symmetries, schedule and validation run unchanged.
-`--init-from-nnue <eval.bin>` starts the phase tables and those output
+`--init-from-nnue <eval.zst>` starts the phase tables and those output
 weights from the engine's network. `endnet_from_nnue` writes the trained
-file as `endgame.bin`, rounding the rows to i8 (a row over ±127/255 is
+file as `endgame.zst`, rounding the rows to i8 (a row over ±127/255 is
 clamped).
 
 The positions are those of 11-30 empties (`--min-ply 30 --max-ply 49`)

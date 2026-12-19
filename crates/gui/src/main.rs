@@ -2558,9 +2558,9 @@ mod tests {
         );
         assert_eq!(
             setup_error(
-                "endgame weights/endgame.bin: No such file or directory (os error 2)".into()
+                "endgame weights/endgame.zst: No such file or directory (os error 2)".into()
             ),
-            "err.endgame_weights_missing|path=weights/endgame.bin"
+            "err.endgame_weights_missing|path=weights/endgame.zst"
         );
     }
 

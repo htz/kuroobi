@@ -1,4 +1,4 @@
-//! Writes the endgame network (`endgame.bin`) out of one `nnue_train --endgame` trained.
+//! Writes the endgame network (`endgame.zst`) out of one `nnue_train --endgame` trained.
 use std::process::ExitCode;
 
 #[cfg(any(feature = "nnue-web", feature = "order-nnue"))]
@@ -16,7 +16,7 @@ fn main() -> ExitCode {
 
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [from, to] = &a[..] else {
-        eprintln!("usage: endnet_from_nnue <trained.bin> <endgame.bin>");
+        eprintln!("usage: endnet_from_nnue <trained.bin> <endgame.zst>");
         return ExitCode::FAILURE;
     };
     let mut nn = NnueOf::<EndDims>::new(KUROOBI_PATTERNS_UNTIED);
