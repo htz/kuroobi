@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import type { Lang } from '../i18n';
+import { LOGO, LOGO_BOX } from './logo';
 
 /**
  * An article's share image, as the canvas draws it (design/web/project/OgpNote.dc.html): the drawing for the
@@ -109,11 +110,6 @@ function motif(tag: string): string {
   }
 }
 
-const LOGO =
-  '<path d="M16 14 V50"/><path d="M44 14 L20 32 L44 50"/><path d="M65 14 V36 A14 14 0 0 0 93 36 V14"/>' +
-  '<path d="M114 50 V14 H127 A11 11 0 0 1 127 36 H114"/><path d="M127 36 L138 50"/><circle cx="177" cy="32" r="18"/>' +
-  '<circle cx="234" cy="32" r="18" fill="currentColor"/><path d="M273 32 H288 A9 9 0 0 1 288 50 H273 V14 H288 A9 9 0 0 1 288 32 H273"/><path d="M318 14 V50"/>';
-
 /** Width of one character in em for Noto Sans JP 700. Estimated, so the column keeps 16px of slack. */
 function em(c: string): number {
   const k = c.codePointAt(0) ?? 0;
@@ -175,7 +171,7 @@ const STEPS = [
 const COLUMN = 560;
 
 /** The largest step at which the title fits the column; within it the fewest lines, then the most even split. */
-export function layoutTitle(title: string, lang: Lang): { px: number; lines: string[] } {
+function layoutTitle(title: string, lang: Lang): { px: number; lines: string[] } {
   const segs = phrases(title, lang);
   for (const s of STEPS) {
     let best: { lines: string[]; widest: number } | null = null;
@@ -204,7 +200,7 @@ export function layoutTitle(title: string, lang: Lang): { px: number; lines: str
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function ogpSvg(title: string, tag: string, lang: Lang): string {
+function ogpSvg(title: string, tag: string, lang: Lang): string {
   const { px, lines } = layoutTitle(title, lang);
   const lh = px * (lang === 'en' ? 1.12 : 1.25);
   // The title's box is x 312-888, y 226-486; its lines are centred in it.
@@ -218,7 +214,7 @@ export function ogpSvg(title: string, tag: string, lang: Lang): string {
     board() +
     `<svg x="510" y="52" width="180" height="150" viewBox="0 0 240 200" color="${C.accent}"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">${motif(tag)}</g></svg>` +
     `<g font-family="Noto Sans JP" font-weight="700" font-size="${px}" fill="${C.text}" text-anchor="middle"${lang === 'en' ? ` letter-spacing="${(-0.01 * px).toFixed(2)}"` : ''}>${text}</g>` +
-    `<svg x="492" y="548" width="216" height="31.25" viewBox="11.5 9.5 311 45" color="${C.text}"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">${LOGO}</g></svg>` +
+    `<svg x="492" y="548" width="216" height="31.25" viewBox="${LOGO_BOX}" color="${C.text}"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">${LOGO}</g></svg>` +
     `</svg>`
   );
 }

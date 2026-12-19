@@ -29,6 +29,8 @@ export const legal = (cells: readonly Cell[], me: Side): number[] =>
 
 export type Position = { cells: Cell[]; turn: Side };
 
+export const OPENING: Position = { cells: START.slice(), turn: 1 };
+
 /** The position after `sq`, with the turn passed on when the opponent has no move; null if `sq` is illegal. */
 export function play(p: Position, sq: number): Position | null {
   const f = flips(p.cells, sq, p.turn);
@@ -46,18 +48,22 @@ export const squareName = (sq: number): string => 'abcdefgh'[sq >> 3] + ((sq & 7
 
 export const parseSquare = (s: string): number => 'abcdefgh'.indexOf(s[0]) * 8 + (Number(s[1]) - 1);
 
-/** Plays a record such as `f5d6c3`, stopping at the first illegal move. */
-export function replay(record: string): { pos: Position; moves: number[] } {
-  let pos: Position = { cells: START.slice(), turn: 1 };
-  const moves: number[] = [];
-  for (let i = 0; i + 1 < record.length; i += 2) {
-    const sq = parseSquare(record.slice(i, i + 2));
-    const next = play(pos, sq);
+/** Every position of a line played from `start`, which is the first; it stops before the first illegal move. */
+export function positionsOf(start: Position, moves: readonly number[]): Position[] {
+  const out = [start];
+  for (const sq of moves) {
+    const next = play(out[out.length - 1], sq);
     if (!next) break;
-    pos = next;
-    moves.push(sq);
+    out.push(next);
   }
-  return { pos, moves };
+  return out;
+}
+
+/** Plays a record such as `f5d6c3` from the opening, stopping at the first illegal move. */
+export function replay(record: string): { pos: Position; moves: number[] } {
+  const squares = (record.match(/../g) ?? []).map(parseSquare);
+  const line = positionsOf(OPENING, squares);
+  return { pos: line[line.length - 1], moves: squares.slice(0, line.length - 1) };
 }
 
 /** The bitboards the engine takes: bit `n` is square `n`. */

@@ -98,7 +98,7 @@ export class Engine {
   }
 
   /** Every move valued, with the positions it took and how long. */
-  async analyzeTimed(cells: Cell[], turn: Side, depth: number): Promise<{ moves: Valued[]; nodes: number; ms: number }> {
+  async analyze(cells: Cell[], turn: Side, depth: number): Promise<{ moves: Valued[]; nodes: number; ms: number }> {
     const r = (await this.ask({ kind: 'analyze', cells, turn, depth })) as Extract<Reply, { kind: 'analyze' }>;
     return { moves: r.moves, nodes: r.nodes, ms: r.ms };
   }
@@ -106,11 +106,6 @@ export class Engine {
   async evaluate(cells: Cell[], turn: Side, level: Level): Promise<Value> {
     const r = await this.ask({ kind: 'evaluate', cells, turn, level });
     return (r as Extract<Reply, { kind: 'evaluate' }>).value;
-  }
-
-  async analyze(cells: Cell[], turn: Side, depth: number): Promise<Valued[]> {
-    const r = await this.ask({ kind: 'analyze', cells, turn, depth });
-    return (r as Extract<Reply, { kind: 'analyze' }>).moves;
   }
 
   /** The moves the book holds for the position and their values, best first; none outside the book. */

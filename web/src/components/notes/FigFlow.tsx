@@ -40,12 +40,13 @@ export type FlowItem = FlowStep | FlowPar;
 
 const isPar = (s: FlowItem): s is FlowPar => 'par' in s;
 
-function Node({ s }: { s: FlowNode }) {
+function Node({ s, children }: { s: FlowNode; children?: ReactNode }) {
   return (
     <div className={cx('fg-node', s.dec && 'fg-dec', s.role && 'fg-' + s.role)}>
       {rich(s.n)}
       {s.val !== undefined && <span className="fg-val">{s.val}</span>}
       {s.sub && <small>{rich(s.sub)}</small>}
+      {children}
     </div>
   );
 }
@@ -106,13 +107,10 @@ export function FigFlow({ caption, steps, legend }: { caption: string; steps: Fl
     const top = loop.some((l) => l.top === i);
     rows.push(
       <div key={i} className={cx('fg-step', (!last || under.length > 0) && 'fg-cont', lp && 'fg-lp')}>
-        <div className={cx('fg-node', s.dec && 'fg-dec', s.role && 'fg-' + s.role)}>
-          {rich(s.n)}
-          {s.val !== undefined && <span className="fg-val">{s.val}</span>}
-          {s.sub && <small>{rich(s.sub)}</small>}
+        <Node s={s}>
           {top && <i className="fg-loop fg-loop-top" />}
           {s.back && <i className="fg-loop fg-loop-bot" />}
-        </div>
+        </Node>
         {beside && (
           <div className={cx('fg-right', beside.back && 'fg-back', beside.b.dashed && 'fg-dash')}>
             <span>{rich(beside.b.label)}</span>

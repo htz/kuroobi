@@ -3,7 +3,7 @@
 // beside the first, a word on a move.
 import React from 'react';
 import { t, type Lang } from '../../i18n';
-import { legal, parseSquare, play, START, type Position } from '../../lib/othello';
+import { legal, OPENING, parseSquare, positionsOf, type Position } from '../../lib/othello';
 import { Board, BoardDefs } from '../Board';
 import { KifuTable, Segmented, StepNav, type Move } from '../ui';
 import { cx, Figure, fmt } from './figure';
@@ -18,19 +18,13 @@ type Step = { pos: Position; last: number | null };
 
 /** Every position of a record, [0] the start; it stops at the first illegal move. */
 function steps(record: string): { steps: Step[]; moves: Move[] } {
-  let pos: Position = { cells: START.slice(), turn: 1 };
-  const out: Step[] = [{ pos, last: null }];
-  const moves: Move[] = [];
-  for (const m of record.toLowerCase().match(/[a-h][1-8]/g) ?? []) {
-    const sq = parseSquare(m);
-    const color = pos.turn === 1 ? 'b' : 'w';
-    const next = play(pos, sq);
-    if (!next) break;
-    pos = next;
-    out.push({ pos, last: sq });
-    moves.push({ n: moves.length + 1, move: m, color });
-  }
-  return { steps: out, moves };
+  const names = record.toLowerCase().match(/[a-h][1-8]/g) ?? [];
+  const squares = names.map(parseSquare);
+  const line = positionsOf(OPENING, squares);
+  return {
+    steps: line.map((pos, i) => ({ pos, last: i ? squares[i - 1] : null })),
+    moves: line.slice(1).map((_, i) => ({ n: i + 1, move: names[i], color: line[i].turn === 1 ? 'b' : 'w' })),
+  };
 }
 
 const same = (a: Position, b: Position) => a.turn === b.turn && a.cells.every((c, i) => c === b.cells[i]);

@@ -5,11 +5,12 @@ import { t, type Lang } from '../../i18n';
 import type { Engine } from '../../engine/client';
 import { useEngine } from '../../engine/useEngine';
 import { MODEL_INDEX, type ModelIndex } from '../../engine/protocol';
+import { wholeEval } from '../../lib/evalfmt';
 import { FFO_SETS } from '../../lib/ffo';
 import { legal, replay, squareName, type Position } from '../../lib/othello';
 import { Board, BoardDefs, EvalLegend, type EvalInfo } from '../Board';
+import { LoadFailed } from '../PlayParts';
 import { Busy, Button, compact, Progress, Select } from '../ui';
-import { fmt } from './figure';
 
 export type LiveDemo = 'solve' | 'selective' | 'tt' | 'clock';
 
@@ -22,8 +23,10 @@ const CLOCKS = [60, 10, 3];
 
 const problem = (no: number) => FFO_SETS.flatMap((s) => s.problems.map((p) => ({ set: s.name, p }))).find((x) => x.p.no === no)!;
 
-/** A run, given the engine once it is ready. */
-/** `dropped` tells whether Stop was pressed since the job began: a stopped search still answers, cut short. */
+/**
+ * A run, given the engine once it is ready. `dropped` tells whether Stop was pressed since the job began: a stopped
+ * search still answers, cut short.
+ */
 type Job = (engine: Engine, dropped: () => boolean) => Promise<void>;
 type Row = { label: string; cells: string[] };
 /** `live` while the search runs: `used` is then the time since the budget came. */
@@ -92,11 +95,11 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
 
   const solve = () => start(async (e, dropped) => {
     await e.newGame();
-    const r = await e.analyzeTimed(pos.cells, pos.turn, empties);
+    const r = await e.analyze(pos.cells, pos.turn, empties);
     if (dropped()) return;
     setEvals(Object.fromEntries(r.moves.map((m, i) => [m.move, { score: m.score, best: i === 0, src: 'solve' as const }])));
     setKv([
-      [L('value'), fmt(Math.round(r.moves[0]?.score ?? 0), { sign: true })],
+      [L('value'), wholeEval(r.moves[0]?.score ?? 0)],
       [L('best'), r.moves[0] ? squareName(r.moves[0].move) : '—'],
       [K('nodesLabel'), Math.round(r.nodes).toLocaleString('en')],
       [K('timeLabel'), sec(r.ms)],
@@ -111,7 +114,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
     if (dropped()) return;
     const row: Row = {
       label: exact ? L('exact') : L('selective'),
-      cells: [fmt(Math.round(c.score), { sign: true }), c.selective ? c.selective + '%' : '—', Math.round(c.nodes).toLocaleString('en'), sec(c.ms)],
+      cells: [wholeEval(c.score), c.selective ? c.selective + '%' : '—', Math.round(c.nodes).toLocaleString('en'), sec(c.ms)],
     };
     // Selective above exact, whichever ran first.
     setRows((rs) => [L('selective'), L('exact')].flatMap((l) => (l === row.label ? [row] : rs.filter((r) => r.label === l))));
@@ -212,12 +215,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
                 {progress && size !== null && <span className="pa-mono">{mb((progress.loaded / progress.total) * size)} / {mb(size)} MB</span>}
               </div>
             )}
-            {failed && (
-              <div className="pa-failed" role="alert">
-                <span className="pa-strong">{P('loadFailed')}</span>
-                <Button style={{ marginLeft: 'auto' }} onClick={() => location.reload()}>{P('reload')}</Button>
-              </div>
-            )}
+            {failed && <LoadFailed lang={lang} />}
             {running && <Busy>{L('reading')}</Busy>}
             {demo === 'solve' && kv.length > 0 && (
               <dl className="fg-kv" style={{ flex: 'none', alignContent: 'start' }}>
@@ -279,7 +277,7 @@ export function FigLive({ lang, demo, caption }: { lang: Lang; demo: LiveDemo; c
                           <div className={over ? 'fg-bar-val fg-over' : 'fg-bar-val'}>{(r.used / 1000).toFixed(2)} / {sec(r.budget)}</div>
                         </td>
                         <td className="fg-code" data-label={K('move')}>{done && r.move! >= 0 ? squareName(r.move!) : '—'}</td>
-                        <td className="fg-num" data-label={K('evalLabel')}>{done ? fmt(Math.round(r.score ?? 0), { sign: true }) : '—'}</td>
+                        <td className="fg-num" data-label={K('evalLabel')}>{done ? wholeEval(r.score ?? 0) : '—'}</td>
                         <td className="fg-num" data-label={K('depthLabel')}>{done ? r.depth : '—'}</td>
                         <td className="fg-num" data-label={K('nodesLabel')}>{done ? Math.round(r.nodes ?? 0).toLocaleString('en') : '—'}</td>
                       </tr>

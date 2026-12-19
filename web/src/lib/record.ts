@@ -1,7 +1,7 @@
 // The record formats the app's load dialog reads (crates/gui/src/main.rs `read_record`), in the same order.
-import { legal, play, START, type Cell, type Position } from './othello';
+import { legal, OPENING, parseSquare, positionsOf, START, type Cell, type Position } from './othello';
 
-export type RecordFormat = 'moves' | 'board' | 'board_moves' | 'ggf' | 'quest';
+type RecordFormat = 'moves' | 'board' | 'board_moves' | 'ggf' | 'quest';
 export type GameRecord = { start: Position; moves: number[]; format: RecordFormat };
 
 /** `-` `.` empty, `X` `x` `B` `b` `0` `*` black, `O` `o` `W` `w` `1` white. */
@@ -107,24 +107,11 @@ function quest(text: string): string[] | null {
   return ms.length ? ms : null;
 }
 
-/** Every move played from `start`; null when one of them cannot be played there. */
-function playOut(start: Position, names: string[]): number[] | null {
-  let p = start;
-  const out: number[] = [];
-  for (const n of names) {
-    const sq = 'abcdefgh'.indexOf(n[0]) * 8 + (Number(n[1]) - 1);
-    const next = play(p, sq);
-    if (!next) return null;
-    p = next;
-    out.push(sq);
-  }
-  return out;
-}
-
 function game(start: Position | null, names: string[], format: RecordFormat): GameRecord | null {
-  const s = start ?? { cells: START.slice(), turn: 1 as const };
-  const moves = playOut(s, names);
-  return moves ? { start: s, moves, format } : null;
+  const s = start ?? OPENING;
+  const moves = names.map(parseSquare);
+  // A move that cannot be played there makes it no record at all.
+  return positionsOf(s, moves).length > moves.length ? { start: s, moves, format } : null;
 }
 
 /** The game in `text`, told apart by its look: GGF, Othello Quest, a board with or without moves, or moves alone. */

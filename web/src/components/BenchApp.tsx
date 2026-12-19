@@ -6,7 +6,8 @@ import { FFO_SETS, readObf, solvedRight, type ProblemSet } from '../lib/ffo';
 import { legal, squareName } from '../lib/othello';
 import { boardText } from '../lib/record';
 import { Board, BoardDefs, type EvalInfo } from './Board';
-import { BenchTable, Button, Field, Panel, Progress, Segmented, Select, SolveBar, Toast, type BenchRow } from './ui';
+import { EngineLoading, PlayBar, useToast } from './PlayParts';
+import { BenchTable, Button, Field, Panel, Select, SolveBar, type BenchRow } from './ui';
 
 /** Each problem is solved to the end from empty tables, as FFO times are taken. */
 const SOLVE_ALL = { depth: 1, solve: 64 };
@@ -25,7 +26,7 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   const { engine, progress, ready, failed } = useEngine(true);
   const [sets, setSets] = React.useState<ProblemSet[]>(FFO_SETS);
   const [which, setWhich] = React.useState(2);
-  const [note, setNote] = React.useState<string | null>(null);
+  const [toast, flash] = useToast();
   const picker = React.useRef<HTMLInputElement>(null);
   const [got, setGot] = React.useState<(Got | undefined)[]>([]);
   const [picked, setPicked] = React.useState<number[]>([]);
@@ -57,10 +58,6 @@ export default function BenchApp({ lang }: { lang: Lang }) {
     setSelected(0);
   };
 
-  const flash = (text: string) => {
-    setNote(text);
-    setTimeout(() => setNote(null), 2000);
-  };
   // A file read in becomes a set of its own, chosen at once; its problems are numbered from 1.
   const load = async (f: File | undefined) => {
     if (!f) return;
@@ -118,33 +115,11 @@ export default function BenchApp({ lang }: { lang: Lang }) {
   return (
     <div className="pa">
       <BoardDefs />
-      <div className="pa-bar">
-        <h1 className="pa-title">Kuroobi for web</h1>
-        <Segmented label={L('modes')} items={[
-          { label: L('title'), href: href(lang, '/play/'), on: false },
-          { label: L('studyTitle'), href: href(lang, '/play/study/'), on: false },
-          { label: L('benchTitle'), href: href(lang, '/play/bench/'), on: true },
-        ]} />
-      </div>
+      <PlayBar lang={lang} on="bench" />
 
-      {note && <Toast>{note}</Toast>}
+      {toast}
 
-      {failed && (
-        <div role="alert" className="pa-failed">
-          <span className="pa-strong">{L('loadFailed')}</span>
-          <Button onClick={() => location.reload()} style={{ marginLeft: 'auto' }}>{L('reload')}</Button>
-        </div>
-      )}
-
-      {!ready && !failed && (
-        <div role="status" className="pa-loading">
-          <span className="pa-strong">{L('loading')}</span>
-          <span className="pa-loading-bar"><Progress value={progress?.total ? progress.loaded / progress.total : 0} label={L('loadingAria')} /></span>
-          <span className="pa-mono">
-            {progress ? `${(progress.loaded / 1e6).toFixed(1)}${progress.total ? ` / ${(progress.total / 1e6).toFixed(1)}` : ''} MB` : ''}
-          </span>
-        </div>
-      )}
+      <EngineLoading lang={lang} ready={ready} failed={failed} progress={progress} />
 
       <div className="pa-cols">
         <div className="pa-left">

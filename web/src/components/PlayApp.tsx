@@ -3,13 +3,14 @@ import { navigate } from 'astro:transitions/client';
 import type { Valued } from '../engine/protocol';
 import { useEngine } from '../engine/useEngine';
 import { href, t, type Lang } from '../i18n';
-import { isOver, legal, play, replay, squareName, START, type Position, type Side } from '../lib/othello';
+import { isOver, legal, OPENING, positionsOf, replay, squareName, type Position, type Side } from '../lib/othello';
 import { boardText, isStart, readRecord, type GameRecord } from '../lib/record';
 import { Board, BoardDefs, EvalLegend, FLIP_MS, type EvalInfo } from './Board';
 import { EvalGraph, type GraphPoint } from './EvalGraph';
 import { LoadRecord } from './LoadRecord';
+import { EngineLoading, PlayBar, useToast } from './PlayParts';
 import {
-  bookStyle, Busy, Button, BoardCover, CandidateList, Field, KifuTable, LEVEL0, MenuButton, Panel, Progress, RadioCards, Scoreboard, Segmented, StepNav, Strength, Toast, Toggle,
+  bookStyle, Busy, Button, BoardCover, CandidateList, Field, KifuTable, LEVEL0, MenuButton, Panel, Progress, RadioCards, Scoreboard, StepNav, Strength, Toggle,
   type Levels, type Move, type Reading, type ScoreSide,
 } from './ui';
 
@@ -29,24 +30,8 @@ type Setup = { you: Side; level: Levels };
  * play, or Play from this position in study), or a change to the game in progress (its colour and strength).
  */
 type Cover = { kind: 'new' } | { kind: 'from'; start: Position; moves: number[] } | { kind: 'change' };
-/** `book`: the moves and values are the book's, as the position is in it; nothing is searched then. */
 /** `book`: some moves are valued from the book (`depth` 0 while the rest are not read yet); each such move says so. */
 type Hints = { at: number; depth: number; moves: (Valued & { book?: boolean })[]; book?: boolean };
-
-const OPENING: Position = { cells: START.slice(), turn: 1 };
-
-function line(start: Position, moves: number[]): Position[] {
-  const out: Position[] = [start];
-  for (const m of moves) out.push(play(out[out.length - 1], m)!);
-  return out;
-}
-
-/** Whether every move is legal in turn from `start`. */
-function playable(start: Position, moves: number[]): boolean {
-  let p: Position | null = start;
-  for (const m of moves) if (!(p = play(p, m))) return false;
-  return true;
-}
 
 const count = (p: Position) => ({ b: p.cells.filter((c) => c === 1).length, w: p.cells.filter((c) => c === 2).length });
 const empties = (p: Position) => p.cells.filter((c) => c === 0).length;
@@ -67,7 +52,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
   const [cursor, setCursor] = React.useState(0);
   // A game or a study starts from the opening or from any board a record gives.
   const [start, setStart] = React.useState<Position>(OPENING);
-  const positions = React.useMemo(() => line(start, moves), [start, moves]);
+  const positions = React.useMemo(() => positionsOf(start, moves), [start, moves]);
   const at = mode === 'play' ? moves.length : Math.min(cursor, moves.length);
   const pos = positions[at];
   const over = isOver(pos);
@@ -99,7 +84,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
   const hintsBusy = React.useRef(false);
 
   const [loadOpen, setLoadOpen] = React.useState(false);
-  const [note, setNote] = React.useState<string | null>(null);
+  const [toast, flash] = useToast();
 
   React.useEffect(() => {
     if (mode !== 'study') return;
@@ -121,7 +106,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     try {
       const saved = JSON.parse(sessionStorage.getItem(SAVED_GAME) ?? 'null') as SavedGame | null;
       const from = saved?.start ? readRecord(saved.start)?.start : OPENING;
-      if (saved && from && Array.isArray(saved.moves) && playable(from, saved.moves)) {
+      if (saved && from && Array.isArray(saved.moves) && positionsOf(from, saved.moves).length > saved.moves.length) {
         setSetup(saved.game);
         setGame(saved.game);
         setStart(from);
@@ -135,7 +120,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     }
     const q = new URLSearchParams(location.search);
     const sent = q.has('start') || q.has('kifu') ? readRecord(`${boardText((q.get('start') && readRecord(q.get('start')!)?.start) || OPENING)} ${q.get('kifu') ?? ''}`) : null;
-    if (sent && !isOver(line(sent.start, sent.moves).at(-1)!)) offerFrom(sent);
+    if (sent && !isOver(positionsOf(sent.start, sent.moves).at(-1)!)) offerFrom(sent);
     else if (resumed) setCover(null);
   }, [mode, preview]);
   React.useEffect(() => {
@@ -202,7 +187,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
         // parity the game's search ends at, then the solve once it is within five more.
         let d = (64 - empties(pos)) % 2 === 0 ? 1 : 2;
         for (;;) {
-          const ms = await engine.analyze(pos.cells, pos.turn, d);
+          const { moves: ms } = await engine.analyze(pos.cells, pos.turn, d);
           if (g !== hgen.current) return;
           setHints({ at, depth: d, moves: [...inBook, ...ms.filter((m) => !booked.has(m.move))], book });
           if (d >= full || d >= PLIES) break;
@@ -216,7 +201,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
 
   /** The cover for a game from the end of `r`, the side to move yours to begin with. */
   function offerFrom(r: { start: Position; moves: number[] }) {
-    const end = line(r.start, r.moves).at(-1)!;
+    const end = positionsOf(r.start, r.moves).at(-1)!;
     setSetup((s) => ({ ...s, you: end.turn }));
     setCover({ kind: 'from', start: r.start, moves: r.moves });
   }
@@ -328,10 +313,6 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
     setWhole(null);
   };
 
-  const flash = (text: string) => {
-    setNote(text);
-    setTimeout(() => setNote(null), 2000);
-  };
   const copy = async (text: string, done: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -340,28 +321,22 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
       // Without clipboard access the text stays where it is shown.
     }
   };
-  const studyUrl = (from: Position, ms: number[], ply?: number) => {
+  const gameUrl = (path: string, from: Position, ms: number[], ply = ms.length) => {
     const q = new URLSearchParams();
     if (!isStart(from)) q.set('start', boardText(from));
     if (ms.length) q.set('kifu', kifuOf(ms));
-    if (ms.length && ply !== undefined && ply < ms.length) q.set('ply', String(ply));
+    if (ply < ms.length) q.set('ply', String(ply));
     const qs = q.toString();
-    return href(lang, '/play/study/') + (qs ? '?' + qs : '');
+    return href(lang, path) + (qs ? '?' + qs : '');
   };
-  const playUrl = (from: Position, ms: number[]) => {
-    const q = new URLSearchParams();
-    if (!isStart(from)) q.set('start', boardText(from));
-    if (ms.length) q.set('kifu', kifuOf(ms));
-    const qs = q.toString();
-    return href(lang, '/play/') + (qs ? '?' + qs : '');
-  };
+  const studyUrl = (from: Position, ms: number[], ply?: number) => gameUrl('/play/study/', from, ms, ply);
   /** The record as the app writes it: the moves alone from the opening, the board before them otherwise. */
   const recordText = () => (isStart(start) ? kifuOf(moves) : `${boardText(start)} ${kifuOf(moves)}`.trim());
 
   const applyLoad = (r: GameRecord) => {
     // A record that has not ended can be played on from its end; one that has goes to study.
     if (mode === 'play') {
-      if (isOver(line(r.start, r.moves).at(-1)!)) {
+      if (isOver(positionsOf(r.start, r.moves).at(-1)!)) {
         void navigate(studyUrl(r.start, r.moves));
         return;
       }
@@ -380,7 +355,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
 
   // Under a cover holding a record to play from, the board, scores and record are that record's; the game stays as it was.
   const pending = mode === 'play' && cover?.kind === 'from' ? cover : null;
-  const pendingLine = React.useMemo(() => (pending ? line(pending.start, pending.moves) : null), [pending]);
+  const pendingLine = React.useMemo(() => (pending ? positionsOf(pending.start, pending.moves) : null), [pending]);
   const vStart = pending?.start ?? start;
   const vMoves = pending?.moves ?? moves;
   const vPositions = pendingLine ?? positions;
@@ -462,42 +437,26 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
       : []),
   ];
 
+  const sides = [
+    { value: 1 as Side, label: L('sideBlack'), stone: 'b' as const, hint: L('sideFirst') },
+    { value: 2 as Side, label: L('sideWhite'), stone: 'w' as const, hint: L('sideSecond') },
+  ];
+
   return (
     <div className="pa">
       <BoardDefs />
-      <div className="pa-bar">
-        <h1 className="pa-title">Kuroobi for web</h1>
-        <Segmented label={L('modes')} items={[
-          { label: L('title'), href: href(lang, '/play/'), on: mode === 'play' },
-          { label: L('studyTitle'), href: studyUrl(vStart, vMoves), on: mode === 'study' },
-          { label: L('benchTitle'), href: href(lang, '/play/bench/'), on: false },
-        ]} />
+      <PlayBar lang={lang} on={mode} study={studyUrl(vStart, vMoves)}>
         <div className="pa-tools">
           <Button icon="load" aria-label={L('load')} aria-haspopup="dialog" onClick={() => setLoadOpen(true)}>{L('load')}</Button>
           <MenuButton label={L('share')} icon="share" items={shareItems} />
         </div>
-      </div>
+      </PlayBar>
 
-      {note && <Toast>{note}</Toast>}
+      {toast}
 
       {loadOpen && <LoadRecord lang={lang} onLoad={applyLoad} onClose={() => setLoadOpen(false)} />}
 
-      {failed && (
-        <div role="alert" className="pa-failed">
-          <span className="pa-strong">{L('loadFailed')}</span>
-          <Button onClick={() => location.reload()} style={{ marginLeft: 'auto' }}>{L('reload')}</Button>
-        </div>
-      )}
-
-      {!ready && !failed && (
-        <div role="status" className="pa-loading">
-          <span className="pa-strong">{L('loading')}</span>
-          <span className="pa-loading-bar"><Progress value={progress?.total ? progress.loaded / progress.total : 0} label={L('loadingAria')} /></span>
-          <span className="pa-mono">
-            {progress ? `${(progress.loaded / 1e6).toFixed(1)}${progress.total ? ` / ${(progress.total / 1e6).toFixed(1)}` : ''} MB` : ''}
-          </span>
-        </div>
-      )}
+      <EngineLoading lang={lang} ready={ready} failed={failed} progress={progress} />
 
       <div className="pa-cols">
         <div className="pa-left">
@@ -526,7 +485,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
                   </Field>
                 )}
                 <RadioCards legend={L('side')} name="side" value={setup.you} onChange={(you) => setSetup({ ...setup, you })}
-                  options={[{ value: 1 as Side, label: L('sideBlack'), stone: 'b', hint: L('sideFirst') }, { value: 2 as Side, label: L('sideWhite'), stone: 'w', hint: L('sideSecond') }]} />
+                  options={sides} />
                 <Strength lang={lang} label={L('strength')} value={setup.level} book onChange={(level) => setSetup({ ...setup, level })} />
                 <div className="pa-cover-actions">
                   <Button onClick={cancelCover}>{L('cancel')}</Button>
@@ -579,7 +538,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
                 <Toggle label={L('showEvals')} checked={hintsOn} onChange={showEvals} />
                 {playing && <>
                   <RadioCards legend={L('side')} name="side-now" value={game.you} disabled onChange={() => {}}
-                    options={[{ value: 1 as Side, label: L('sideBlack'), stone: 'b', hint: L('sideFirst') }, { value: 2 as Side, label: L('sideWhite'), stone: 'w', hint: L('sideSecond') }]} />
+                    options={sides} />
                   <Strength lang={lang} label={L('strength')} value={game.level} book disabled onChange={() => {}} />
                   <Button disabled={!changeable} onClick={openChange}>{L('change')}</Button>
                 </>}
@@ -607,7 +566,7 @@ export default function PlayApp({ lang, mode, preview }: { lang: Lang; mode: Mod
                 ) : (
                   <Button kind="primary" disabled={!ready || !vMoves.length} onClick={analyzeAll}>{L('analyzeAll')}</Button>
                 )}
-                <Button disabled={vOver} onClick={() => { void navigate(playUrl(start, moves.slice(0, at))); }}>{L('playFrom')}</Button>
+                <Button disabled={vOver} onClick={() => { void navigate(gameUrl('/play/', start, moves.slice(0, at))); }}>{L('playFrom')}</Button>
               </Panel>
             </div>
           )}

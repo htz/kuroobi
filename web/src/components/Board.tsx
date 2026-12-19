@@ -2,6 +2,7 @@
 // No text falls under TEXT_MIN screen pixels; an eval circle shows a whole-number value, marked when solved or from the book.
 import React from 'react';
 import { t, type Lang } from '../i18n';
+import { wholeEval } from '../lib/evalfmt';
 import type { Cell } from '../lib/othello';
 
 const CELL = 100;
@@ -69,14 +70,11 @@ export function BoardDefs() {
   );
 }
 
-/** `score` is the side to move's; the best one is drawn bold in the best colour. */
-/** `src` marks where a value came from: a check for a solve to the end, a book for the opening book; a search has none. */
+/**
+ * `score` is the side to move's; the best one is drawn bold in the best colour.
+ * `src` marks where a value came from: a check for a solve to the end, a book for the opening book; a search has none.
+ */
 export type EvalInfo = { score: number; best?: boolean; src?: 'solve' | 'book' };
-
-const evalText = (score: number) => {
-  const r = Math.round(score);
-  return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r);
-};
 
 const cx = (i: number) => PAD + i * CELL + CELL / 2;
 const fr = (sq: number): [number, number] => [Math.floor(sq / 8), sq % 8];
@@ -219,7 +217,7 @@ function Disc({ x, y, color, last }: { x: number; y: number; color: 1 | 2; last?
 function EvalCell({ x, y, info, side, size, mark }: { x: number; y: number; info: EvalInfo; side: 'b' | 'w'; size: number; mark: number }) {
   const { score, best, src } = info;
   const px = x + 26, py = y - 26;
-  const num = evalText(score);
+  const num = wholeEval(score);
   const c = (k: string) => `var(--mark-${side}-${k})`;
   return (
     <g>

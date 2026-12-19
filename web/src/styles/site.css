@@ -80,13 +80,10 @@ a:hover { color: var(--text); }
 }
 
 /* The app's state layers and scrollers (crates/gui/src-ui/base.css), for the components it lends the play screen. */
-.k-press { transition: border-color var(--dur) var(--ease); }
-.k-press:hover:not(:disabled):not([aria-disabled="true"]) { background-image: linear-gradient(var(--hover), var(--hover)) !important; }
-.k-press:active:not(:disabled):not([aria-disabled="true"]) { background-image: linear-gradient(var(--hover), var(--hover)), linear-gradient(var(--hover), var(--hover)) !important; }
 .k-row { cursor: pointer; }
 .k-row:focus-visible { outline-offset: -2px; }
 .k-row:hover { background-image: linear-gradient(var(--hover), var(--hover)) !important; }
-.k-row[aria-current="true"]:hover, .k-row.k-on:hover { background-image: linear-gradient(var(--hover-on), var(--hover-on)) !important; }
+.k-row[aria-current="true"]:hover { background-image: linear-gradient(var(--hover-on), var(--hover-on)) !important; }
 /* A record's row opened to what KUROOBI read: the row and its figures light as one block. */
 .w-kifu-open .k-row:hover { background-image: none !important; }
 .w-kifu-open:has(.k-row:hover) { background-image: linear-gradient(var(--hover), var(--hover)); }
@@ -94,8 +91,6 @@ a:hover { color: var(--text); }
 .k-input:hover:not([readonly]) { border-color: var(--sub); }
 .k-input:focus-within, .k-input:focus { border-color: var(--accent); }
 .w-dialog::backdrop { background: rgba(0, 0, 0, .55); }
-.k-scroll { overflow-y: auto; overscroll-behavior: contain; }
-.k-scroll > * { flex-shrink: 0; }
 
 /* The board's own rules, as the app's base.css has them. */
 .k-cell { cursor: pointer; }

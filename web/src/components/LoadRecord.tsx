@@ -1,6 +1,6 @@
 import React from 'react';
 import { t, type Lang } from '../i18n';
-import { isOver, play, type Position } from '../lib/othello';
+import { isOver, positionsOf } from '../lib/othello';
 import { readRecord, type GameRecord } from '../lib/record';
 import { Board } from './Board';
 import { Button, Dialog, StoneDot, Tag } from './ui';
@@ -31,8 +31,7 @@ export function LoadRecord({ lang, initial = '', file: file0 = '', big = false, 
   React.useEffect(() => { setText(initial); setFile(file0); setTooBig(big); }, [initial, file0, big]);
 
   const record = React.useMemo(() => (text.trim() ? readRecord(text) : null), [text]);
-  const end = React.useMemo<Position | null>(
-    () => record && record.moves.reduce<Position>((p, m) => play(p, m)!, record.start), [record]);
+  const end = React.useMemo(() => record && positionsOf(record.start, record.moves).at(-1)!, [record]);
   const bad = tooBig || (!!text.trim() && !record);
 
   const take = async (f: File | undefined) => {

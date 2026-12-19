@@ -2,6 +2,7 @@
 // 13px of text, 44px for anything pressed.
 import React from 'react';
 import { t, type Lang } from '../i18n';
+import { wholeEval } from '../lib/evalfmt';
 
 const FONT = 'var(--ff-web)';
 const CODE = 'var(--ff-code)';
@@ -12,7 +13,6 @@ const ICONS: Record<string, React.ReactNode> = {
   copy: <><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></>,
   x: <path fill="currentColor" stroke="none" transform="translate(2.4 2.4) scale(.8)" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />,
   more: <><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></>,
-  open: <><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>,
   chevron: <path d="m6 9 6 6 6-6" />,
   close: <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>,
   file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
@@ -23,10 +23,9 @@ const ICONS: Record<string, React.ReactNode> = {
   next: <path d="m9 6 6 6-6 6" />,
   last: <><path d="M18 5v14" /><path d="m6 6 6 6-6 6" /></>,
   external: <><path d="M14 4h6v6" /><path d="M20 4l-9 9" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
-  view: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>,
   load: <><path d="M12 3v12" /><path d="M7.5 10.5 12 15l4.5-4.5" /><path d="M5 21h14" /></>,
 };
-export type IconName = keyof typeof ICONS;
+type IconName = keyof typeof ICONS;
 
 /** A line icon in the text's colour, 18px beside a label. */
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
@@ -69,7 +68,7 @@ export function Button({ kind = 'secondary', icon, disabled, onClick, children, 
  * An item with `checked` is a switch: it stays in the menu when pressed and shows a check while on. One with
  * `external` leaves the site in a new window: the arrow mark at its right, and those words for screen readers.
  */
-export type MenuItem = { label: string; icon?: IconName; checked?: boolean; external?: string; onSelect?: () => void };
+type MenuItem = { label: string; icon?: IconName; checked?: boolean; external?: string; onSelect?: () => void };
 
 /** A button that opens a list of actions under it (Share, View); `open` holds it open, for the canvas. */
 export function MenuButton({ label, icon, items, open: held }: {
@@ -348,7 +347,7 @@ export function Field({ label, children }: { label: string; children: React.Reac
 export type Levels = { depth: number; solve: number };
 
 /** The app's levels (crates/gui/src-ui/js/state.ts). */
-export const LEVELS: Levels[] = [
+const LEVELS: Levels[] = [
   { depth: 1, solve: 2 }, { depth: 2, solve: 4 }, { depth: 4, solve: 8 }, { depth: 6, solve: 10 },
   { depth: 8, solve: 12 }, { depth: 10, solve: 14 }, { depth: 12, solve: 16 }, { depth: 14, solve: 18 },
   { depth: 16, solve: 20 }, { depth: 18, solve: 22 }, { depth: 20, solve: 24 }, { depth: 22, solve: 26 },
@@ -366,15 +365,10 @@ const BOOK_STYLES: { depth: number; moves: number; tolerance: number }[] = [
 export const bookStyle = (v: Levels) => [...BOOK_STYLES].reverse().find((s) => s.depth <= v.depth) ?? BOOK_STYLES[0];
 const SOLVE_MAX = 36;
 
-export function clampLevels(v: Levels): Levels {
+function clampLevels(v: Levels): Levels {
   const depth = Math.max(1, Math.min(SOLVE_MAX, v.depth));
   return { depth, solve: Math.max(depth, Math.min(SOLVE_MAX, v.solve)) };
 }
-
-export const levelLabel = (lang: Lang, v: Levels): string => {
-  const i = LEVELS.findIndex((l) => l.depth === v.depth && l.solve === v.solve);
-  return i >= 0 ? 'Lv' + (i + 1) : t(lang, 'strength.custom');
-};
 
 /** `book`: the level plays a game, so how it plays the book is listed too. */
 export function Strength({ lang, label, value, onChange, disabled, book }: {
@@ -551,12 +545,6 @@ export function Scoreboard({ lang, black, white, result }: {
     </div>
   );
 }
-
-/** A whole number with its sign; zero carries none. */
-export const wholeEval = (v: number): string => {
-  const r = Math.round(v);
-  return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r);
-};
 
 export function CandidateList({ moves, empty }: {
   moves: { square: string; score: number }[];

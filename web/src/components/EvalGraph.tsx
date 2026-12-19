@@ -2,6 +2,7 @@
 // pixels, so its text keeps the web's sizes at any width; values are whole numbers.
 import React from 'react';
 import { t, type Lang } from '../i18n';
+import { wholeEval } from '../lib/evalfmt';
 
 /**
  * `selective` is the confidence (%) of a selective endgame solve; it is drawn as a ring between a solve and a search.
@@ -12,11 +13,6 @@ export type GraphPoint = { value: number; exact?: boolean; depth?: number; selec
 const TEXT = 13;
 const HEIGHT = 220;
 const STEP = 8;
-
-const whole = (v: number) => {
-  const r = Math.round(v);
-  return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r);
-};
 
 /**
  * The move under a mouse reads out; pressing jumps to it, and dragging with the button down keeps jumping. A finger
@@ -174,7 +170,7 @@ export function EvalGraph({ lang, points, plies, cursor, blunder, busy, onJump, 
           {/* Every move under the pointer reads out, one without a value as a dash. */}
           {hover !== null && drawn && <>
             {shownMove ? G('plyMove', { n: hover, move: shownMove }) : G('ply', { n: hover })}
-            {' '}<b style={{ fontWeight: 700 }}>{shown ? whole(shown.value) : '—'}</b>
+            {' '}<b style={{ fontWeight: 700 }}>{shown ? wholeEval(shown.value) : '—'}</b>
             {shown && <span style={{ color: shown.book ? 'var(--gold)' : 'var(--sub)' }}>{' '}{shown.book ? G('srcBook') : shown.exact ? G('srcSolve') : shown.selective ? G('srcSelectiveAt', { p: shown.selective }) : G('srcSearch')}</span>}
           </>}
         </span>

@@ -16,8 +16,10 @@ export type Request =
 /** On shared memory, the last request id the page no longer wants, which the page raises itself. */
 export type Control = { kind: 'cancelled'; through: Int32Array };
 
-/** KUROOBI's move, and what it took: `nodes` searched in `ms` milliseconds. */
-/** `selective`: a selective endgame solve's confidence in %, 0 when it was not one. `book`: played from the book. `budget`: the ms a clock gave it, 0 off the clock. */
+/**
+ * KUROOBI's move, and what it took: `nodes` searched in `ms` milliseconds.
+ * `selective`: a selective endgame solve's confidence in %, 0 when it was not one. `book`: played from the book. `budget`: the ms a clock gave it, 0 off the clock.
+ */
 export type Choice = { move: number; score: number; depth: number; exact: boolean; selective: number; book: boolean; nodes: number; ms: number; budget: number };
 export type Valued = { move: number; score: number };
 /** `depth` is how deep the search reached; 0 when the value was solved or `book`, taken from the book. */
