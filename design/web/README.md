@@ -12,9 +12,6 @@ follow the web's design system (`design-system/web/`), not the app's.
 - `project/<Page>.dc.html` — one file per board. A state of a page
   (`PlayLoading.dc.html`) is a short file that imports the full one
   (`Play.dc.html`) with different props.
-- `project/site.css` — the web design system's style layer, the built
-  `design-system/web/project/components/bundle.css` (from
-  `web/src/styles/site.css`).
 
 ## Files the artifact serves but this folder does not hold
 
@@ -23,6 +20,8 @@ follow the web's design system (`design-system/web/`), not the app's.
 - `project/ds/kuroobiweb/components/bundle.{js,css}` — the web design
   system's components (`window.KuroobiWeb`), built by
   `design-system/web/tools/build.mjs`.
+- `project/site.css` — the web design system's style layer, from
+  `web/src/styles/site.css`; the same build writes it.
 - `support.js` and the canvas app itself come from the artifact type.
 
 ## Publishing

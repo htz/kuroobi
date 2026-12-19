@@ -290,7 +290,7 @@ The canvas mounts the components from a bundle built from `web/src/` (not in
 git). Run after `npm ci` in `web/`:
 
 ```sh
-node design-system/web/tools/build.mjs   # -> design-system/web/project/components/bundle.{js,css}
+node design-system/web/tools/build.mjs   # -> design-system/web/project/components/bundle.{js,css}, design/web/project/site.css
 ```
 
 `bundle.js` is `window.KuroobiWeb` (it reads `window.React`); `bundle.css` is
