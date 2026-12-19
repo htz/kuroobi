@@ -133,12 +133,11 @@ the PV).
 The error model is measured per network by `nnue_mpccalib`, which
 searches held-out positions without ProbCut, deepened on one table per
 position as a game's passes are, and writes the result into the weights
-file it was given (`--write`). With `--model` it keeps, for each empties
+file it was given (`--write`): for each empties
 count and depth, the mean and σ of that depth's value minus its probe's,
 as measured, with no fitted form. The search reads the nearest cell; past
-the deepest measured depth, the deepest. Without `--model` it fits σ(empties,
-depth, probe depth) as a quadratic in a linear combination of the three
-(six coefficients), which the search uses where the weights carry no table.
+the deepest measured depth, the deepest. Weights without a table search
+without ProbCut.
 
 How a node applies it is under [One node](#search-clockrs) above; `--no-mpc`
 turns it off.

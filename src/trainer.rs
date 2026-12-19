@@ -25,20 +25,16 @@ pub fn xorshift64star(state: &mut u64) -> u64 {
 
 #[derive(Clone, Copy, Default)]
 pub struct SymPlan {
+    /// 0 leaves every example as it is.
     pub seed: u64,
-    pub fixed: Option<u8>,
 }
 
 impl SymPlan {
     pub fn apply(&self, ex: &Example, rs: &mut u64) -> Example {
-        let i = match self.fixed {
-            Some(i) => i,
-            None if self.seed == 0 => return *ex,
-            None => (xorshift64star(rs) >> 61) as u8,
-        };
-        if i == 0 {
+        if self.seed == 0 {
             return *ex;
         }
+        let i = (xorshift64star(rs) >> 61) as u8;
         Example {
             black: symmetry(ex.black, i),
             white: symmetry(ex.white, i),
@@ -53,52 +49,25 @@ impl SymPlan {
 
 impl Example {
     pub fn board(&self) -> Board {
-        Board {
-            black: self.black,
-            white: self.white,
-            player: Color::Black,
-            empty_count: 64 - (self.black | self.white).count_ones() as u8,
-        }
+        Board::from_discs(self.black, self.white, Color::Black)
     }
 }
 
 /// Every record of the file, unfiltered, under the default teacher rule.
 pub fn load_examples_binary(path: &Path) -> io::Result<Vec<Example>> {
     let mut examples = Vec::new();
-    load_examples_filtered_into(
+    load_examples_range_into(
         path,
         &mut examples,
-        None,
+        0,
+        usize::MAX,
         &Filter::NONE,
         &TeacherPolicy::DEFAULT,
     )?;
     Ok(examples)
 }
 
-pub fn load_examples_filtered_into(
-    path: &Path,
-    out: &mut Vec<Example>,
-    limit: Option<usize>,
-    filter: &Filter,
-    policy: &TeacherPolicy,
-) -> io::Result<usize> {
-    let in_file = record::count(path)?;
-    let want = limit.map_or(in_file, |l| l.min(in_file));
-    out.reserve(want);
-    let mut n = 0usize;
-    record::for_each(path, |r| {
-        if n >= want {
-            return false;
-        }
-        if filter.keeps(&r) {
-            out.push(r.example_with(policy));
-            n += 1;
-        }
-        true
-    })?;
-    Ok(n)
-}
-
+/// The records `start..start + len` of the file, as far as it goes, that `filter` keeps.
 pub fn load_examples_range_into(
     path: &Path,
     out: &mut Vec<Example>,
@@ -107,7 +76,7 @@ pub fn load_examples_range_into(
     filter: &Filter,
     policy: &TeacherPolicy,
 ) -> io::Result<usize> {
-    out.reserve(len);
+    out.reserve(len.min(record::count(path)?.saturating_sub(start)));
     let mut n = 0usize;
     record::for_each_range(path, start, len, |r| {
         if filter.keeps(&r) {
@@ -201,20 +170,17 @@ mod tests {
     use crate::record::Record;
 
     #[test]
-    fn sym_plan_fixed_walks_eight_distinct_forms() {
+    fn sym_plan_draws_all_eight_forms() {
         let ex = Example {
             black: 1 << 1,
             white: 1 << 10,
             score: 3.0,
         };
-        let mut rs = 0u64;
+        let sym = SymPlan { seed: 1 };
+        let mut rs = sym.stream(1);
         let mut seen: Vec<(u64, u64)> = Vec::new();
-        for i in 0..8u8 {
-            let p = SymPlan {
-                seed: 0,
-                fixed: Some(i),
-            };
-            let e = p.apply(&ex, &mut rs);
+        for _ in 0..200 {
+            let e = sym.apply(&ex, &mut rs);
             assert_eq!(e.score, ex.score, "rotation must not touch the label");
             assert_eq!(e.black.count_ones(), ex.black.count_ones());
             seen.push((e.black, e.white));
@@ -271,7 +237,8 @@ mod tests {
     }
 
     fn write_records(path: &Path, records: &[Record]) {
-        record::write_all(path, records).unwrap();
+        let bytes: Vec<u8> = records.iter().flat_map(|r| r.to_bytes()).collect();
+        std::fs::write(path, bytes).unwrap();
     }
 
     #[test]
@@ -332,11 +299,17 @@ mod tests {
             [10.0, 3.0, 30.0, 10.0]
         );
         let mut kept = Vec::new();
-        let n = load_examples_filtered_into(
+        let n = load_examples_range_into(
             &bin_path,
             &mut kept,
-            None,
-            &Filter::TRAINING,
+            0,
+            usize::MAX,
+            &Filter {
+                min_ply: 8,
+                max_score_diff: Some(12.0),
+                drop_random: true,
+                ..Filter::NONE
+            },
             &TeacherPolicy::DEFAULT,
         )
         .unwrap();
@@ -367,27 +340,19 @@ mod tests {
         assert_eq!(record::count(&bin_path).unwrap(), written.len());
         assert_eq!(load_examples_binary(&bin_path).unwrap(), written);
 
-        let load = |out: &mut Vec<Example>, limit| {
-            load_examples_filtered_into(
-                &bin_path,
-                out,
-                limit,
-                &Filter::NONE,
-                &TeacherPolicy::DEFAULT,
-            )
-            .unwrap()
-        };
         let mut out = vec![written[0]];
-        assert_eq!(load(&mut out, None), written.len());
+        let n = load_examples_range_into(
+            &bin_path,
+            &mut out,
+            0,
+            usize::MAX,
+            &Filter::NONE,
+            &TeacherPolicy::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(n, written.len());
         assert_eq!(out.len(), written.len() + 1);
         assert_eq!(&out[1..], &written[..]);
-
-        let mut capped = Vec::new();
-        assert_eq!(load(&mut capped, Some(5_000)), 5_000);
-        assert_eq!(capped, written[..5_000]);
-
-        let mut over = Vec::new();
-        assert_eq!(load(&mut over, Some(usize::MAX)), written.len());
 
         let mut range = Vec::new();
         let n = load_examples_range_into(

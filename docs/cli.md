@@ -95,7 +95,7 @@ Plus the target and filter options above.
 | `--start-epoch <n>` | 1 | Enter the cosine schedule at epoch n, for continuing trained weights |
 | `--train-stages <lo-hi>` | all | Train only the per-stage heads of that stage range, which has to cover whole 10-stage buckets (e.g. `50-59`). Needs `--wd 0` and no `--lookahead` |
 | `--order` | off | Train the far smaller network that orders the web's endgame solve instead of the engine's (`order-nnue` feature; recipe in [web/README.md](../web/README.md)) |
-| `--endgame` | off | Train the endgame network ([learning.md](learning.md#the-endgame-network-nnue_train---endgame)); `endnet_from_nnue` turns the output into `endgame.zst` |
+| `--endgame` | off | Train the endgame network ([learning.md](learning.md#the-endgame-network-nnue_train---endgame)); `endnet_from_nnue` turns the output into `endgame.zst`. Needs `--init-from-nnue`, `--init` or `--resume`: from zeros it never trains |
 | `--init-from-nnue <path>` | — | With `--endgame`: start from this network's phase tables and their output weights |
 | `--out <path>` | `weights/eval.bin` | Where the best epoch's weights go. The latest epoch is always written beside it with the extension replaced by `.last.bin` (`eval.bin` → `eval.last.bin`) |
 | `--keep-every <n>` | 0 | Also keep every n-th epoch's weights beside `--out` as `.epNN.bin` (`eval.bin` → `eval.ep08.bin`), so an epoch that did not beat the start can still be picked later. One file is the size of the weights |
@@ -123,22 +123,26 @@ takes them all again at construction.
 
 ### nnue_mpccalib
 
-Measure a network's ProbCut margins and write them into its own weight
-file. **A freshly trained model has none, and without them ProbCut is
-off** -- the search is correct but much slower. Sigma belongs to the
+Measure a network's ProbCut table and write it into its own weight
+file. **A freshly trained model has none, and without one ProbCut is
+off** -- the search is correct but much slower. The table belongs to the
 evaluator, so every new model needs its own.
 
 ```sh
 nnue_mpccalib [OPTIONS] <trained.bin> <file.rec>...
 
-nnue_mpccalib --threads 10 --max 6000 --write \
-  trained.bin sample.rec
+nnue_mpccalib --threads 10 --max 600 --max-depth 16 \
+  --min-empties 14 --max-empties 50 --write trained.bin sample.rec
 ```
 
-The source file has to span the empty counts the search covers; one
-whose positions all sit in a narrow band fits the six coefficients on
-that band and extrapolates the rest. Without `--write` the fit is only
-printed. Every argument that is not an option is taken as a file.
+It searches each position without ProbCut at every depth from 0 to
+`--max-depth`, then keeps, per empties count from `--min-empties` to
+`--max-empties` (pooling its neighbours within four, weighted less the
+further off) and depth, the mean and σ of that depth's value minus its
+probe's. Depth 16 costs some 90 core-seconds a position. The source file
+has to span the empties asked for. Without `--write` the table is only
+printed. The web's network is measured the same way, with a build made
+with `--features nnue-web`.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -147,25 +151,11 @@ printed. Every argument that is not an option is taken as a file.
 | `--max <n>` | 2000 | Positions to measure |
 | `--stride <n>` | 997 | Step through the data n positions at a time |
 | `--min-empties <n>` / `--max-empties <n>` | 20 / 58 | Empty-count range sampled |
-| `--max-depth <n>` | 12 | Deepest search whose ProbCut pair is fitted |
-| `--depths <a,b,...>` | every depth the pairs need | Search only these depths; pairs not covered are left out |
-| `--empties-bin <n>` | 3 | Width of the empty-count bins the fit runs on |
-| `--min-cell <n>` | 20 | Samples a cell needs to enter the fit |
-| `--cells` | off | Print every cell's measured and fitted margin |
+| `--max-depth <n>` | 12 | Deepest search measured |
+| `--depths <a,b,...>` | 0 to `--max-depth` | Search only these depths; one whose probe depth is missing is left out |
+| `--min-cell <n>` | 20 | Samples a cell needs; with fewer it takes the shallower depth's |
 | `--csv <path>` | — | Save the raw measurements |
-| `--from-csv <path>` | — | Fit saved measurements instead of searching (no data files needed). Only correct for the weights they were measured on |
-
-`--model` measures the search's own table instead: the search
-without ProbCut at every depth from 0 to `--max-depth`, then per empties
-count from `--min-empties` to `--max-empties` (pooling its neighbours
-within four, weighted less the further off) and depth, the mean and σ of that depth's value minus its
-probe's. It takes the options of the sigma fit above, `--from-csv`
-included. Depth 16 costs some 90 core-seconds a position.
-
-```sh
-nnue_mpccalib --model --threads 10 --max 600 --max-depth 16 \
-  --min-empties 14 --max-empties 50 --write trained.bin sample.rec
-```
+| `--from-csv <path>` | — | Build the table from saved measurements instead of searching (no data files needed). Only correct for the weights they were measured on |
 
 ### nnue_to_engine
 

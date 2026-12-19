@@ -6,6 +6,7 @@ use super::{
     so_stage, Dims, MainDims, Nnue, NnueOf, Scratch, H, PA_DIMS, SO_L1, SO_L2, SO_OUT_IN, SO_SKIP,
     SO_STAGES,
 };
+use crate::aligned::Aligned;
 use crate::color::Color;
 use crate::pattern_index::{PatternIndices, MAX_MASKS};
 #[cfg(all(target_arch = "aarch64", not(feature = "nnue-scalar")))]
@@ -179,51 +180,6 @@ unsafe fn l2_bytes(a: int32x4_t, b: int32x4_t) -> int8x8_t {
 #[inline]
 fn packed_index(out: usize, inp: usize, n_out: usize) -> usize {
     (inp / 4 * n_out + out) * 4 + inp % 4
-}
-
-/// A weight table that starts on a 64 B line, so its rows cross no line boundary they do not have to.
-pub(super) struct Aligned<T> {
-    buf: Vec<T>,
-    at: usize,
-}
-
-impl<T: Copy + Default> Aligned<T> {
-    pub(super) fn new(len: usize) -> Self {
-        let mut buf = vec![T::default(); len + 64 / size_of::<T>()];
-        let at = buf.as_ptr().align_offset(64);
-        buf.truncate(at + len);
-        Aligned { buf, at }
-    }
-}
-
-impl<T: Copy + Default> Default for Aligned<T> {
-    fn default() -> Self {
-        Aligned::new(0)
-    }
-}
-
-impl<T: Copy + Default> FromIterator<T> for Aligned<T> {
-    fn from_iter<I: IntoIterator<Item = T>>(it: I) -> Self {
-        let v: Vec<T> = it.into_iter().collect();
-        let mut out = Aligned::new(v.len());
-        out.copy_from_slice(&v);
-        out
-    }
-}
-
-impl<T> std::ops::Deref for Aligned<T> {
-    type Target = [T];
-    #[inline(always)]
-    fn deref(&self) -> &[T] {
-        unsafe { self.buf.get_unchecked(self.at..) }
-    }
-}
-
-impl<T> std::ops::DerefMut for Aligned<T> {
-    #[inline(always)]
-    fn deref_mut(&mut self) -> &mut [T] {
-        &mut self.buf[self.at..]
-    }
 }
 
 pub(super) struct StackQ<D: Dims> {

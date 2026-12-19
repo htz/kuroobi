@@ -16,7 +16,15 @@ npm run dev
 The model the site serves is three files kept in git. Two are `nnue_to_web`'s output: `model/eval.bin`, the network
 (`cargo run -p train --release --features nnue-web --bin nnue_to_web IN.bin OUT.bin`), and `model/endgame.bin`,
 the far smaller network that orders the solve at 20 empties and below, trained apart
-(`cargo run -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web -- --order IN.bin OUT.bin`).
+(`cargo run -p train --release --no-default-features --features order-nnue --bin nnue_to_web -- --order IN.bin OUT.bin`).
+Before `nnue_to_web`, the network's ProbCut table is measured into `IN.bin`, with a build of its own since the tool
+searches with the network it measures (without a table the page searches without ProbCut):
+
+```sh
+cargo run -p train --release --features nnue-web --bin nnue_mpccalib -- --max 600 --max-depth 16 \
+  --min-empties 14 --max-empties 50 --write IN.bin <file.rec>...
+```
+
 The third, `model/book.bin`, is the book, packed for the web from Akira Hasegawa's Egaroucid book (`book.egbk3`):
 every position up to move 14, and past it, up to move 34, those at least 1024 of the book's lines run through. The
 engine plays from it with the app's own variety.
@@ -38,7 +46,7 @@ target/release/nnue_train --order --init-from-web web/model/eval.bin --select-st
   --cosine --lookahead --max-examples 100000000 --min-ply 38 --max-ply 46 \
   --drop-random --search-value-to-ply 32 \
   --val <val.rec> --val-cap 250000 --val-by-stage --threads 8 --out order-f32.bin <file.rec>...
-cargo build -p train --release --no-default-features --features nnue-web,order-nnue --bin nnue_to_web
+cargo build -p train --release --no-default-features --features order-nnue --bin nnue_to_web
 target/release/nnue_to_web --order order-f32.bin web/model/endgame.bin
 ```
 

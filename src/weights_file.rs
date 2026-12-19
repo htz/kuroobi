@@ -27,6 +27,52 @@ fn unpacked(mut f: BufReader<std::fs::File>) -> std::io::Result<Box<dyn Read>> {
     Ok(Box::new(f))
 }
 
+/// Little-endian words a block at a time: one `write_all` per word made a 13 GB checkpoint take 16 s.
+pub(crate) fn write_words<T: Copy, const N: usize>(
+    w: &mut impl std::io::Write,
+    xs: &[T],
+    le: impl Fn(T) -> [u8; N],
+) -> std::io::Result<()> {
+    const BLOCK: usize = 1 << 16;
+    let mut buf = Vec::with_capacity(BLOCK * N);
+    for chunk in xs.chunks(BLOCK) {
+        buf.clear();
+        for &x in chunk {
+            buf.extend_from_slice(&le(x));
+        }
+        w.write_all(&buf)?;
+    }
+    Ok(())
+}
+
+/// The reading twin of [`write_words`], a block at a time.
+pub(crate) fn read_words<T, const N: usize>(
+    r: &mut (impl Read + ?Sized),
+    xs: &mut [T],
+    from: impl Fn([u8; N]) -> T,
+) -> std::io::Result<()> {
+    const BLOCK: usize = 1 << 16;
+    let mut buf = vec![0u8; BLOCK.min(xs.len()) * N];
+    for chunk in xs.chunks_mut(BLOCK) {
+        let b = &mut buf[..chunk.len() * N];
+        r.read_exact(b)?;
+        for (x, &w) in chunk.iter_mut().zip(b.as_chunks::<N>().0) {
+            *x = from(w);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn bad(what: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, what)
+}
+
+pub(crate) fn read_array<const N: usize>(r: &mut (impl Read + ?Sized)) -> std::io::Result<[u8; N]> {
+    let mut b = [0u8; N];
+    r.read_exact(&mut b)?;
+    Ok(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

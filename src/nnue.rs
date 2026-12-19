@@ -1,16 +1,17 @@
 //! NNUE-style non-linear evaluator built on the existing pattern features.
 
+use crate::aligned::Aligned;
 use crate::board::Board;
 use crate::color::Color;
 use crate::pattern::Pattern;
 use crate::pattern_index::{PatternIndexer, PatternIndices, MAX_MASKS};
 use crate::position::Position;
+use crate::weights_file::{bad, read_array, read_words, write_words};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[cfg(feature = "gpu")]
 pub mod gpu;
 mod stack_q;
-use stack_q::Aligned;
 
 /// One stage per disc count from the opening (0) to the full board (60).
 pub const STAGE_COUNT: usize = 61;
@@ -23,7 +24,7 @@ pub fn stage(board: &Board) -> usize {
 
 #[cfg(not(feature = "nnue-web"))]
 pub const H: usize = 128;
-/// Kuroobi for web's network: 25.1 MB brotli as i8 tables, inside the 30 MB a page should fetch.
+/// Kuroobi for web's network: 92 MB of i8 tables before compression.
 #[cfg(feature = "nnue-web")]
 pub const H: usize = 64;
 
@@ -179,7 +180,7 @@ impl Dims for MainDims {
     }
 }
 
-/// The network the web build orders the solve with at 20 empties and below ([`OrderNnue`]): 2.0 MB as i8 tables.
+/// The network the web build orders the solve with at 20 empties and below ([`OrderNnue`]): 3.8 MB of i8 tables.
 #[cfg(feature = "order-nnue")]
 pub struct OrderDims;
 
@@ -204,7 +205,7 @@ impl Dims for OrderDims {
     const L2: usize = ORDER_L2;
     // Computing it is faster than eight threads sharing a cache line: 2-3% faster solves without the cache.
     const CACHED: bool = false;
-    // A random start over 80,919 tied rows saturates the accumulator past 1, and outputs of +-600 discs kill the activations.
+    // A random start saturates the accumulator past 1, and outputs of +-600 discs kill the activations.
     const FT_INIT_DIV: f32 = 4.0;
     const OUT_INIT_DIV: f32 = SO_SCORE;
 
@@ -374,42 +375,6 @@ pub struct AdamState {
     pub(crate) clip: f32,
 }
 
-/// Little-endian words a block at a time: one `write_all` per word made a 13 GB checkpoint take 16 s.
-fn write_words<T: Copy, const N: usize>(
-    w: &mut impl std::io::Write,
-    xs: &[T],
-    le: impl Fn(T) -> [u8; N],
-) -> std::io::Result<()> {
-    const BLOCK: usize = 1 << 16;
-    let mut buf = Vec::with_capacity(BLOCK * N);
-    for chunk in xs.chunks(BLOCK) {
-        buf.clear();
-        for &x in chunk {
-            buf.extend_from_slice(&le(x));
-        }
-        w.write_all(&buf)?;
-    }
-    Ok(())
-}
-
-/// The reading twin of [`write_words`], a block at a time.
-fn read_words<T, const N: usize>(
-    r: &mut dyn std::io::Read,
-    xs: &mut [T],
-    from: impl Fn([u8; N]) -> T,
-) -> std::io::Result<()> {
-    const BLOCK: usize = 1 << 16;
-    let mut buf = vec![0u8; BLOCK.min(xs.len()) * N];
-    for chunk in xs.chunks_mut(BLOCK) {
-        let b = &mut buf[..chunk.len() * N];
-        r.read_exact(b)?;
-        for (x, &w) in chunk.iter_mut().zip(b.as_chunks::<N>().0) {
-            *x = from(w);
-        }
-    }
-    Ok(())
-}
-
 macro_rules! adam_flat_tables {
     ($s:ident, $f:ident) => {
         $f!($s.m_ft);
@@ -463,8 +428,7 @@ impl AdamState {
         w.write_all(&me.clip.to_le_bytes())
     }
 
-    /// `factor`: the state was written with the shared read-out's moments at its end.
-    pub fn read_state(&mut self, r: &mut impl std::io::Read, factor: bool) -> std::io::Result<()> {
+    pub fn read_state(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind, Read};
         fn word(r: &mut dyn Read) -> std::io::Result<[u8; 4]> {
             let mut b = [0u8; 4];
@@ -536,17 +500,9 @@ impl AdamState {
             }};
         }
         adam_nested_tables!(me, get_nested);
-        if factor {
-            get_sized!(me.m_factor);
-            get_sized!(me.v_factor);
-        }
-        // Absent from checkpoints older than it: those resume as a first step does.
-        let mut b = [0u8; 4];
-        me.clip = match r.read_exact(&mut b) {
-            Ok(()) => f32::from_le_bytes(b),
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => 0.0,
-            Err(e) => return Err(e),
-        };
+        get_sized!(me.m_factor);
+        get_sized!(me.v_factor);
+        me.clip = f32::from_le_bytes(word(r)?);
         Ok(())
     }
 
@@ -949,8 +905,6 @@ pub struct GradSinkOf<D: Dims> {
     pa_rows: Vec<RowBlock<D::Pa<f32>>>,
 }
 
-pub type GradSink = GradSinkOf<MainDims>;
-
 impl<D: Dims> GradSinkOf<D> {
     pub fn new(parts: usize) -> Self {
         let parts = parts.max(1);
@@ -1006,16 +960,6 @@ impl<D: Dims> GradSinkOf<D> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MpcSigma {
-    pub a: f32,
-    pub b: f32,
-    pub c: f32,
-    pub qa: f32,
-    pub qb: f32,
-    pub qc: f32,
-}
-
 /// The game search's ProbCut, measured: mean and sigma of a deep search's value minus its probe's,
 /// per empties count and search depth.
 #[derive(Debug, Clone, PartialEq)]
@@ -1062,29 +1006,18 @@ impl MpcTable {
     }
 
     fn read_body(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcTable>> {
-        let bad = |what| std::io::Error::new(std::io::ErrorKind::InvalidData, what);
-        let mut u = [0u8; 4];
-        let mut next = |r: &mut dyn std::io::Read| -> std::io::Result<[u8; 4]> {
-            r.read_exact(&mut u)?;
-            Ok(u)
-        };
-        let ne = u32::from_le_bytes(next(r)?) as usize;
-        let nd = u32::from_le_bytes(next(r)?) as usize;
+        let mut size = [0u32; 2];
+        read_words(r, &mut size, u32::from_le_bytes)?;
+        let [ne, nd] = size.map(|n| n as usize);
         if ne > 64 || nd > 64 {
             return Err(bad("ProbCut table larger than the board"));
         }
-        let mut points = Vec::with_capacity(ne + nd);
-        for _ in 0..ne + nd {
-            points.push(u32::from_le_bytes(next(r)?));
-        }
-        let depths = points.split_off(ne);
-        let empties = points;
-        let mut cells = Vec::with_capacity(ne * nd);
-        for _ in 0..ne * nd {
-            let mu = f32::from_le_bytes(next(r)?);
-            let sigma = f32::from_le_bytes(next(r)?);
-            cells.push([mu, sigma]);
-        }
+        let mut empties = vec![0u32; ne];
+        read_words(r, &mut empties, u32::from_le_bytes)?;
+        let mut depths = vec![0u32; nd];
+        read_words(r, &mut depths, u32::from_le_bytes)?;
+        let flat = read_f32s(r, 2 * ne * nd)?;
+        let cells = flat.as_chunks::<2>().0.to_vec();
         let ascending = |v: &[u32]| v.windows(2).all(|w| w[0] < w[1]);
         if !ascending(&empties) || !ascending(&depths) {
             return Err(bad("ProbCut table axes out of order"));
@@ -1110,35 +1043,7 @@ fn read_table(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcTable>> {
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
         Err(e) => Err(e),
         Ok(()) if &magic == MpcTable::MAGIC => MpcTable::read_body(r),
-        Ok(()) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "unknown section after the weights",
-        )),
-    }
-}
-
-impl MpcSigma {
-    pub const LEN: usize = 6;
-
-    pub fn from_array(v: [f32; MpcSigma::LEN]) -> MpcSigma {
-        MpcSigma {
-            a: v[0],
-            b: v[1],
-            c: v[2],
-            qa: v[3],
-            qb: v[4],
-            qc: v[5],
-        }
-    }
-
-    pub fn to_array(self) -> [f32; MpcSigma::LEN] {
-        [self.a, self.b, self.c, self.qa, self.qb, self.qc]
-    }
-
-    #[inline]
-    pub fn value(&self, empties: u32, depth: u32, pc_depth: u32) -> f32 {
-        let s = self.a * empties as f32 + self.b * depth as f32 + self.c * pc_depth as f32;
-        (self.qa * s * s + self.qb * s + self.qc).max(1.0)
+        Ok(()) => Err(bad("unknown section after the weights")),
     }
 }
 
@@ -1161,7 +1066,6 @@ pub struct NnueOf<D: Dims> {
 
     sq: stack_q::StackQ<D>,
 
-    mpc_sigma: Option<MpcSigma>,
     mpc_table: Option<MpcTable>,
 }
 
@@ -1232,17 +1136,8 @@ impl<D: Dims> NnueOf<D> {
             so_out_w: vec![0.0; D::SO_SIZES.4],
             so_out_b: vec![0.0; D::SO_SIZES.5],
             sq: stack_q::StackQ::default(),
-            mpc_sigma: None,
             mpc_table: None,
         }
-    }
-
-    pub fn mpc_sigma(&self) -> Option<MpcSigma> {
-        self.mpc_sigma
-    }
-
-    pub fn set_mpc_sigma(&mut self, sigma: Option<MpcSigma>) {
-        self.mpc_sigma = sigma;
     }
 
     pub fn mpc_table(&self) -> Option<&MpcTable> {
@@ -1271,10 +1166,6 @@ impl<D: Dims> NnueOf<D> {
         let mut s: u64 = 0x1234_5678_9abc_def0;
         let mut next =
             || ((crate::trainer::xorshift64star(&mut s) >> 40) as i64 as f32) / (1i64 << 23) as f32;
-        // the removed read-out drew first; skipping its draws keeps a fresh network bit-identical
-        for _ in 0..STAGE_COUNT * D::H {
-            next();
-        }
         self.ft_bias.fill(0.0);
         let bound = (6.0 / D::ACC as f32).sqrt() * 0.25 / D::FT_INIT_DIV;
         for w in &mut self.ft {
@@ -1431,11 +1322,6 @@ impl<D: Dims> NnueOf<D> {
 }
 
 impl<D: Dims> NnueOf<D> {
-    pub fn eval(&self, board: &Board) -> f32 {
-        let ix = self.indexer.init(board.black, board.white);
-        self.eval_indices(board, &ix)
-    }
-
     /// The f32 network the trainer descends on.
     pub fn eval_indices(&self, board: &Board, indices: &PatternIndices) -> f32 {
         let stage = crate::nnue::stage(board);
@@ -1915,7 +1801,7 @@ impl<D: Dims> NnueOf<D> {
 }
 
 impl<D: Dims> NnueOf<D> {
-    /// Writes the f32 network, or the integer rows when it was read without its f32 tables.
+    /// Writes the f32 network; a file without f32 tables has its own writers.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         if path.extension().is_some_and(|e| e == "zst") {
             return Err(std::io::Error::new(
@@ -1923,14 +1809,11 @@ impl<D: Dims> NnueOf<D> {
                 "this writes uncompressed; write the trained file and ship it again",
             ));
         }
+        self.check_f32()?;
         let tmp = path.with_extension("tmp");
         {
             let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            if self.ft.is_empty() {
-                self.write_rows(&mut w)?;
-            } else {
-                self.write_to(&mut w)?;
-            }
+            self.write_to(&mut w)?;
             std::io::Write::flush(&mut w)?;
         }
         std::fs::rename(&tmp, path)
@@ -1938,21 +1821,25 @@ impl<D: Dims> NnueOf<D> {
 
     pub fn write_to(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         w.write_all(b"BBRVNN11")?;
-        w.write_all(&(D::ACC as u32).to_le_bytes())?;
-        w.write_all(&(self.n_features as u32).to_le_bytes())?;
-        w.write_all(&(STAGE_COUNT as u32).to_le_bytes())?;
-        w.write_all(&(self.pa.len() as u32).to_le_bytes())?;
-        w.write_all(&(D::SO_LEN as u32).to_le_bytes())?;
-        w.write_all(&u32::from(self.mpc_sigma.is_some()).to_le_bytes())?;
-        for &v in &self
-            .mpc_sigma
-            .unwrap_or(MpcSigma::from_array([0.0; 6]))
-            .to_array()
-        {
-            w.write_all(&v.to_le_bytes())?;
+        let sizes = [
+            D::ACC,
+            self.n_features,
+            STAGE_COUNT,
+            self.pa.len(),
+            D::SO_LEN,
+        ];
+        write_sizes(w, sizes)?;
+        write_words(w, &self.ft, f32::to_le_bytes)?;
+        for t in self.heads() {
+            write_words(w, t, f32::to_le_bytes)?;
         }
-        for t in [
-            &self.ft,
+        write_words(w, &self.pa, f32::to_le_bytes)?;
+        self.write_end(w)
+    }
+
+    /// What lies between the two feature tables in an f32 file, and opens an integer file's tail.
+    fn heads(&self) -> [&Vec<f32>; 7] {
+        [
             &self.ft_bias,
             &self.so_l1_w,
             &self.so_l1_b,
@@ -1960,13 +1847,41 @@ impl<D: Dims> NnueOf<D> {
             &self.so_l2_b,
             &self.so_out_w,
             &self.so_out_b,
-            &self.pa,
-            &self.pa_bias,
+        ]
+    }
+
+    fn read_heads(&mut self, r: &mut dyn std::io::Read) -> std::io::Result<()> {
+        for t in [
+            &mut self.ft_bias,
+            &mut self.so_l1_w,
+            &mut self.so_l1_b,
+            &mut self.so_l2_w,
+            &mut self.so_l2_b,
+            &mut self.so_out_w,
+            &mut self.so_out_b,
         ] {
-            write_words(w, t, f32::to_le_bytes)?;
+            read_words(r, t, f32::from_le_bytes)?;
         }
-        if let Some(t) = &self.mpc_table {
-            t.write_to(w)?;
+        Ok(())
+    }
+
+    /// The end of every file: the phase biases and the ProbCut table.
+    fn write_end(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
+        write_words(w, &self.pa_bias, f32::to_le_bytes)?;
+        self.mpc_table.as_ref().map_or(Ok(()), |t| t.write_to(w))
+    }
+
+    fn read_end(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
+        read_words(r, &mut self.pa_bias, f32::from_le_bytes)?;
+        self.mpc_table = read_table(r)?;
+        Ok(())
+    }
+
+    fn check_f32(&self) -> std::io::Result<()> {
+        if self.ft.is_empty() {
+            return Err(bad(
+                "an engine or web file holds no f32 tables; pass the file the trainer wrote",
+            ));
         }
         Ok(())
     }
@@ -1980,20 +1895,11 @@ impl<D: Dims> NnueOf<D> {
     /// [`Self::load`] for tools that train or re-derive the f32 tables, which only the trainer's file holds.
     pub fn load_f32(&mut self, path: &std::path::Path) -> std::io::Result<()> {
         self.load(path)?;
-        if self.ft.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "an engine or web file holds no f32 tables; pass the file the trainer wrote",
-            ));
-        }
-        Ok(())
+        self.check_f32()
     }
 
     pub fn read_from(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
-        use std::io::Read;
-        let mut r = &mut *r;
-        let mut magic = [0u8; 8];
-        r.read_exact(&mut magic)?;
+        let magic = read_array(r)?;
         if &magic == WEB_MAGIC {
             self.ft = Vec::new();
             self.pa = Vec::new();
@@ -2005,68 +1911,25 @@ impl<D: Dims> NnueOf<D> {
             return self.read_rows_body(r);
         }
         if &magic != b"BBRVNN11" {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "bad nnue magic",
-            ));
+            return Err(bad("bad nnue magic"));
         }
-        let mut u = [0u8; 4];
-        r.read_exact(&mut u)?;
-        if u32::from_le_bytes(u) as usize != D::ACC {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "accumulator width mismatch",
-            ));
-        }
-        r.read_exact(&mut u)?;
-        if u32::from_le_bytes(u) as usize != self.n_features {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "n_features mismatch",
-            ));
-        }
-        if self.ft.is_empty() {
-            self.ft = vec![0.0; self.n_features * D::ACC];
-            self.pa = vec![0.0; self.n_features * D::PA_BUCKETS * D::PA];
-        }
-        // the stage count, which the network no longer reads
-        r.read_exact(&mut u)?;
-        r.read_exact(&mut u)?;
-        if u32::from_le_bytes(u) as usize != self.pa.len() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "phase-adaptive layer size mismatch",
-            ));
-        }
-        r.read_exact(&mut u)?;
-        let so_len = u32::from_le_bytes(u) as usize;
-        r.read_exact(&mut u)?;
-        let present = u32::from_le_bytes(u) != 0;
-        let mut coef = [0.0f32; MpcSigma::LEN];
-        for c in coef.iter_mut() {
-            r.read_exact(&mut u)?;
-            *c = f32::from_le_bytes(u);
-        }
-        self.mpc_sigma = present.then(|| MpcSigma::from_array(coef));
-        if so_len != D::SO_LEN {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "stacked read-out size mismatch",
-            ));
-        }
-        let read_into = |r: &mut dyn Read, dst: &mut [f32]| read_words(r, dst, f32::from_le_bytes);
-        read_into(r, &mut self.ft)?;
-        read_into(r, &mut self.ft_bias)?;
-        read_into(r, &mut self.so_l1_w)?;
-        read_into(r, &mut self.so_l1_b)?;
-        read_into(r, &mut self.so_l2_w)?;
-        read_into(r, &mut self.so_l2_b)?;
-        read_into(r, &mut self.so_out_w)?;
-        read_into(r, &mut self.so_out_b)?;
-        read_into(r, &mut self.pa)?;
-        read_into(r, &mut self.pa_bias)?;
-        self.mpc_table = read_table(&mut r)?;
-        Ok(())
+        let pa_len = self.n_features * D::PA_BUCKETS * D::PA;
+        read_sizes(
+            r,
+            [
+                (D::ACC, "accumulator width mismatch"),
+                (self.n_features, "n_features mismatch"),
+                (STAGE_COUNT, "stage count mismatch"),
+                (pa_len, "phase-adaptive layer size mismatch"),
+                (D::SO_LEN, "stacked read-out size mismatch"),
+            ],
+        )?;
+        self.ft.resize(self.n_features * D::ACC, 0.0);
+        self.pa.resize(pa_len, 0.0);
+        read_words(r, &mut self.ft, f32::from_le_bytes)?;
+        self.read_heads(r)?;
+        read_words(r, &mut self.pa, f32::from_le_bytes)?;
+        self.read_end(r)
     }
 
     /// The network as the engines load it: both feature tables as the i16 rows the search reads, everything
@@ -2074,60 +1937,32 @@ impl<D: Dims> NnueOf<D> {
     pub fn write_rows(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         w.write_all(ROWS_MAGIC)?;
         self.write_head(w)?;
-        let i16s = |w: &mut dyn std::io::Write, t: &[i16]| -> std::io::Result<()> {
-            for chunk in t.chunks(1 << 16) {
-                let bytes: Vec<u8> = chunk.iter().flat_map(|v| v.to_le_bytes()).collect();
-                w.write_all(&bytes)?;
-            }
-            Ok(())
-        };
         if self.ft.is_empty() {
             let (ft_b, pa_b) = self.sq.rows();
-            i16s(w, ft_b)?;
-            i16s(w, pa_b)?;
+            write_words(w, ft_b, i16::to_le_bytes)?;
+            write_words(w, pa_b, i16::to_le_bytes)?;
         } else {
             for t in [&self.ft, &self.pa] {
-                for chunk in t.chunks(1 << 16) {
-                    let rows: Vec<i16> = chunk.iter().map(|&v| stack_q::row(v)).collect();
-                    i16s(w, &rows)?;
-                }
+                write_words(w, t, |v| stack_q::row(v).to_le_bytes())?;
             }
         }
         self.write_tail(w)
     }
 
-    /// The dimensions and sigma that open both integer files.
+    /// The sizes that open both integer files.
     fn write_head(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
-        for n in [D::ACC, self.n_features, D::PA_BUCKETS, D::PA, D::SO_LEN] {
-            w.write_all(&(n as u32).to_le_bytes())?;
-        }
-        w.write_all(&u32::from(self.mpc_sigma.is_some()).to_le_bytes())?;
-        let sigma = self.mpc_sigma.unwrap_or(MpcSigma::from_array([0.0; 6]));
-        for v in sigma.to_array() {
-            w.write_all(&v.to_le_bytes())?;
-        }
-        Ok(())
+        write_sizes(
+            w,
+            [D::ACC, self.n_features, D::PA_BUCKETS, D::PA, D::SO_LEN],
+        )
     }
 
     /// Everything after the feature tables in both integer files.
     fn write_tail(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
-        for &v in self
-            .ft_bias
-            .iter()
-            .chain(&self.so_l1_w)
-            .chain(&self.so_l1_b)
-            .chain(&self.so_l2_w)
-            .chain(&self.so_l2_b)
-            .chain(&self.so_out_w)
-            .chain(&self.so_out_b)
-            .chain(&self.pa_bias)
-        {
-            w.write_all(&v.to_le_bytes())?;
+        for t in self.heads() {
+            write_words(w, t, f32::to_le_bytes)?;
         }
-        if let Some(t) = &self.mpc_table {
-            t.write_to(w)?;
-        }
-        Ok(())
+        self.write_end(w)
     }
 
     /// The network as the browser loads it: both feature tables on the web grid as i8, everything else as [`Nnue::write_to`] writes it.
@@ -2141,11 +1976,12 @@ impl<D: Dims> NnueOf<D> {
             pa_steps.extend(s);
             pa_q.extend(q);
         }
-        for v in ft_steps.iter().chain(&pa_steps) {
-            w.write_all(&v.to_le_bytes())?;
+        for steps in [&ft_steps, &pa_steps] {
+            write_words(w, steps, f32::to_le_bytes)?;
         }
-        let bytes: Vec<u8> = ft_q.iter().chain(&pa_q).map(|&k| k as u8).collect();
-        w.write_all(&bytes)?;
+        for q in [&ft_q, &pa_q] {
+            write_words(w, q, i8::to_le_bytes)?;
+        }
         self.write_tail(w)
     }
 
@@ -2157,26 +1993,17 @@ impl<D: Dims> NnueOf<D> {
         web_patterns: &'static [Pattern],
         r: &mut impl std::io::Read,
     ) -> std::io::Result<()> {
-        use std::io::Read;
-        let bad =
-            |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
         let web_ix = PatternIndexer::new(web_patterns);
         if web_ix.n_masks() != self.n_masks || D::PA_BUCKETS != 1 {
             return Err(bad("the web model's masks do not match this network's"));
         }
         let web_off = web_ix.mask_offsets();
-        let mut magic = [0u8; 8];
-        r.read_exact(&mut magic)?;
-        if &magic != WEB_MAGIC {
+        if &read_array(r)? != WEB_MAGIC {
             return Err(bad("not a web model"));
         }
-        let mut u = [0u8; 4];
-        let mut head = [0usize; 5];
-        for h in head.iter_mut() {
-            r.read_exact(&mut u)?;
-            *h = u32::from_le_bytes(u) as usize;
-        }
-        let [acc, nf, buckets, pad, so_len] = head;
+        let mut head = [0u32; 5];
+        read_words(r, &mut head, u32::from_le_bytes)?;
+        let [acc, nf, buckets, pad, so_len] = head.map(|n| n as usize);
         let wh = acc / 2;
         let web_nf: usize = web_patterns.iter().map(|p| p.table_size()).sum();
         if nf != web_nf || buckets != 1 || wh < D::H || pad < D::PA {
@@ -2184,29 +2011,19 @@ impl<D: Dims> NnueOf<D> {
                 "the web model is not an untied, wider network on these masks",
             ));
         }
-        let f32s = |r: &mut dyn Read, n: usize| -> std::io::Result<Vec<f32>> {
-            let mut b = vec![0u8; n * 4];
-            r.read_exact(&mut b)?;
-            Ok(b.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&c| f32::from_le_bytes(c))
-                .collect())
-        };
-        r.read_exact(&mut u)?;
-        f32s(r, MpcSigma::LEN)?;
-        let ft_steps = f32s(r, acc)?;
-        let pa_steps = f32s(r, pad)?;
-        let mut ft_q = vec![0u8; nf * acc];
-        r.read_exact(&mut ft_q)?;
-        let mut pa_q = vec![0u8; nf * pad];
-        r.read_exact(&mut pa_q)?;
-        let ft_bias = f32s(r, acc)?;
-        f32s(r, so_len)?;
-        let pa_bias = f32s(r, pad)?;
+        read_array::<RESERVED>(r)?;
+        let ft_steps = read_f32s(r, acc)?;
+        let pa_steps = read_f32s(r, pad)?;
+        let mut ft_q = vec![0i8; nf * acc];
+        read_words(r, &mut ft_q, i8::from_le_bytes)?;
+        let mut pa_q = vec![0i8; nf * pad];
+        read_words(r, &mut pa_q, i8::from_le_bytes)?;
+        let ft_bias = read_f32s(r, acc)?;
+        read_f32s(r, so_len)?;
+        let pa_bias = read_f32s(r, pad)?;
 
-        let web_ft = |row: usize, lane: usize| ft_q[row * acc + lane] as i8 as f32 * ft_steps[lane];
-        let web_pa = |row: usize, lane: usize| pa_q[row * pad + lane] as i8 as f32 * pa_steps[lane];
+        let web_ft = |row: usize, lane: usize| ft_q[row * acc + lane] as f32 * ft_steps[lane];
+        let web_pa = |row: usize, lane: usize| pa_q[row * pad + lane] as f32 * pa_steps[lane];
         let (h, pd) = (D::H, D::PA);
         let rows_per_mask = web_patterns
             .iter()
@@ -2249,38 +2066,25 @@ impl<D: Dims> NnueOf<D> {
         r: &mut impl std::io::Read,
     ) -> std::io::Result<Self> {
         let mut nn = Self::with_tables(patterns, false);
-        let mut magic = [0u8; 8];
-        r.read_exact(&mut magic)?;
-        if &magic != WEB_MAGIC {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "not a web model",
-            ));
+        if &read_array(r)? != WEB_MAGIC {
+            return Err(bad("not a web model"));
         }
         nn.read_web_body(r)?;
         Ok(nn)
     }
 
-    /// The dimensions and sigma that open both integer files, checked against this network.
-    fn read_head(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
-        let mut u = [0u8; 4];
-        for (n, what) in [
-            (D::ACC, "accumulator width mismatch"),
-            (self.n_features, "n_features mismatch"),
-            (D::PA_BUCKETS, "phase bucket count mismatch"),
-            (D::PA, "phase width mismatch"),
-            (D::SO_LEN, "stacked read-out size mismatch"),
-        ] {
-            r.read_exact(&mut u)?;
-            if u32::from_le_bytes(u) as usize != n {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, what));
-            }
-        }
-        r.read_exact(&mut u)?;
-        let present = u32::from_le_bytes(u) != 0;
-        let coef = read_f32s(r, MpcSigma::LEN)?;
-        self.mpc_sigma = present.then(|| MpcSigma::from_array(coef.try_into().unwrap()));
-        Ok(())
+    /// The sizes that open both integer files, checked against this network.
+    fn read_head(&self, r: &mut impl std::io::Read) -> std::io::Result<()> {
+        read_sizes(
+            r,
+            [
+                (D::ACC, "accumulator width mismatch"),
+                (self.n_features, "n_features mismatch"),
+                (D::PA_BUCKETS, "phase bucket count mismatch"),
+                (D::PA, "phase width mismatch"),
+                (D::SO_LEN, "stacked read-out size mismatch"),
+            ],
+        )
     }
 
     /// Everything after the feature tables in both integer files; then builds the integer network from the rows.
@@ -2290,20 +2094,8 @@ impl<D: Dims> NnueOf<D> {
         ft_b: Aligned<i16>,
         pa_b: Aligned<i16>,
     ) -> std::io::Result<()> {
-        for t in [
-            &mut self.ft_bias,
-            &mut self.so_l1_w,
-            &mut self.so_l1_b,
-            &mut self.so_l2_w,
-            &mut self.so_l2_b,
-            &mut self.so_out_w,
-            &mut self.so_out_b,
-            &mut self.pa_bias,
-        ] {
-            let n = t.len();
-            *t = read_f32s(r, n)?;
-        }
-        self.mpc_table = read_table(r)?;
+        self.read_heads(r)?;
+        self.read_end(r)?;
         self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
         Ok(())
     }
@@ -2311,19 +2103,10 @@ impl<D: Dims> NnueOf<D> {
     /// The integer-row file after its magic; leaves the f32 tables as they are.
     fn read_rows_body(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
         self.read_head(r)?;
-        let i16s = |r: &mut dyn std::io::Read, n: usize| -> std::io::Result<Aligned<i16>> {
-            let mut out = Aligned::<i16>::new(n);
-            // Any two bytes are an i16.
-            let bytes =
-                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), 2 * n) };
-            r.read_exact(bytes)?;
-            if cfg!(target_endian = "big") {
-                out.iter_mut().for_each(|v| *v = v.swap_bytes());
-            }
-            Ok(out)
-        };
-        let ft_b = i16s(r, self.n_features * D::ACC)?;
-        let pa_b = i16s(r, D::PA_BUCKETS * self.n_features * D::PA)?;
+        let mut ft_b = Aligned::new(self.n_features * D::ACC);
+        read_words(r, &mut ft_b, i16::from_le_bytes)?;
+        let mut pa_b = Aligned::new(D::PA_BUCKETS * self.n_features * D::PA);
+        read_words(r, &mut pa_b, i16::from_le_bytes)?;
         self.read_tail(r, ft_b, pa_b)
     }
 
@@ -2358,13 +2141,28 @@ impl<D: Dims> NnueOf<D> {
 }
 
 fn read_f32s(r: &mut impl std::io::Read, n: usize) -> std::io::Result<Vec<f32>> {
-    let mut b = vec![0u8; n * 4];
-    r.read_exact(&mut b)?;
-    Ok(b.as_chunks::<4>()
-        .0
-        .iter()
-        .map(|&c| f32::from_le_bytes(c))
-        .collect())
+    let mut out = vec![0.0; n];
+    read_words(r, &mut out, f32::from_le_bytes)?;
+    Ok(out)
+}
+
+/// Unused bytes after a header's sizes: written as zeros and skipped, as older files hold numbers there.
+const RESERVED: usize = 28;
+
+fn write_sizes(w: &mut impl std::io::Write, sizes: [usize; 5]) -> std::io::Result<()> {
+    write_words(w, &sizes, |n| (n as u32).to_le_bytes())?;
+    w.write_all(&[0; RESERVED])
+}
+
+/// Each size with what to say when the file's differs.
+fn read_sizes(r: &mut impl std::io::Read, want: [(usize, &str); 5]) -> std::io::Result<()> {
+    for (n, what) in want {
+        if u32::from_le_bytes(read_array(r)?) as usize != n {
+            return Err(bad(what));
+        }
+    }
+    read_array::<RESERVED>(r)?;
+    Ok(())
 }
 
 /// Tags an engine file, whose two feature tables are the i16 rows the search reads instead of f32.
@@ -2475,9 +2273,6 @@ mod tests {
     fn a_web_model_searches_exactly_like_its_tables_rounded_to_the_grid() {
         let mut nn = Nnue::new(test_patterns());
         nn.init_weights();
-        nn.set_mpc_sigma(Some(MpcSigma::from_array([
-            -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
-        ])));
         nn.set_mpc_table(Some(table_for_test()));
         let mut bytes = Vec::new();
         nn.write_web(&mut bytes).unwrap();
@@ -2492,7 +2287,6 @@ mod tests {
         snap_to_web_grid(&mut nn);
         nn.quantize();
 
-        assert_eq!(web.mpc_sigma(), nn.mpc_sigma());
         assert_eq!(web.mpc_table(), nn.mpc_table());
         let boards = walk_boards();
         assert!(boards.len() > 100);
@@ -2508,9 +2302,6 @@ mod tests {
     fn an_engine_file_searches_exactly_like_the_f32_network_and_writes_itself_back_unchanged() {
         let mut nn = Nnue::new(test_patterns());
         nn.init_weights();
-        nn.set_mpc_sigma(Some(MpcSigma::from_array([
-            -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
-        ])));
         nn.set_mpc_table(Some(table_for_test()));
         nn.quantize();
         let mut bytes = Vec::new();
@@ -2519,7 +2310,6 @@ mod tests {
         let mut rows = Nnue::new(test_patterns());
         rows.read_from(&mut bytes.as_slice()).unwrap();
         assert!(rows.ft.is_empty() && rows.pa.is_empty());
-        assert_eq!(rows.mpc_sigma(), nn.mpc_sigma());
         assert_eq!(rows.mpc_table(), nn.mpc_table());
         for b in &walk_boards() {
             let ix = nn.indexer.init(b.black, b.white);
@@ -2562,29 +2352,28 @@ mod tests {
     }
 
     #[test]
-    fn a_file_carries_the_sigma_it_was_measured_with_or_says_it_has_none() {
-        let dir = std::env::temp_dir().join(format!("kuroobi-sigma-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("m.bin");
-
+    fn what_a_file_holds_in_the_reserved_bytes_is_skipped() {
         let mut nn = Nnue::new(test_patterns());
         nn.init_weights();
-        assert_eq!(nn.mpc_sigma(), None, "a fresh model has no measurement");
-        nn.save(&path).unwrap();
+        let mut bytes = Vec::new();
+        nn.write_to(&mut bytes).unwrap();
+        assert_eq!(bytes[28..28 + RESERVED], [0; RESERVED]);
+        bytes[28..28 + RESERVED].fill(7);
         let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
-        assert_eq!(back.mpc_sigma(), None);
+        back.read_from(&mut bytes.as_slice()).unwrap();
+        assert_eq!((&back.ft, &back.pa_bias), (&nn.ft, &nn.pa_bias));
+    }
 
-        let s = MpcSigma::from_array([-0.05, 0.3, -0.6, 0.011, 0.5, 3.25]);
-        nn.set_mpc_sigma(Some(s));
-        nn.save(&path).unwrap();
-        let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
-        assert_eq!(back.mpc_sigma(), Some(s));
-        assert_eq!(back.mpc_sigma().unwrap().value(30, 8, 4), s.value(30, 8, 4));
-
-        std::fs::remove_file(&path).ok();
-        std::fs::remove_dir(&dir).ok();
+    #[test]
+    fn a_network_without_f32_tables_is_never_saved_as_one() {
+        let mut nn = Nnue::new(test_patterns());
+        nn.init_weights();
+        let mut bytes = Vec::new();
+        nn.write_web(&mut bytes).unwrap();
+        let path = std::env::temp_dir().join(format!("kuroobi-web-{}.bin", std::process::id()));
+        let web = Nnue::read_web(test_patterns(), &mut bytes.as_slice()).unwrap();
+        assert!(web.save(&path).is_err());
+        assert!(!path.exists());
     }
 
     fn table_for_test() -> MpcTable {
@@ -2682,7 +2471,7 @@ mod tests {
         a.write_state(&mut buf).unwrap();
 
         let mut b = AdamState::new(&nn);
-        b.read_state(&mut &buf[..], true).unwrap();
+        b.read_state(&mut &buf[..]).unwrap();
         assert_eq!(b.t, 4321);
         assert_eq!(b.stamp_cur, 77);
         assert_eq!(b.wd, 0.0125);
@@ -2692,25 +2481,13 @@ mod tests {
         assert_eq!(b.m_factor, a.m_factor);
         assert_eq!(b.v_factor, a.v_factor);
 
-        let before_factor = &buf[..buf.len() - 2 * (8 + 2 * 4)];
-        let mut old = AdamState::new(&nn);
-        old.read_state(&mut &before_factor[..], false).unwrap();
-        assert_eq!(old.ft_last[3], 99);
-        assert!(old.m_factor.is_empty());
-
         let mut other = Nnue::new(&test_patterns()[1..]);
         other.init_weights();
         let mut c = AdamState::new(&other);
         assert!(
-            c.read_state(&mut &buf[..], true).is_err(),
+            c.read_state(&mut &buf[..]).is_err(),
             "moments from another model shape must be refused"
         );
-    }
-
-    #[test]
-    fn the_margin_has_a_floor() {
-        let s = MpcSigma::from_array([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
-        assert_eq!(s.value(60, 8, 4), 1.0);
     }
 
     #[test]
@@ -2735,7 +2512,7 @@ mod tests {
 
         let evaluated = nn.forward(&nn.features_black(&ix), mob, stage);
 
-        let mut sink = GradSink::new(1);
+        let mut sink = GradSinkOf::<MainDims>::new(1);
         let sq0 = nn.grad_black_into(&ix, stage, mob, 0.0, &mut sink);
         let sq2 = nn.grad_black_into(&ix, stage, mob, 2.0, &mut sink);
         let trained = (sq0 - sq2 + 4.0) / 4.0;
@@ -2804,7 +2581,7 @@ mod tests {
         let mob = Nnue::mob_index(&board);
         let target = 7.0f32;
 
-        let mut sink = GradSink::new(1);
+        let mut sink = GradSinkOf::<MainDims>::new(1);
         nn.grad_black_into(&ix, stage, mob, target, &mut sink);
 
         let feats = nn.features_black(&ix);

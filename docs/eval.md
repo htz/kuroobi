@@ -103,9 +103,8 @@ A compressed file is named `*.zst`: the tools that compress refuse any
 other name, and nothing that writes uncompressed accepts it. The browser loads the web model `nnue_to_web`
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
-model's own ProbCut calibration — σ(empties, depth, probe depth) and the
-table of mean and σ — written by `nnue_mpccalib` (see
-[Search](search.md#probcut-mpc)); a file with neither searches without
+model's own ProbCut table of mean and σ, written by `nnue_mpccalib` (see
+[Search](search.md#probcut-mpc)); a file without one searches without
 ProbCut.
 
 ### How it runs

@@ -3,10 +3,12 @@
 //! One table row of `WIDTH` per pattern index, in one of three ten-ply buckets, summed, clamped and squared, and read
 //! out by one set of weights per ply, plus a per-ply weight on the mover's weighted mobility.
 
+use crate::aligned::Aligned;
 use crate::color::Color;
 use crate::pattern::KUROOBI_PATTERNS_UNTIED;
 use crate::position::Position;
-use std::io::{Read, Write};
+use crate::weights_file::{bad, read_array, read_words, write_words};
+use std::io::Write;
 use std::path::Path;
 
 pub const WIDTH: usize = 128;
@@ -223,53 +225,15 @@ pub struct EndNet {
     indexer: EndIndexer,
     offset: [u32; MASKS],
     rows: usize,
-    table: AlignedBytes,
+    table: Table,
     bias: Vec<i16>,
     out: Vec<i16>,
     out_bias: Vec<i32>,
     mobility: Vec<i32>,
 }
 
-/// Bytes starting on a cache line, so no row straddles one more line than its width asks for.
-struct AlignedBytes {
-    buf: Vec<i8>,
-    start: usize,
-}
-
-impl AlignedBytes {
-    fn new(data: &[i8]) -> AlignedBytes {
-        let mut t = AlignedBytes::zeroed(data.len());
-        t.buf[t.start..][..data.len()].copy_from_slice(data);
-        t
-    }
-
-    fn zeroed(len: usize) -> AlignedBytes {
-        let buf = vec![0i8; len + 127];
-        let start = buf.as_ptr().align_offset(128);
-        AlignedBytes { buf, start }
-    }
-
-    fn read(len: usize, r: &mut impl Read) -> std::io::Result<AlignedBytes> {
-        let mut t = AlignedBytes::zeroed(len);
-        let data = &mut t.buf[t.start..][..len];
-        // An i8 is any byte.
-        r.read_exact(unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr().cast(), len) })?;
-        Ok(t)
-    }
-
-    #[cfg(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", target_feature = "avx2")
-    ))]
-    #[inline(always)]
-    fn as_ptr(&self) -> *const i8 {
-        unsafe { self.buf.as_ptr().add(self.start) }
-    }
-
-    fn data(&self, len: usize) -> &[i8] {
-        &self.buf[self.start..self.start + len]
-    }
-}
+/// On 128 bytes, so no row straddles one more line than its width asks for.
+type Table = Aligned<i8, 128>;
 
 fn round_to<T: TryFrom<i64>>(x: f32, max: f32) -> T {
     let v = x.round().clamp(-max, max) as i64;
@@ -278,9 +242,8 @@ fn round_to<T: TryFrom<i64>>(x: f32, max: f32) -> T {
 
 impl EndNet {
     pub fn from_weights(w: &EndNetWeights) -> EndNet {
-        let table: Vec<i8> = w.rows.iter().map(|x| round_to(x * ONE, 127.0)).collect();
         EndNet::assemble(
-            AlignedBytes::new(&table),
+            w.rows.iter().map(|x| round_to(x * ONE, 127.0)).collect(),
             w.bias.iter().map(|x| round_to(x * ONE, 32767.0)).collect(),
             w.out
                 .iter()
@@ -298,7 +261,7 @@ impl EndNet {
     }
 
     fn assemble(
-        table: AlignedBytes,
+        table: Table,
         bias: Vec<i16>,
         out: Vec<i16>,
         out_bias: Vec<i32>,
@@ -325,7 +288,7 @@ impl EndNet {
     #[cfg(test)]
     pub fn zeroed() -> EndNet {
         EndNet::assemble(
-            AlignedBytes::zeroed(BUCKETS * rows() * WIDTH),
+            Table::new(BUCKETS * rows() * WIDTH),
             vec![0; BUCKETS * WIDTH],
             vec![0; PLIES * WIDTH],
             vec![0; PLIES],
@@ -382,7 +345,7 @@ impl EndNet {
     fn sum_scalar(&self, lanes: &[u16], bucket: usize, ply: usize) -> i32 {
         let mut acc = [0i16; WIDTH];
         acc.copy_from_slice(&self.bias[bucket * WIDTH..(bucket + 1) * WIDTH]);
-        let table = self.table.data(self.table_len());
+        let table = &self.table;
         for (lane, &i) in lanes.iter().enumerate() {
             let at = self.row(bucket, lane, i);
             for (a, &w) in acc.iter_mut().zip(&table[at..at + WIDTH]) {
@@ -396,10 +359,6 @@ impl EndNet {
             sum = sum.wrapping_add(((c * c) >> 2) * i32::from(w));
         }
         sum
-    }
-
-    fn table_len(&self) -> usize {
-        BUCKETS * self.rows * WIDTH
     }
 
     #[cfg(target_arch = "aarch64")]
@@ -510,81 +469,41 @@ impl EndNet {
         _mm_cvtsi128_si32(s)
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let tmp = path.with_extension("tmp");
-        {
-            let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            self.write_to(&mut f)?;
-            let f = f.into_inner().map_err(|e| e.into_error())?;
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, path)
-    }
-
     pub fn write_to(&self, f: &mut impl Write) -> std::io::Result<()> {
         f.write_all(MAGIC)?;
         for n in [WIDTH, self.rows, BUCKETS, PLIES] {
             f.write_all(&(n as u32).to_le_bytes())?;
         }
-        let table: Vec<u8> = self
-            .table
-            .data(self.table_len())
-            .iter()
-            .map(|&x| x as u8)
-            .collect();
-        f.write_all(&table)?;
+        write_words(f, &self.table, i8::to_le_bytes)?;
         for v in [&self.bias, &self.out] {
-            for x in v {
-                f.write_all(&x.to_le_bytes())?;
-            }
+            write_words(f, v, i16::to_le_bytes)?;
         }
         for v in [&self.out_bias, &self.mobility] {
-            for x in v {
-                f.write_all(&x.to_le_bytes())?;
-            }
+            write_words(f, v, i32::to_le_bytes)?;
         }
         Ok(())
     }
 
     pub fn load(path: &Path) -> std::io::Result<EndNet> {
-        let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what);
-        let mut f = crate::weights_file::open(path)?;
-        let mut magic = [0u8; 8];
-        f.read_exact(&mut magic)?;
-        if &magic != MAGIC {
+        let f = &mut *crate::weights_file::open(path)?;
+        if &read_array(f)? != MAGIC {
             return Err(bad("not an endgame network"));
         }
         for want in [WIDTH, rows(), BUCKETS, PLIES] {
-            let mut b = [0u8; 4];
-            f.read_exact(&mut b)?;
-            if u32::from_le_bytes(b) as usize != want {
+            if u32::from_le_bytes(read_array(f)?) as usize != want {
                 return Err(bad("the network's shape differs"));
             }
         }
-        let bytes = |f: &mut dyn Read, n: usize| -> std::io::Result<Vec<u8>> {
-            let mut v = vec![0u8; n];
-            f.read_exact(&mut v)?;
-            Ok(v)
-        };
-        let i16s = |v: Vec<u8>| -> Vec<i16> {
-            v.as_chunks()
-                .0
-                .iter()
-                .map(|c| i16::from_le_bytes(*c))
-                .collect()
-        };
-        let i32s = |v: Vec<u8>| -> Vec<i32> {
-            v.as_chunks()
-                .0
-                .iter()
-                .map(|c| i32::from_le_bytes(*c))
-                .collect()
-        };
-        let table = AlignedBytes::read(BUCKETS * rows() * WIDTH, &mut f)?;
-        let bias = i16s(bytes(&mut f, 2 * BUCKETS * WIDTH)?);
-        let out = i16s(bytes(&mut f, 2 * PLIES * WIDTH)?);
-        let out_bias = i32s(bytes(&mut f, 4 * PLIES)?);
-        let mobility = i32s(bytes(&mut f, 4 * PLIES)?);
+        let mut table = Table::new(BUCKETS * rows() * WIDTH);
+        read_words(f, &mut table, i8::from_le_bytes)?;
+        let mut bias = vec![0; BUCKETS * WIDTH];
+        read_words(f, &mut bias, i16::from_le_bytes)?;
+        let mut out = vec![0; PLIES * WIDTH];
+        read_words(f, &mut out, i16::from_le_bytes)?;
+        let mut out_bias = vec![0; PLIES];
+        read_words(f, &mut out_bias, i32::from_le_bytes)?;
+        let mut mobility = vec![0; PLIES];
+        read_words(f, &mut mobility, i32::from_le_bytes)?;
         Ok(EndNet::assemble(table, bias, out, out_bias, mobility))
     }
 }
@@ -707,10 +626,11 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_network_loads_back() {
+    fn a_written_network_loads_back() {
         let net = random_net(9);
         let path = std::env::temp_dir().join(format!("endnet-{}.bin", std::process::id()));
-        net.save(&path).unwrap();
+        net.write_to(&mut std::fs::File::create(&path).unwrap())
+            .unwrap();
         let back = EndNet::load(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         walk(|b, ix, _| {

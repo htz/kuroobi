@@ -153,14 +153,6 @@ impl Filter {
         keep_above_ply: None,
     };
 
-    pub const TRAINING: Filter = Filter {
-        min_ply: 8,
-        max_ply: None,
-        max_score_diff: Some(12.0),
-        drop_random: true,
-        keep_above_ply: Some(50),
-    };
-
     pub fn take_flag(
         &mut self,
         flag: &str,
@@ -306,14 +298,6 @@ pub fn for_each_range(
     Ok(())
 }
 
-pub fn write_all(path: &Path, records: &[Record]) -> io::Result<()> {
-    let mut w = Writer::create(path)?;
-    for r in records {
-        w.push(r)?;
-    }
-    w.finish()
-}
-
 pub struct Writer {
     out: BufWriter<File>,
 }
@@ -431,7 +415,13 @@ mod tests {
 
     #[test]
     fn training_filter_keeps_what_it_should() {
-        let f = Filter::TRAINING;
+        let f = Filter {
+            min_ply: 8,
+            max_score_diff: Some(12.0),
+            drop_random: true,
+            keep_above_ply: Some(50),
+            ..Filter::NONE
+        };
         let mut r = sample();
         r.ply = 20;
         r.random = false;
@@ -476,6 +466,14 @@ mod tests {
         dir
     }
 
+    fn write(path: &Path, records: &[Record]) {
+        let mut w = Writer::create(path).unwrap();
+        for r in records {
+            w.push(r).unwrap();
+        }
+        w.finish().unwrap();
+    }
+
     #[test]
     fn file_round_trip_ignores_a_cut_record() {
         let dir = temp_dir("record");
@@ -484,7 +482,7 @@ mod tests {
             game_start: false,
             ..sample()
         };
-        write_all(&path, &[sample(), second]).unwrap();
+        write(&path, &[sample(), second]);
         let mut bytes = std::fs::read(&path).unwrap();
         bytes.extend([1, 2, 3]);
         std::fs::write(&path, bytes).unwrap();
@@ -509,7 +507,7 @@ mod tests {
                 ..sample()
             })
             .collect();
-        write_all(&path, &records).unwrap();
+        write(&path, &records);
         let ids = |start: usize, len: usize| {
             let mut v = Vec::new();
             for_each_range(&path, start, len, |r| {

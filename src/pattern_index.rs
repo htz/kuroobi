@@ -243,40 +243,8 @@ impl PatternIndexer {
         }
     }
 
-    #[inline]
-    pub fn mask_patterns(&self) -> &[u8] {
-        &self.mask_pattern[..self.n_masks]
-    }
-
     pub fn n_masks(&self) -> usize {
         self.n_masks
-    }
-
-    pub fn eval_sum_flat(
-        &self,
-        indices: &PatternIndices,
-        player: Color,
-        flat: &[f32],
-        mask_off: &[u32],
-    ) -> f32 {
-        let mut score = 0.0f32;
-        unsafe {
-            if player == Color::Black {
-                for m in 0..self.n_masks {
-                    let off = *mask_off.get_unchecked(m) as usize;
-                    score += *flat.get_unchecked(off + *indices.idx.get_unchecked(m) as usize);
-                }
-            } else {
-                for m in 0..self.n_masks {
-                    let pi = *self.mask_pattern.get_unchecked(m) as usize;
-                    let swap = self.swap_tables.get_unchecked(self.patterns[pi].size);
-                    let idx = *swap.get_unchecked(*indices.idx.get_unchecked(m) as usize);
-                    let off = *mask_off.get_unchecked(m) as usize;
-                    score += *flat.get_unchecked(off + idx as usize);
-                }
-            }
-        }
-        score
     }
 
     /// Each mask's row for the side to move: its `mask_off` plus its index as that side reads it.
@@ -309,17 +277,6 @@ impl PatternIndexer {
         f
     }
 
-    pub fn eval_sum_i8(&self, indices: &PatternIndices, flat: &[i8], mask_off: &[u32]) -> i32 {
-        let mut score = 0i32;
-        unsafe {
-            for m in 0..self.n_masks {
-                let off = *mask_off.get_unchecked(m) as usize;
-                score += *flat.get_unchecked(off + *indices.idx.get_unchecked(m) as usize) as i32;
-            }
-        }
-        score
-    }
-
     pub fn swapped_index(&self, m: usize, idx: usize) -> usize {
         let pi = self.mask_pattern[m] as usize;
         self.swap_tables[self.patterns[pi].size][idx] as usize
@@ -333,7 +290,7 @@ impl PatternIndexer {
             pattern_off.push(off);
             off += p.table_size() as u32;
         }
-        self.mask_patterns()
+        self.mask_pattern[..self.n_masks]
             .iter()
             .map(|&pi| pattern_off[pi as usize])
             .collect()

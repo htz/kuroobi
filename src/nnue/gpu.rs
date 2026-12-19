@@ -3328,7 +3328,7 @@ fn unpack_mv(w: u32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nnue::{AdamState, GradSink, Nnue};
+    use crate::nnue::{AdamState, GradSinkOf, MainDims, Nnue};
     use crate::trainer::{Example, SymPlan};
 
     /// A deterministic batch: positions from one played-out game, scored by a cheap function of the board so the target is fixed.
@@ -3363,7 +3363,7 @@ mod tests {
 
     /// One CPU minibatch, the way `nnue_train`'s `train_pass_minibatch` does it: gradients into sinks, then one `apply_adamw_batch`.
     fn cpu_step(nn: &mut Nnue, adam: &mut AdamState, exs: &[Example], lr: f32, wd: f32) {
-        let mut sink = GradSink::new(1);
+        let mut sink = GradSinkOf::<MainDims>::new(1);
         sink.clear();
         for ex in exs {
             let board = ex.board();
@@ -3390,10 +3390,7 @@ mod tests {
         let batch = chunks.iter().map(|c| c.len()).max().unwrap_or(1);
         let mut g = GpuTrainer::new(&b, batch, &ad_b, la, Factors::default());
         let mut lr_fn = || lr;
-        let plain = SymPlan {
-            seed: 0,
-            fixed: None,
-        };
+        let plain = SymPlan { seed: 0 };
         for c in chunks {
             cpu_step(&mut a, &mut ad_a, c, lr, wd);
             g.train_shard(&b, c, 1, &mut lr_fn, wd, plain);
@@ -3454,10 +3451,7 @@ mod tests {
         };
         let gpu = |nn: &mut Nnue, ad: &mut AdamState, chunks: &[&[Example]]| {
             let mut g = GpuTrainer::new(nn, 2048, ad, la, Factors::default());
-            let plain = SymPlan {
-                seed: 0,
-                fixed: None,
-            };
+            let plain = SymPlan { seed: 0 };
             for c in chunks {
                 g.train_shard(nn, c, 1, &mut || lr, wd, plain);
             }
@@ -3540,10 +3534,7 @@ mod tests {
         let ad = AdamState::new(&nn);
         let factors = Factors { heads: true };
         let mut g = GpuTrainer::new(&nn, 2048, &ad, (0, 0.0), factors);
-        let plain = SymPlan {
-            seed: 0,
-            fixed: None,
-        };
+        let plain = SymPlan { seed: 0 };
         let mut lr_fn = || 0.001f32;
         for _ in 0..3 {
             g.train_shard(&nn, &exs, 1, &mut lr_fn, 0.0, plain);
@@ -3571,10 +3562,7 @@ mod tests {
         let _gpu = gpu_lock();
         let exs = batch(4096);
         let factors = Factors { heads: true };
-        let plain = SymPlan {
-            seed: 0,
-            fixed: None,
-        };
+        let plain = SymPlan { seed: 0 };
         let mut lr_fn = || 0.001f32;
         let mut nn = Nnue::new(crate::nnue::test_patterns());
         nn.init_weights();
@@ -3622,17 +3610,7 @@ mod tests {
 
         let mut g = GpuTrainer::new(&b, exs.len(), &ad_b, (0, 0.0), Factors::default());
         let mut lr_fn = || lr;
-        g.train_shard(
-            &b,
-            &exs,
-            1,
-            &mut lr_fn,
-            wd,
-            SymPlan {
-                seed: 0,
-                fixed: None,
-            },
-        );
+        g.train_shard(&b, &exs, 1, &mut lr_fn, wd, SymPlan { seed: 0 });
         g.download(&mut b);
 
         let tol = lr * 0.05;

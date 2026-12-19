@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::bitboard;
 use crate::fan::{AbortChain, FanList, HasKids, Kids};
-use crate::nnue::{MpcSigma, MpcTable, Nnue};
+use crate::nnue::{MpcTable, Nnue};
 use crate::pattern_index::PatternIndices;
 use crate::solver::final_score_bb;
 use crate::stop::StopHandle;
@@ -270,9 +270,7 @@ impl Table {
 struct Shared {
     nn: Arc<Nnue>,
     table: Arc<Table>,
-    /// Without a measured table or sigma the model searches without ProbCut.
-    sigma: Option<MpcSigma>,
-    /// Supersedes `sigma` where the weights carry it.
+    /// Without a measured table the model searches without ProbCut.
     table_mpc: Option<MpcTable>,
     /// Set at the deadline or by `stop`: everything unwinds and the pass is dropped.
     timeout: AtomicBool,
@@ -284,7 +282,6 @@ struct Shared {
 impl Shared {
     fn new(nn: Arc<Nnue>, table: Arc<Table>, stop: Option<StopHandle>) -> Shared {
         Shared {
-            sigma: nn.mpc_sigma(),
             table_mpc: nn.mpc_table().cloned(),
             nn,
             table,
@@ -672,16 +669,9 @@ impl Worker<'_> {
         let probe = PROBE_DEPTH
             .get(depth as usize)
             .filter(|&&d| d >= 0 && !pv && self.margin != NO_PROBCUT);
-        let fit = probe.and_then(|&d1| match (&self.sh.table_mpc, self.sh.sigma) {
-            (Some(t), _) => {
-                let (mu, sigma) = t.value(empties as u32, depth as u32);
-                Some((d1, (mu, sigma * TABLE_SPREAD)))
-            }
-            (None, Some(s)) => Some((d1, (0.0, s.value(empties as u32, depth as u32, d1 as u32)))),
-            (None, None) => None,
-        });
-        if let Some((d1, (mu, sigma))) = fit {
-            let mu = mu.round() as i32;
+        if let (Some(&d1), Some(t)) = (probe, &self.sh.table_mpc) {
+            let (mu, sigma) = t.value(empties as u32, depth as u32);
+            let (mu, sigma) = (mu.round() as i32, sigma * TABLE_SPREAD);
             let s = ((sigma * self.margin as f32) / 2.0).round().max(1.0) as i32;
             let (lo, hi) = ((alpha - s - mu).max(MIN), (beta + s - mu).min(MAX));
             self.expect_all = all_node;

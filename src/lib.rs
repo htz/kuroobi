@@ -19,6 +19,7 @@
 #[macro_use]
 mod knob;
 
+mod aligned;
 pub mod bitboard;
 pub mod board;
 pub mod book;

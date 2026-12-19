@@ -6,13 +6,12 @@ use std::time::Instant;
 
 use kuroobi::nnue::STAGE_COUNT;
 use kuroobi::nnue::{AdamState, Dims, GradSinkOf, MainDims, NnueOf};
-#[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+#[cfg(not(feature = "nnue-web"))]
 use kuroobi::nnue::{EndDims, Nnue};
 use kuroobi::pattern::{self, Pattern};
 use kuroobi::record::{self, Filter, TeacherPolicy};
-use kuroobi::trainer::{
-    load_examples_filtered_into, load_examples_range_into, Example, SelectBy, SymPlan, ValError,
-};
+use kuroobi::trainer::{load_examples_range_into, Example, SelectBy, SymPlan, ValError};
+use train::{num, shuffle, value};
 
 const LOOKAHEAD_K: u32 = 6;
 
@@ -244,8 +243,6 @@ struct CkptHeader {
 }
 
 const CKPT_MAGIC: &[u8; 8] = b"BBRVCK03";
-/// Before the shared read-out's moments were kept.
-const CKPT_MAGIC_NO_FACTOR: &[u8; 8] = b"BBRVCK02";
 const CKPT_HEADER_LEN: usize = 512;
 
 fn write_checkpoint<D: Dims>(
@@ -307,7 +304,7 @@ fn read_checkpoint<D: Dims>(
     let mut r = std::io::BufReader::with_capacity(1 << 20, f);
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic)?;
-    if &magic != CKPT_MAGIC && &magic != CKPT_MAGIC_NO_FACTOR {
+    if &magic != CKPT_MAGIC {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "not a checkpoint",
@@ -339,7 +336,7 @@ fn read_checkpoint<D: Dims>(
     let mut bin = (&mut r).take(bin_len as u64);
     nn.read_from(&mut bin)?;
     std::io::copy(&mut bin, &mut std::io::sink())?;
-    adam.read_state(&mut r, &magic == CKPT_MAGIC)?;
+    adam.read_state(&mut r)?;
     Ok(h)
 }
 
@@ -425,25 +422,21 @@ fn parse_args() -> Result<Args, String> {
         endgame: false,
         init_from_nnue: None,
     };
-    let mut it = std::env::args().skip(1);
-    while let Some(flag) = it.next() {
-        if a.filter.take_flag(&flag, &mut it)? {
+    let args = &mut std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        if a.filter.take_flag(&flag, args)? {
             continue;
         }
-        let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
-        fn num<T: std::str::FromStr>(flag: &str, v: String) -> Result<T, String> {
-            v.parse().map_err(|_| format!("{flag} {v}: not a number"))
-        }
         match flag.as_str() {
-            "--epochs" => a.epochs = num(&flag, value()?)?,
-            "--lr" => a.lr = num(&flag, value()?)?,
-            "--decay" => a.decay = num(&flag, value()?)?,
+            "--epochs" => a.epochs = num(&flag, args)?,
+            "--lr" => a.lr = num(&flag, args)?,
+            "--decay" => a.decay = num(&flag, args)?,
             "--cosine" => a.cosine = true,
-            "--plateau" => a.plateau = num(&flag, value()?)?,
-            "--select-by" => a.select_by = value()?.parse()?,
+            "--plateau" => a.plateau = num(&flag, args)?,
+            "--select-by" => a.select_by = value(&flag, args)?.parse()?,
             "--val-by-stage" => a.val_by_stage_report = true,
             "--train-stages" => {
-                let v = value()?;
+                let v = value(&flag, args)?;
                 let r = v
                     .split_once('-')
                     .and_then(|(lo, hi)| Some((lo.parse().ok()?, hi.parse().ok()?)));
@@ -459,7 +452,7 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--select-stages" => {
-                let v = value()?;
+                let v = value(&flag, args)?;
                 let r = v
                     .split_once('-')
                     .and_then(|(lo, hi)| Some((lo.parse().ok()?, hi.parse().ok()?)));
@@ -471,39 +464,43 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--order" if cfg!(feature = "order-nnue") => a.order = true,
-            "--endgame" if cfg!(not(any(feature = "nnue-web", feature = "order-nnue"))) => {
-                a.endgame = true
-            }
-            "--init-from-nnue" => a.init_from_nnue = Some(PathBuf::from(value()?)),
-            "--plateau-factor" => a.plateau_factor = num(&flag, value()?)?,
-            "--plateau-min" => a.plateau_min = num(&flag, value()?)?,
-            "--wd" => a.wd = num(&flag, value()?)?,
-            "--minibatch" => a.minibatch = num(&flag, value()?)?,
+            "--endgame" if cfg!(not(feature = "nnue-web")) => a.endgame = true,
+            "--init-from-nnue" => a.init_from_nnue = Some(PathBuf::from(value(&flag, args)?)),
+            "--plateau-factor" => a.plateau_factor = num(&flag, args)?,
+            "--plateau-min" => a.plateau_min = num(&flag, args)?,
+            "--wd" => a.wd = num(&flag, args)?,
+            "--minibatch" => a.minibatch = num(&flag, args)?,
             "--adam" => a.adam = true,
             "--search-value-to-ply" => {
-                a.policy.search_value_to_ply = Some(num(&flag, value()?)?);
+                a.policy.search_value_to_ply = Some(num(&flag, args)?);
             }
             "--sym-train" => a.sym_train = true,
             "--lookahead" => a.lookahead = true,
             "--gpu" => a.gpu = true,
             "--factor-heads" => a.factor_heads = true,
-            "--threads" => a.threads = num(&flag, value()?)?,
-            "--limit" => a.limit = Some(num(&flag, value()?)?),
-            "--out" => a.out = PathBuf::from(value()?),
-            "--val" => a.val_files.push(PathBuf::from(value()?)),
-            "--max-examples" => a.max_examples = num(&flag, value()?)?,
+            "--threads" => a.threads = num(&flag, args)?,
+            "--limit" => a.limit = Some(num(&flag, args)?),
+            "--out" => a.out = PathBuf::from(value(&flag, args)?),
+            "--val" => a.val_files.push(PathBuf::from(value(&flag, args)?)),
+            "--max-examples" => a.max_examples = num(&flag, args)?,
             "--interleave" => a.interleave = true,
-            "--val-cap" => a.val_cap = Some(num(&flag, value()?)?),
-            "--init" => a.init = Some(PathBuf::from(value()?)),
-            "--init-from-web" => a.init_from_web = Some(PathBuf::from(value()?)),
-            "--checkpoint" => a.checkpoint = Some(PathBuf::from(value()?)),
-            "--resume" => a.resume = Some(PathBuf::from(value()?)),
-            "--start-epoch" => a.start_epoch = num(&flag, value()?)?,
-            "--keep-every" => a.keep_every = num(&flag, value()?)?,
-            "--keep-best" => a.keep_best = num(&flag, value()?)?,
+            "--val-cap" => a.val_cap = Some(num(&flag, args)?),
+            "--init" => a.init = Some(PathBuf::from(value(&flag, args)?)),
+            "--init-from-web" => a.init_from_web = Some(PathBuf::from(value(&flag, args)?)),
+            "--checkpoint" => a.checkpoint = Some(PathBuf::from(value(&flag, args)?)),
+            "--resume" => a.resume = Some(PathBuf::from(value(&flag, args)?)),
+            "--start-epoch" => a.start_epoch = num(&flag, args)?,
+            "--keep-every" => a.keep_every = num(&flag, args)?,
+            "--keep-best" => a.keep_best = num(&flag, args)?,
             other if other.starts_with('-') => return Err(format!("unknown option {other}")),
             file => a.data_files.push(PathBuf::from(file)),
         }
+    }
+    if a.init_from_nnue.is_some() && !a.endgame {
+        return Err("--init-from-nnue starts the endgame network; it needs --endgame".into());
+    }
+    if a.endgame && a.init_from_nnue.is_none() && a.init.is_none() && a.resume.is_none() {
+        return Err("--endgame starts from zeros, which never train; pass --init-from-nnue, --init or --resume".into());
     }
     Ok(a)
 }
@@ -521,7 +518,7 @@ fn main() -> ExitCode {
         #[cfg(feature = "order-nnue")]
         return run::<kuroobi::nnue::OrderDims>(args, pattern::KUROOBI_PATTERNS, None);
     }
-    #[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+    #[cfg(not(feature = "nnue-web"))]
     if args.endgame {
         return run_endgame(args);
     }
@@ -529,7 +526,7 @@ fn main() -> ExitCode {
 }
 
 /// The endgame network: the phase tables and output layer of `--init-from-nnue`, trained alone.
-#[cfg(not(any(feature = "nnue-web", feature = "order-nnue")))]
+#[cfg(not(feature = "nnue-web"))]
 fn run_endgame(args: Args) -> ExitCode {
     let mut nn = NnueOf::<EndDims>::new(pattern::KUROOBI_PATTERNS_UNTIED);
     if let Some(p) = &args.init_from_nnue {
@@ -624,7 +621,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
     // Val ignores --limit: it would keep only the earliest stages.
     let mut val = Vec::new();
     for f in &val_files {
-        if let Err(e) = load_examples_filtered_into(f, &mut val, None, &filter, &policy) {
+        if let Err(e) = load_examples_range_into(f, &mut val, 0, usize::MAX, &filter, &policy) {
             eprintln!("failed to load val {}: {e}", f.display());
             return ExitCode::FAILURE;
         }
@@ -686,7 +683,6 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
             }
         }
     }
-    nn.set_mpc_sigma(None);
     println!(
         "nnue: masks={} H={} features={}",
         patterns.iter().map(|p| p.masks.len()).sum::<usize>(),
@@ -876,10 +872,7 @@ fn run<D: Dims>(args: Args, patterns: &'static [Pattern], start: Option<NnueOf<D
                 let mut sq = 0.0f64;
                 let mut rows = 0usize;
                 {
-                    let sym = SymPlan {
-                        seed: sym_seed,
-                        fixed: None,
-                    };
+                    let sym = SymPlan { seed: sym_seed };
                     rows += examples.len();
                     let entry_t = virtual_done as f32 / epochs as f32;
                     let mut lr_fn = || {
@@ -1125,13 +1118,6 @@ fn xorshift(rng: &std::cell::Cell<u64>) -> u64 {
     let out = kuroobi::trainer::xorshift64star(&mut state);
     rng.set(state);
     out
-}
-
-fn shuffle<T>(v: &mut [T], rand: &dyn Fn() -> u64) {
-    for i in (1..v.len()).rev() {
-        let j = (rand() % (i as u64 + 1)) as usize;
-        v.swap(i, j);
-    }
 }
 
 struct EpochLine {
