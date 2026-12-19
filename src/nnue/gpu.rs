@@ -2417,7 +2417,7 @@ impl<D: Dims> GpuTrainer<D> {
                         let board = ex.board();
                         let stage = crate::nnue::stage(&board);
                         let ix = nn.indices(ex.black, ex.white);
-                        let f = nn.features_black(&ix);
+                        let f = nn.features_player(&ix, Color::Black);
                         o[..nm].copy_from_slice(&f[..nm]);
                         o[nm] = stage as u32;
                         o[nm + 1] = mob_unit(NnueOf::<D>::mob_index(&board)).to_bits();

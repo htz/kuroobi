@@ -1,12 +1,8 @@
 //! What the solver orders moves and seeds its windows with.
 
 #[cfg(feature = "nnue-order")]
-pub use crate::pattern_index::{PatternIndexer as OrderIndexer, PatternIndices as OrderIndices};
-#[cfg(feature = "nnue-order")]
 pub use nnue_order::OrderEval;
 
-#[cfg(not(feature = "nnue-order"))]
-pub use crate::endnet::{EndIndexer as OrderIndexer, EndIndices as OrderIndices};
 #[cfg(not(feature = "nnue-order"))]
 pub use end_order::OrderEval;
 
@@ -14,8 +10,9 @@ pub use end_order::OrderEval;
 mod end_order {
     use crate::board::Board;
     use crate::color::Color;
-    use crate::endnet::{EndIndexer, EndIndices, EndNet, DISC, MAX_EMPTIES};
+    use crate::endnet::{EndNet, DISC, MAX_EMPTIES};
     use crate::nnue::Nnue;
+    use crate::pattern_index::{PatternIndexer, PatternIndices};
     use std::sync::Arc;
 
     /// The endgame network, with the NNUE above the empties it reads.
@@ -41,30 +38,24 @@ mod end_order {
             }
         }
 
-        pub fn indexer(&self) -> &EndIndexer {
+        pub fn indexer(&self) -> &PatternIndexer {
             self.net.indexer()
         }
 
-        /// The value for the side to move; `wm` is its weighted mobility.
+        /// The value for the side to move.
         #[inline(always)]
         pub fn eval_order_bb(
             &self,
             player: u64,
             opponent: u64,
             color: Color,
-            indices: &EndIndices,
-            wm: i32,
+            indices: &PatternIndices,
         ) -> f32 {
-            let black = matches!(color, Color::Black);
             let empties = 64 - (player | opponent).count_ones() as u8;
             if (1..=MAX_EMPTIES).contains(&empties) {
-                return self.net.eval_raw(indices, black, empties, wm) as f32 * (1.0 / DISC);
+                return self.net.eval_raw(indices, color, empties) as f32 * (1.0 / DISC);
             }
-            let mut b = Board::new();
-            b.black = if black { player } else { opponent };
-            b.white = if black { opponent } else { player };
-            b.player = color;
-            b.empty_count = empties;
+            let b = Board::from_sides(player, opponent, color);
             self.nnue.as_ref().map_or(0.0, |nn| {
                 nn.eval_from_indices(&nn.indices(b.black, b.white), &b)
             })
@@ -131,14 +122,8 @@ mod nnue_order {
             opponent: u64,
             color: Color,
             indices: &PatternIndices,
-            _wm: i32,
         ) -> f32 {
-            let black = matches!(color, Color::Black);
-            let mut b = Board::new();
-            b.black = if black { player } else { opponent };
-            b.white = if black { opponent } else { player };
-            b.player = color;
-            b.empty_count = 64 - (player | opponent).count_ones() as u8;
+            let b = Board::from_sides(player, opponent, color);
             self.eval_indices(&b, indices)
         }
     }

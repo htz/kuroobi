@@ -80,6 +80,15 @@ impl Board {
         }
     }
 
+    /// From the discs of the side to move, `player`, and of the other.
+    #[inline]
+    pub(crate) fn from_sides(own: u64, other: u64, player: Color) -> Board {
+        match player {
+            Color::Black => Board::from_discs(own, other, player),
+            Color::White => Board::from_discs(other, own, player),
+        }
+    }
+
     pub fn from_string(s: &str) -> Result<Board, ParseError> {
         let mut b = Board {
             black: 0,

@@ -8,7 +8,8 @@ use crate::bitboard;
 use crate::board::Board;
 use crate::clock::Probe;
 use crate::color::Color;
-use crate::order::{OrderEval, OrderIndexer, OrderIndices};
+use crate::order::OrderEval;
+use crate::pattern_index::{PatternIndexer, PatternIndices};
 use crate::position::Position;
 use crate::prefetch::l1 as prefetch;
 use crate::stop::StopHandle;
@@ -115,8 +116,6 @@ const VALUE_INF: i32 = i32::MAX / 2;
 const ABORTED: i32 = i32::MIN + 1;
 const CORNER_MASK: u64 = 0x8100_0000_0000_0081;
 
-pub static CLEAR_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 knob!(fn chaos_every() -> u64 = "SOLVER_CHAOS" or 0);
 static ABORT_FIRED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static TASK_ABORTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -169,21 +168,6 @@ fn narrow(alpha: &mut i32, beta: &mut i32, narrowed: &mut bool, lo: i32, hi: i32
         }
     }
     None
-}
-
-#[inline]
-fn board_of(player: u64, opponent: u64, to_move: Color) -> Board {
-    let (black, white) = if to_move == Color::Black {
-        (player, opponent)
-    } else {
-        (opponent, player)
-    };
-    Board {
-        black,
-        white,
-        player: to_move,
-        empty_count: bitboard::empty_bb(player, opponent).count_ones() as u8,
-    }
 }
 
 const STABILITY_THRESHOLD: [i32; 64] = [
@@ -1014,14 +998,6 @@ impl HashTable {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EndSolverMode {
-    WinLossDraw,
-    WinDraw,
-    DrawLoss,
-    Perfect,
-}
-
 #[derive(Debug, Clone)]
 pub struct EndSolverResult {
     pub best_move: Option<Position>,
@@ -1132,9 +1108,6 @@ pub struct Solver {
     /// The warm-up rung a cut solve finished, which beats the midgame backup as its move.
     pub warm_rung: Option<(i32, Option<Position>)>,
     only_rung: Option<f32>,
-    center: Option<i32>,
-    center_width: Option<i32>,
-    exact_from: Option<i32>,
 }
 
 struct Worker<'a> {
@@ -1143,7 +1116,7 @@ struct Worker<'a> {
     l56: Vec<L4Entry>,
     l78: Vec<L4Entry>,
     nw: Vec<L4Entry>,
-    order_ix: OrderIndices,
+    order_ix: PatternIndices,
     tt: &'a HashTable,
     abort: &'a AbortFlag<'a>,
     budget: &'a ThreadBudget,
@@ -1177,7 +1150,7 @@ impl<'a> Worker<'a> {
             best: None,
             warm_score: None,
             selective: None,
-            order_ix: OrderIndices::ZERO,
+            order_ix: PatternIndices::ZERO,
             nnue: None,
             l56: sc.l56,
             l78: sc.l78,
@@ -1242,9 +1215,6 @@ impl Solver {
             stop: None,
             warm_rung: None,
             only_rung: None,
-            center: None,
-            center_width: None,
-            exact_from: None,
         }
     }
 
@@ -1293,67 +1263,20 @@ impl Solver {
         self.threads = threads.max(1);
     }
 
-    pub fn solve(&mut self, mode: EndSolverMode, board: &Board) -> EndSolverResult {
-        self.solve_with_eval(mode, board, None)
+    pub fn solve(&mut self, board: &Board) -> EndSolverResult {
+        self.solve_with_eval(board, None)
     }
 
     /// The value of one selective rung alone (`t` as in `SELECTIVE_LADDER`), not an exact solve.
     pub fn solve_selective(&mut self, board: &Board, t: f32, ev: &OrderEval) -> EndSolverResult {
         self.only_rung = Some(t);
-        let r = self.solve_with_eval(EndSolverMode::Perfect, board, Some(ev));
+        let r = self.solve_with_eval(board, Some(ev));
         self.only_rung = None;
         r
     }
 
-    /// `solve_selective` with its first window centred on `center` instead of the evaluator's guess.
-    pub fn solve_selective_around(
-        &mut self,
-        board: &Board,
-        t: f32,
-        ev: &OrderEval,
-        center: i32,
-    ) -> EndSolverResult {
-        self.center = Some(center);
-        let r = self.solve_selective(board, t, ev);
-        self.center = None;
-        r
-    }
-
-    /// `solve_selective_around` with a first window of `width` either side instead of `VALUED_ASPIRATION_WIDTH`.
-    pub fn solve_selective_around_width(
-        &mut self,
-        board: &Board,
-        t: f32,
-        ev: &OrderEval,
-        center: i32,
-        width: i32,
-    ) -> EndSolverResult {
-        self.center_width = Some(width);
-        let r = self.solve_selective_around(board, t, ev, center);
-        self.center_width = None;
-        r
-    }
-
-    /// An exact solve that skips the selective warm-up, starting its window at `from`.
-    pub fn solve_exact_from(
-        &mut self,
-        board: &Board,
-        ev: &OrderEval,
-        from: i32,
-    ) -> EndSolverResult {
-        self.exact_from = Some(from);
-        let r = self.solve_with_eval(EndSolverMode::Perfect, board, Some(ev));
-        self.exact_from = None;
-        r
-    }
-
     /// With an evaluator, solves from `SELECTIVE_PASS_MIN_EMPTIES` up start from a selective warm-up.
-    pub fn solve_with_eval(
-        &mut self,
-        mode: EndSolverMode,
-        board: &Board,
-        ev: Option<&OrderEval>,
-    ) -> EndSolverResult {
+    pub fn solve_with_eval(&mut self, board: &Board, ev: Option<&OrderEval>) -> EndSolverResult {
         self.warm_rung = None;
         if !board.check_all() {
             // The side to move passes; the game goes on unless the opponent cannot move either.
@@ -1366,12 +1289,9 @@ impl Solver {
                     nodes: 0,
                 };
             }
-            let mirrored = match mode {
-                EndSolverMode::WinDraw => EndSolverMode::DrawLoss,
-                EndSolverMode::DrawLoss => EndSolverMode::WinDraw,
-                m => m,
-            };
-            let r = self.solve_with_eval(mirrored, &passed, ev);
+            let r = self.solve_with_eval(&passed, ev);
+            // The rung is the opponent's: its move and its value.
+            self.warm_rung = None;
             return EndSolverResult {
                 best_move: None,
                 value: -r.value,
@@ -1379,7 +1299,6 @@ impl Solver {
             };
         }
 
-        let t_clear = crate::time::Instant::now();
         let budget_arc = self.ensure_budget(self.threads - 1);
         let mut root = self.scratch.take().unwrap_or_else(Scratch::new);
         if std::mem::take(&mut self.wipe) {
@@ -1390,10 +1309,6 @@ impl Solver {
             self.hash_table.clear(self.threads);
         }
         self.hash_table.written = true;
-        CLEAR_NS.fetch_add(
-            t_clear.elapsed().as_nanos() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
 
         let budget: &ThreadBudget = &budget_arc;
         let tt = &self.hash_table;
@@ -1405,19 +1320,15 @@ impl Solver {
             w.nnue = self.nnue.clone();
             let mut b = *board;
             if let (Some(t), Some(e)) = (self.only_rung, ev) {
-                let guess = self.center.unwrap_or_else(|| w.estimate_score(board, e));
+                let guess = w.estimate_score(board, e);
                 w.selective = Some(Selectivity::valued(t, board));
-                let width = self.center_width.unwrap_or(VALUED_ASPIRATION_WIDTH);
-                let s = w.aspiration_width(&mut b, guess, width, ev);
+                let s = w.aspiration_width(&mut b, guess, VALUED_ASPIRATION_WIDTH, ev);
                 w.selective = None;
                 w.tt.demote_to_seeds();
                 break 'run (s, w.nodes, w.best, w.into_scratch(), None);
             }
             let mut warm = None;
-            if let Some(g) = self.exact_from {
-                w.warm_score = Some(g - (g & 1));
-            } else if let Some(e) = ev.filter(|_| board.empty_count() >= SELECTIVE_PASS_MIN_EMPTIES)
-            {
+            if let Some(e) = ev.filter(|_| board.empty_count() >= SELECTIVE_PASS_MIN_EMPTIES) {
                 let mut guess = w.estimate_score(board, e);
                 for t in SELECTIVE_LADDER {
                     w.selective = Some(Selectivity::warm(t, board));
@@ -1434,12 +1345,7 @@ impl Solver {
                 w.tt.demote_to_seeds();
             }
 
-            let v = match mode {
-                EndSolverMode::WinLossDraw => w.pvs_root(&mut b, -1, 1, ev),
-                EndSolverMode::WinDraw => w.pvs_root(&mut b, 0, 1, ev),
-                EndSolverMode::DrawLoss => w.pvs_root(&mut b, -1, 0, ev),
-                EndSolverMode::Perfect => w.perfect(&mut b, ev),
-            };
+            let v = w.perfect(&mut b, ev);
             (v, w.nodes, w.best, w.into_scratch(), warm)
         };
         self.scratch = Some(root_back);
@@ -1459,8 +1365,8 @@ impl Worker<'_> {
         board: &Board,
         hash: u64,
         ev: &OrderEval,
-        ix: &OrderIndexer,
-        indices: &mut OrderIndices,
+        ix: &PatternIndexer,
+        indices: &mut PatternIndices,
         depth: u8,
         alpha: f32,
         beta: f32,
@@ -1894,7 +1800,7 @@ impl Worker<'_> {
 
         if let (Some(sel), Some(e)) = (self.selective, ev) {
             if board.empty_count() >= SELECTIVE_MIN_EMPTIES && upper - lower <= 1 {
-                if let Some(v) = self.selective_cut(board, hash, e, sel, lower, upper, cut_node) {
+                if let Some(v) = self.selective_cut(board, e, sel, lower, upper, cut_node) {
                     return v;
                 }
             }
@@ -2152,7 +2058,6 @@ impl Worker<'_> {
                     beta,
                     false,
                     parity,
-                    ev,
                     NO_LEGAL_HINT,
                 )
             } else {
@@ -2209,7 +2114,7 @@ impl Worker<'_> {
     ) {
         if use_tt {
             self.tt.update(
-                &board_of(player, opponent, to_move),
+                &Board::from_sides(player, opponent, to_move),
                 hash,
                 orig_alpha,
                 beta,
@@ -2242,7 +2147,6 @@ impl Worker<'_> {
         alpha: i32,
         beta: i32,
         parity: u8,
-        ev: Option<&OrderEval>,
     ) -> i32 {
         let (cbp, cbo) = (opponent ^ m.flipped, player | m.flipped | m.pos.to_bit());
         let cp = parity ^ quadrant_id(m.pos.index());
@@ -2259,7 +2163,6 @@ impl Worker<'_> {
                 -alpha,
                 false,
                 cp,
-                ev,
                 m.legal,
             )
         } else {
@@ -2526,10 +2429,10 @@ impl Worker<'_> {
         beta: i32,
         passed: bool,
         parity: u8,
-        ev: Option<&OrderEval>,
         legal: u64,
     ) -> i32 {
         debug_assert!(alpha < beta, "alpha_beta_ordered needs a non-empty window");
+        debug_assert!(n_empties < PVS_LIMIT);
         let mut alpha = alpha;
         let mut beta = beta;
 
@@ -2550,7 +2453,8 @@ impl Worker<'_> {
 
         let mut l78_best: Option<Position> = None;
         let entry = if use_tt {
-            self.tt.get(&board_of(player, opponent, to_move), hash)
+            self.tt
+                .get(&Board::from_sides(player, opponent, to_move), hash)
         } else {
             None
         };
@@ -2594,7 +2498,6 @@ impl Worker<'_> {
                 -alpha,
                 true,
                 parity,
-                ev,
                 NO_LEGAL_HINT,
             );
             self.ordered_store(
@@ -2605,9 +2508,7 @@ impl Worker<'_> {
 
         if moves.len() == 1 {
             let m = moves.at(0);
-            return self.child_value(
-                player, opponent, n_empties, to_move, m, alpha, beta, parity, ev,
-            );
+            return self.child_value(player, opponent, n_empties, to_move, m, alpha, beta, parity);
         }
 
         let tt_best = entry.and_then(|e| e.best()).or(l78_best);
@@ -2618,9 +2519,8 @@ impl Worker<'_> {
                 moves.swap(0, idx);
                 scored_from = 1;
                 let m = moves.at(0);
-                let val = self.child_value(
-                    player, opponent, n_empties, to_move, m, alpha, beta, parity, ev,
-                );
+                let val =
+                    self.child_value(player, opponent, n_empties, to_move, m, alpha, beta, parity);
                 if val >= beta {
                     alpha = val;
                     best = Some(m.pos);
@@ -2633,25 +2533,13 @@ impl Worker<'_> {
             }
         }
 
-        if n_empties >= EVAL_ORDER_EMPTIES {
-            let scratch = board_of(player, opponent, to_move);
-            self.score_moves(
-                &scratch,
-                moves.tail_mut(scored_from),
-                None,
-                ev,
-                i32::MIN / 2,
-            );
-        } else {
-            self.nodes += score_moves_static(player, opponent, moves.tail_mut(scored_from), None);
-        }
+        self.nodes += score_moves_static(player, opponent, moves.tail_mut(scored_from), None);
 
         for i in scored_from..moves.len() {
             Self::select_next(&mut moves, i);
             let m = moves.at(i);
-            let val = self.child_value(
-                player, opponent, n_empties, to_move, m, alpha, beta, parity, ev,
-            );
+            let val =
+                self.child_value(player, opponent, n_empties, to_move, m, alpha, beta, parity);
             if val >= beta {
                 alpha = val;
                 best = Some(m.pos);
@@ -3307,7 +3195,6 @@ impl Worker<'_> {
     fn selective_cut(
         &mut self,
         board: &Board,
-        hash: u64,
         ev: &OrderEval,
         sel: Selectivity,
         lower: i32,
@@ -3318,8 +3205,8 @@ impl Worker<'_> {
         if sel.one_sided {
             return self.one_sided_cut(board, ev, sel, lower, upper, cut_node);
         }
-        let _ = (cut_node, sel.one_sided);
-        self.two_sided_cut(board, hash, ev, sel, lower, upper)
+        let _ = (ev, cut_node, sel.one_sided);
+        self.two_sided_cut(board, sel, lower, upper)
     }
 
     /// The node is taken to fail high when a two-ply value clears the window by the model's margin.
@@ -3371,8 +3258,6 @@ impl Worker<'_> {
     fn two_sided_cut(
         &mut self,
         board: &Board,
-        hash: u64,
-        ev: &OrderEval,
         sel: Selectivity,
         lower: i32,
         upper: i32,
@@ -3383,38 +3268,19 @@ impl Worker<'_> {
         let gate = (error - SELECTIVE_GATE_OFFSET).max(1.0);
         let (hi, lo) = (upper as f32 + error, lower as f32 - error);
 
-        if let Some(nnue) = &self.nnue {
-            let d0 = nnue.eval(board);
-            let (cut, nodes) = if hi < 64.0 && d0 >= upper as f32 + gate {
-                let (high, nodes) = nnue.reaches(board, pd as i32, hi.ceil() as i32);
-                (high.then_some(upper), nodes)
-            } else if lo > -64.0 && d0 <= lower as f32 - gate {
-                let (high, nodes) = nnue.reaches(board, pd as i32, lo.floor() as i32 + 1);
-                ((!high).then_some(lower), nodes)
-            } else {
-                (None, 0)
-            };
-            self.nodes += nodes;
-            return cut;
-        }
-
-        let ix = ev.indexer();
-        let mut indices = ix.init(board.black, board.white);
-        let (inf, neg_inf) = (f32::INFINITY, f32::NEG_INFINITY);
-        let d0 = self.seed_search(board, hash, ev, ix, &mut indices, 0, neg_inf, inf);
-        if hi < 64.0 && d0 >= upper as f32 + gate {
-            let v = self.seed_search(board, hash, ev, ix, &mut indices, pd, hi - 1.0, hi);
-            if v >= hi {
-                return Some(upper);
-            }
-        }
-        if lo > -64.0 && d0 <= lower as f32 - gate {
-            let v = self.seed_search(board, hash, ev, ix, &mut indices, pd, lo, lo + 1.0);
-            if v <= lo {
-                return Some(lower);
-            }
-        }
-        None
+        let nnue = self.nnue.as_ref()?;
+        let d0 = nnue.eval(board);
+        let (cut, nodes) = if hi < 64.0 && d0 >= upper as f32 + gate {
+            let (high, nodes) = nnue.reaches(board, pd as i32, hi.ceil() as i32);
+            (high.then_some(upper), nodes)
+        } else if lo > -64.0 && d0 <= lower as f32 - gate {
+            let (high, nodes) = nnue.reaches(board, pd as i32, lo.floor() as i32 + 1);
+            ((!high).then_some(lower), nodes)
+        } else {
+            (None, 0)
+        };
+        self.nodes += nodes;
+        cut
     }
 
     fn gen_moves(&self, board: &Board, out: &mut MoveBuf) {
@@ -3532,8 +3398,7 @@ impl Worker<'_> {
                 scored += 1;
                 let cp = opponent ^ flipped;
                 let co = player | flipped | pos.to_bit();
-                let wm = (sm.legal.count_ones() + (sm.legal & CORNER_MASK).count_ones()) as i32;
-                e.eval_order_bb(cp, co, mover.opponent(), &indices, wm)
+                e.eval_order_bb(cp, co, mover.opponent(), &indices)
             };
             indices = saved;
             sm.value += (v * 8.0) as i32;
@@ -3663,8 +3528,8 @@ const SHALLOW_TIERS: [u64; 13] = {
 fn shallow_search(
     board: &Board,
     ev: &OrderEval,
-    ix: &OrderIndexer,
-    indices: &mut OrderIndices,
+    ix: &PatternIndexer,
+    indices: &mut PatternIndices,
     depth: u8,
     alpha: f32,
     beta: f32,
@@ -3673,9 +3538,8 @@ fn shallow_search(
     *nodes += 1;
     if depth == 0 {
         let (p, o) = (board.player_bb(), board.opponent_bb());
-        let (wm, _) = weighted_mobility(p, o);
-        let v = ev.eval_order_bb(p, o, board.player(), indices, wm);
-        return v + wm as f32 * LEAF_MOBILITY_WEIGHT;
+        let v = ev.eval_order_bb(p, o, board.player(), indices);
+        return v + weighted_mobility(p, o).0 as f32 * LEAF_MOBILITY_WEIGHT;
     }
     let moves = board.movable();
     if moves == 0 {
@@ -3717,9 +3581,9 @@ fn shallow_search(
 }
 
 /// The evaluator's value of a board for its side to move.
-fn board_value(ev: &OrderEval, board: &Board, indices: &OrderIndices) -> f32 {
+fn board_value(ev: &OrderEval, board: &Board, indices: &PatternIndices) -> f32 {
     let (p, o) = (board.player_bb(), board.opponent_bb());
-    ev.eval_order_bb(p, o, board.player(), indices, weighted_mobility(p, o).0)
+    ev.eval_order_bb(p, o, board.player(), indices)
 }
 
 #[inline]
@@ -3753,9 +3617,9 @@ fn score_moves_static(
             i32::MIN
         } else {
             scored += 1;
-            let (v, legal) = move_ordering_value(sm.pos, cp, co, parity);
+            let (wm, legal) = weighted_mobility(cp, co);
             sm.legal = legal;
-            v
+            child_order_value(sm.pos.index(), co, wm, parity)
         };
     }
     if let Some(best) = tt_best {
@@ -3769,27 +3633,17 @@ fn score_moves_static(
     scored
 }
 
-/// `move_ordering_value` for a child whose mover has `wm` weighted mobility, off by a constant.
+/// The order of a move to `sq`, least first; `wm` is the weighted mobility it leaves the opponent.
 #[inline(always)]
 fn child_order_value(sq: u8, co: u64, wm: i32, parity: u8) -> i32 {
-    wm * (1 << 15)
-        - SQUARE_VALUE[(sq & 63) as usize] as i32
-        - corner_stability_bb(co) * (1 << 11)
-        - (parity & quadrant_id(sq) != 0) as i32 * (1 << 8)
-}
-
-fn move_ordering_value(pos: Position, cp: u64, co: u64, parity: u8) -> (i32, u64) {
     const W_MOBILITY: i32 = 1 << 15;
     const W_CORNER_STABILITY: i32 = 1 << 11;
     /// A move into a region with an odd number of empties; 1 << 14 and up lose nodes.
     const W_ODD_REGION: i32 = 1 << 8;
-
-    let mut score = SQUARE_VALUE[(pos.index() & 63) as usize] as i32;
-    score += corner_stability_bb(co) * W_CORNER_STABILITY;
-    score += (parity & quadrant_id(pos.index()) != 0) as i32 * W_ODD_REGION;
-    let (wm, legal) = weighted_mobility(cp, co);
-    score += (36 - wm) * W_MOBILITY;
-    (-score, legal)
+    wm * W_MOBILITY
+        - SQUARE_VALUE[(sq & 63) as usize] as i32
+        - corner_stability_bb(co) * W_CORNER_STABILITY
+        - (parity & quadrant_id(sq) != 0) as i32 * W_ODD_REGION
 }
 
 const SQUARE_VALUE: [u8; 64] = [
@@ -3889,7 +3743,7 @@ mod tests {
             if b.movable() < 2 || b.empty_count() > stop {
                 continue;
             }
-            let r = solver.solve_with_eval(EndSolverMode::Perfect, &b, None);
+            let r = solver.solve_with_eval(&b, None);
             let mut after = b;
             after.make_move(r.best_move.unwrap()).unwrap();
             let sign = if after.movable() == 0 {
@@ -3902,7 +3756,7 @@ mod tests {
                 continue;
             }
             check.clear_tables();
-            let reply = check.solve_with_eval(EndSolverMode::Perfect, &after, None);
+            let reply = check.solve_with_eval(&after, None);
             if sign * reply.value != r.value {
                 wrong.push((b.to_string(), r.best_move, r.value, sign * reply.value));
             }
@@ -3939,11 +3793,7 @@ mod tests {
             }
             // sigma is at least 1, so a margin of t discs outruns any score.
             let r = sel.solve_selective(&b, 130.0, &ev);
-            assert_eq!(
-                r.value,
-                exact.solve(EndSolverMode::Perfect, &b).value,
-                "{b}"
-            );
+            assert_eq!(r.value, exact.solve(&b).value, "{b}");
             assert!(b.movable() & r.best_move.unwrap().to_bit() != 0, "{b}");
             checked += 1;
         }
@@ -4129,8 +3979,7 @@ mod tests {
             solver.set_stop(Some(stop.clone()));
             for empties in 15..=20 {
                 let b = position_with_empties(empties);
-                let solve =
-                    |s: &mut Solver| s.solve_with_eval(EndSolverMode::Perfect, &b, Some(&ev));
+                let solve = |s: &mut Solver| s.solve_with_eval(&b, Some(&ev));
                 let want = solve(&mut Solver::new(16)).value;
                 for micros in [100, 1_000, 5_000, 20_000] {
                     std::thread::scope(|scope| {
@@ -4160,7 +4009,7 @@ mod tests {
             }
             let expected = negamax(&board, false);
             let mut solver = Solver::new(14);
-            let result = solver.solve(EndSolverMode::Perfect, &board);
+            let result = solver.solve(&board);
             assert_eq!(
                 result.value,
                 expected,
@@ -4171,23 +4020,10 @@ mod tests {
     }
 
     #[test]
-    fn test_solver_wld_sign_matches_perfect() {
-        let board = position_with_empties(10);
-        let mut solver = Solver::new(14);
-        let perfect = solver.solve(EndSolverMode::Perfect, &board);
-        let wld = solver.solve(EndSolverMode::WinLossDraw, &board);
-        assert_eq!(
-            wld.value.signum(),
-            perfect.value.signum(),
-            "WLD sign must match the exact result"
-        );
-    }
-
-    #[test]
     fn test_solver_best_move_is_legal() {
         let board = position_with_empties(12);
         let mut solver = Solver::new(14);
-        let result = solver.solve(EndSolverMode::Perfect, &board);
+        let result = solver.solve(&board);
         let best = result.best_move.expect("a legal move exists");
         assert!(
             board.movable() & best.to_bit() != 0,
@@ -4200,10 +4036,7 @@ mod tests {
     fn the_table_keeps_a_legal_reply_to_the_best_move() {
         let board = position_with_empties(16);
         let mut solver = Solver::new(16);
-        let best = solver
-            .solve(EndSolverMode::Perfect, &board)
-            .best_move
-            .unwrap();
+        let best = solver.solve(&board).best_move.unwrap();
         let mut child = board;
         child.make_move_bits(best);
         let reply = solver.table_move(&child).expect("the reply was stored");
@@ -4218,7 +4051,7 @@ mod tests {
         b.empty_count = 62;
         b.player = Color::White; // White has no move
         let mut solver = Solver::new(10);
-        let result = solver.solve(EndSolverMode::Perfect, &b);
+        let result = solver.solve(&b);
         assert_eq!(result.best_move, None, "pass position returns no move");
     }
 
@@ -4228,7 +4061,7 @@ mod tests {
         if board.empty_count() == 1 && !board.is_game_over() {
             let expected = negamax(&board, false);
             let mut solver = Solver::new(10);
-            let result = solver.solve(EndSolverMode::Perfect, &board);
+            let result = solver.solve(&board);
             assert_eq!(result.value, expected, "last1 exact score");
         }
     }

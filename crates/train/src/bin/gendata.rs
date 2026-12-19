@@ -16,7 +16,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use kuroobi::engine::{Engine, EngineAssets, EngineConfig};
+use kuroobi::engine::{Engine, EngineAssets, EngineConfig, SELECTIVE_T};
 use kuroobi::record::{Record, ScoreKind, SIZE as RECORD};
 use kuroobi::{Board, Color, Position};
 use train::{num, shuffle, value};
@@ -55,7 +55,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         depth: 16,
         mpc: true,
         solve_empties: 20,
-        selective: SELECTIVE_T.to_vec(),
+        selective: (21..).zip(SELECTIVE_T).collect(),
         hash_mid: 22,
         hash_end: 22,
         endgame: EngineConfig::default().endgame,
@@ -128,11 +128,6 @@ fn parse_selective(v: &str) -> Result<Vec<(u32, f32)>, String> {
         })
         .collect()
 }
-
-/// Per empties, the most accurate t no slower than the depth-16 midgame search: on 40 self-play
-/// positions each, mean error against exact solves 1.31 -> 0.69 discs at 238 against 259 ms
-/// over 21-24 empties; at 25 the t no slower erred as much (1.40 vs 1.45), at 26 every t was slower.
-const SELECTIVE_T: [(u32, f32); 4] = [(21, 1.1), (22, 0.8), (23, 0.6), (24, 0.4)];
 
 fn selective_t(a: &Args, empties: u32) -> Option<f32> {
     if empties <= u32::from(a.solve_empties) {
@@ -415,6 +410,8 @@ fn config(a: &Args) -> EngineConfig {
         solve_empties: a.solve_empties,
         threads: a.threads,
         mpc: a.mpc,
+        // `--selective` alone says which empties are solved selectively.
+        selective: false,
         midgame_hash_bits: a.hash_mid,
         solver_hash_bits: a.hash_end,
         endgame: a.endgame.clone(),

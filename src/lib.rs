@@ -54,4 +54,4 @@ pub use color::Color;
 pub use game::Reversi;
 pub use nnue::STAGE_COUNT;
 pub use position::Position;
-pub use solver::{EndSolverMode, Solver};
+pub use solver::Solver;

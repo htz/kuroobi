@@ -1,12 +1,12 @@
 //! The endgame network: what the solver orders moves and screens cuts with at 30 empties and fewer.
 //!
 //! One table row of `WIDTH` per pattern index, in one of three ten-ply buckets, summed, clamped and squared, and read
-//! out by one set of weights per ply, plus a per-ply weight on the mover's weighted mobility.
+//! out by one set of weights per ply.
 
 use crate::aligned::Aligned;
 use crate::color::Color;
 use crate::pattern::KUROOBI_PATTERNS_UNTIED;
-use crate::position::Position;
+use crate::pattern_index::{PatternIndexer, PatternIndices, MAX_MASKS};
 use crate::weights_file::{bad, read_array, read_words, write_words};
 use std::io::Write;
 use std::path::Path;
@@ -17,9 +17,8 @@ pub const MAX_EMPTIES: u8 = 30;
 pub const PLIES: usize = MAX_EMPTIES as usize;
 pub const BUCKETS: usize = 3;
 const BUCKET_PLIES: usize = PLIES / BUCKETS;
-pub const MASKS: usize = 32;
-/// Every pattern has one mask, and the two halves of the lanes read the board from Black's side and White's.
-const LANES: usize = 2 * MASKS;
+/// Every pattern has one mask.
+const MASKS: usize = MAX_MASKS;
 /// An accumulator of this much is an activation of one.
 pub const ONE: f32 = 255.0;
 /// The read-out's fixed point: `ONE` times `ONE` activations sum in 1/4 units, and weights carry `OUT_SCALE`.
@@ -28,179 +27,8 @@ const SUM_SHIFT: u32 = 11;
 /// A value is in 1/256 disc.
 pub const DISC: f32 = 256.0;
 const MAGIC: &[u8; 8] = b"KUROEND1";
-
-/// The pattern indices of a position, from Black's side in the first half and White's in the second.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct EndIndices {
-    idx: [u16; LANES],
-}
-
-impl EndIndices {
-    pub const ZERO: EndIndices = EndIndices { idx: [0; LANES] };
-}
-
-/// Keeps [`EndIndices`] up to date as moves are played.
-pub struct EndIndexer {
-    /// A square's digit weight in each lane, 0 where the lane's pattern does not hold it.
-    weight: Vec<[u16; LANES]>,
-}
-
-impl Default for EndIndexer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl EndIndexer {
-    pub fn new() -> EndIndexer {
-        let mut weight = vec![[0u16; LANES]; 64];
-        for (lane, mask) in KUROOBI_PATTERNS_UNTIED
-            .iter()
-            .flat_map(|p| p.masks)
-            .enumerate()
-        {
-            for (j, &sq) in mask.iter().rev().enumerate() {
-                weight[sq as usize][lane] = 3u16.pow(j as u32);
-                weight[sq as usize][lane + MASKS] = 3u16.pow(j as u32);
-            }
-        }
-        EndIndexer { weight }
-    }
-
-    pub fn init(&self, black: u64, white: u64) -> EndIndices {
-        let mut ix = EndIndices::ZERO;
-        for (sq, weight) in self.weight.iter().enumerate() {
-            let (b, w) = match ((black >> sq) & 1, (white >> sq) & 1) {
-                (1, _) => (0, 1),
-                (_, 1) => (1, 0),
-                _ => (2, 2),
-            };
-            for (lane, (i, w3)) in ix.idx.iter_mut().zip(weight).enumerate() {
-                *i += w3 * if lane < MASKS { b } else { w };
-            }
-        }
-        ix
-    }
-
-    #[inline]
-    pub fn apply(&self, ix: &mut EndIndices, pos: Position, flipped: u64, mover: Color) {
-        // A digit is 0 for the reader's own disc, 1 for the other's and 2 for an empty square.
-        let black = mover.index() as u16;
-        let place = [black.wrapping_sub(2), (1 - black).wrapping_sub(2)];
-        let flip = [(2 * black).wrapping_sub(1), 1u16.wrapping_sub(2 * black)];
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            self.apply_neon(ix, pos.index(), flipped, place, flip)
-        }
-        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-        unsafe {
-            self.apply_avx2(ix, pos.index(), flipped, place, flip)
-        }
-        #[cfg(not(any(
-            target_arch = "aarch64",
-            all(target_arch = "x86_64", target_feature = "avx2")
-        )))]
-        self.apply_scalar(ix, pos.index(), flipped, place, flip)
-    }
-
-    #[cfg(any(
-        test,
-        not(any(
-            target_arch = "aarch64",
-            all(target_arch = "x86_64", target_feature = "avx2")
-        ))
-    ))]
-    fn apply_scalar(
-        &self,
-        ix: &mut EndIndices,
-        pos: u8,
-        flipped: u64,
-        place: [u16; 2],
-        flip: [u16; 2],
-    ) {
-        let mut add = |sq: usize, diff: [u16; 2]| {
-            for lane in 0..LANES {
-                let d = diff[lane / MASKS];
-                ix.idx[lane] = ix.idx[lane].wrapping_add(self.weight[sq][lane].wrapping_mul(d));
-            }
-        };
-        add(pos as usize, place);
-        let mut f = flipped;
-        while f != 0 {
-            add(f.trailing_zeros() as usize, flip);
-            f &= f - 1;
-        }
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    #[inline(always)]
-    unsafe fn apply_neon(
-        &self,
-        ix: &mut EndIndices,
-        pos: u8,
-        flipped: u64,
-        place: [u16; 2],
-        flip: [u16; 2],
-    ) {
-        use core::arch::aarch64::*;
-        const V: usize = LANES / 8;
-        let dst = ix.idx.as_mut_ptr();
-        let mut acc = [vdupq_n_u16(0); V];
-        for (i, a) in acc.iter_mut().enumerate() {
-            *a = vld1q_u16(dst.add(8 * i));
-        }
-        let add = |acc: &mut [uint16x8_t; V], sq: usize, diff: [u16; 2]| {
-            let row = self.weight.get_unchecked(sq).as_ptr();
-            for (i, a) in acc.iter_mut().enumerate() {
-                *a = vmlaq_n_u16(*a, vld1q_u16(row.add(8 * i)), diff[i / (V / 2)]);
-            }
-        };
-        add(&mut acc, pos as usize, place);
-        let mut f = flipped;
-        while f != 0 {
-            add(&mut acc, f.trailing_zeros() as usize, flip);
-            f &= f - 1;
-        }
-        for (i, a) in acc.iter().enumerate() {
-            vst1q_u16(dst.add(8 * i), *a);
-        }
-    }
-
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    #[inline(always)]
-    unsafe fn apply_avx2(
-        &self,
-        ix: &mut EndIndices,
-        pos: u8,
-        flipped: u64,
-        place: [u16; 2],
-        flip: [u16; 2],
-    ) {
-        use core::arch::x86_64::*;
-        const V: usize = LANES / 16;
-        let dst = ix.idx.as_mut_ptr() as *mut __m256i;
-        let mut acc = [_mm256_setzero_si256(); V];
-        for (i, a) in acc.iter_mut().enumerate() {
-            *a = _mm256_loadu_si256(dst.add(i));
-        }
-        let add = |acc: &mut [__m256i; V], sq: usize, diff: [u16; 2]| {
-            let row = self.weight.get_unchecked(sq).as_ptr() as *const __m256i;
-            for (i, a) in acc.iter_mut().enumerate() {
-                let d = _mm256_set1_epi16(diff[i / (V / 2)] as i16);
-                *a = _mm256_add_epi16(*a, _mm256_mullo_epi16(_mm256_loadu_si256(row.add(i)), d));
-            }
-        };
-        add(&mut acc, pos as usize, place);
-        let mut f = flipped;
-        while f != 0 {
-            add(&mut acc, f.trailing_zeros() as usize, flip);
-            f &= f - 1;
-        }
-        for (i, a) in acc.iter().enumerate() {
-            _mm256_storeu_si256(dst.add(i), *a);
-        }
-    }
-}
+/// Zero bytes at the end of a file, once a weight per ply.
+const RESERVED: usize = 4 * PLIES;
 
 /// The network as trained, in f32.
 #[derive(Clone)]
@@ -212,7 +40,6 @@ pub struct EndNetWeights {
     /// `PLIES` * `WIDTH`, by ply from 30 empties down.
     pub out: Vec<f32>,
     pub out_bias: Vec<f32>,
-    pub mobility: Vec<f32>,
 }
 
 /// Rows in one bucket's table.
@@ -222,14 +49,13 @@ pub fn rows() -> usize {
 
 /// Row tables and read-outs in the integers the search runs.
 pub struct EndNet {
-    indexer: EndIndexer,
+    indexer: PatternIndexer,
     offset: [u32; MASKS],
     rows: usize,
     table: Table,
     bias: Vec<i16>,
     out: Vec<i16>,
     out_bias: Vec<i32>,
-    mobility: Vec<i32>,
 }
 
 /// On 128 bytes, so no row straddles one more line than its width asks for.
@@ -253,20 +79,10 @@ impl EndNet {
                 .iter()
                 .map(|x| round_to(x * DISC * 2048.0, 2e9))
                 .collect(),
-            w.mobility
-                .iter()
-                .map(|x| round_to(x * DISC * 2048.0, 2e9))
-                .collect(),
         )
     }
 
-    fn assemble(
-        table: Table,
-        bias: Vec<i16>,
-        out: Vec<i16>,
-        out_bias: Vec<i32>,
-        mobility: Vec<i32>,
-    ) -> EndNet {
+    fn assemble(table: Table, bias: Vec<i16>, out: Vec<i16>, out_bias: Vec<i32>) -> EndNet {
         let mut offset = [0u32; MASKS];
         let mut at = 0usize;
         for (o, p) in offset.iter_mut().zip(KUROOBI_PATTERNS_UNTIED) {
@@ -274,14 +90,13 @@ impl EndNet {
             at += p.table_size();
         }
         EndNet {
-            indexer: EndIndexer::new(),
+            indexer: PatternIndexer::new(KUROOBI_PATTERNS_UNTIED),
             offset,
             rows: at,
             table,
             bias,
             out,
             out_bias,
-            mobility,
         }
     }
 
@@ -292,24 +107,19 @@ impl EndNet {
             vec![0; BUCKETS * WIDTH],
             vec![0; PLIES * WIDTH],
             vec![0; PLIES],
-            vec![0; PLIES],
         )
     }
 
-    pub fn indexer(&self) -> &EndIndexer {
+    pub fn indexer(&self) -> &PatternIndexer {
         &self.indexer
     }
 
-    /// The expected final disc difference in 1/256 disc for the side to move, with `mobility` its weighted mobility.
+    /// The expected final disc difference in 1/256 disc for the side to move.
     #[inline(always)]
-    pub fn eval_raw(&self, ix: &EndIndices, black: bool, empties: u8, mobility: i32) -> i32 {
+    pub fn eval_raw(&self, ix: &PatternIndices, player: Color, empties: u8) -> i32 {
         debug_assert!((1..=MAX_EMPTIES).contains(&empties));
         let ply = (MAX_EMPTIES - empties) as usize;
-        let lanes = if black {
-            &ix.idx[..MASKS]
-        } else {
-            &ix.idx[MASKS..]
-        };
+        let lanes = ix.view(player);
         let base = ply / BUCKET_PLIES;
         #[cfg(target_arch = "aarch64")]
         let sum = unsafe { self.sum_neon(lanes, base, ply) };
@@ -326,8 +136,7 @@ impl EndNet {
             all(target_arch = "x86_64", target_feature = "avx2")
         )))]
         let sum = self.sum_scalar(lanes, base, ply);
-        let head = self.out_bias[ply] + self.mobility[ply] * mobility;
-        sum.wrapping_add(head) >> SUM_SHIFT
+        sum.wrapping_add(self.out_bias[ply]) >> SUM_SHIFT
     }
 
     #[inline(always)]
@@ -478,9 +287,8 @@ impl EndNet {
         for v in [&self.bias, &self.out] {
             write_words(f, v, i16::to_le_bytes)?;
         }
-        for v in [&self.out_bias, &self.mobility] {
-            write_words(f, v, i32::to_le_bytes)?;
-        }
+        write_words(f, &self.out_bias, i32::to_le_bytes)?;
+        f.write_all(&[0; RESERVED])?;
         Ok(())
     }
 
@@ -502,9 +310,10 @@ impl EndNet {
         read_words(f, &mut out, i16::from_le_bytes)?;
         let mut out_bias = vec![0; PLIES];
         read_words(f, &mut out_bias, i32::from_le_bytes)?;
-        let mut mobility = vec![0; PLIES];
-        read_words(f, &mut mobility, i32::from_le_bytes)?;
-        Ok(EndNet::assemble(table, bias, out, out_bias, mobility))
+        if read_array::<RESERVED>(f)? != [0; RESERVED] {
+            return Err(bad("the network has weights this engine does not read"));
+        }
+        Ok(EndNet::assemble(table, bias, out, out_bias))
     }
 }
 
@@ -512,6 +321,7 @@ impl EndNet {
 mod tests {
     use super::*;
     use crate::board::Board;
+    use crate::position::Position;
 
     fn rng(s: &mut u64) -> u64 {
         *s ^= *s << 13;
@@ -532,13 +342,12 @@ mod tests {
             bias: v(BUCKETS * WIDTH, 0.5),
             out: v(PLIES * WIDTH, 8.0),
             out_bias: v(PLIES, 10.0),
-            mobility: v(PLIES, 0.5),
         })
     }
 
     /// Positions along random games, with their indices kept up to date by `apply`.
-    fn walk(mut f: impl FnMut(&Board, &EndIndices, &EndIndexer)) {
-        let ixr = EndIndexer::new();
+    fn walk(mut f: impl FnMut(&Board, &PatternIndices, &PatternIndexer)) {
+        let ixr = PatternIndexer::new(KUROOBI_PATTERNS_UNTIED);
         let mut s = 0x9E37_79B9_7F4A_7C15u64;
         for _ in 0..40 {
             let mut b = Board::new();
@@ -566,29 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn applied_indices_match_a_fresh_board() {
-        walk(|b, ix, ixr| assert_eq!(*ix, ixr.init(b.black, b.white)));
-    }
-
-    #[test]
-    fn the_vector_apply_matches_the_scalar_one() {
-        let ixr = EndIndexer::new();
-        let mut s = 7u64;
-        for _ in 0..200 {
-            let mut a = EndIndices::ZERO;
-            let mut b = EndIndices::ZERO;
-            let (pos, flipped) = ((rng(&mut s) % 64) as u8, rng(&mut s) & rng(&mut s));
-            for (mover, black) in [(Color::Black, 0u16), (Color::White, 1)] {
-                let place = [black.wrapping_sub(2), (1 - black).wrapping_sub(2)];
-                let flip = [(2 * black).wrapping_sub(1), 1u16.wrapping_sub(2 * black)];
-                ixr.apply(&mut a, Position(pos), flipped, mover);
-                ixr.apply_scalar(&mut b, pos, flipped, place, flip);
-                assert_eq!(a, b);
-            }
-        }
-    }
-
-    #[test]
     fn the_vector_sum_matches_the_scalar_one() {
         let net = random_net(3);
         walk(|b, ix, _| {
@@ -597,15 +383,11 @@ mod tests {
                 return;
             }
             let ply = (MAX_EMPTIES - e) as usize;
-            for black in [true, false] {
-                let lanes = if black {
-                    &ix.idx[..MASKS]
-                } else {
-                    &ix.idx[MASKS..]
-                };
+            for player in [Color::Black, Color::White] {
+                let lanes = ix.view(player);
                 let sum = net.sum_scalar(lanes, ply / BUCKET_PLIES, ply);
-                let want = sum.wrapping_add(net.out_bias[ply] + net.mobility[ply] * 5) >> SUM_SHIFT;
-                assert_eq!(net.eval_raw(ix, black, e, 5), want);
+                let want = sum.wrapping_add(net.out_bias[ply]) >> SUM_SHIFT;
+                assert_eq!(net.eval_raw(ix, player, e), want);
             }
         });
     }
@@ -618,8 +400,8 @@ mod tests {
             if (1..=MAX_EMPTIES).contains(&e) {
                 let other = ixr.init(b.white, b.black);
                 assert_eq!(
-                    net.eval_raw(ix, true, e, 3),
-                    net.eval_raw(&other, false, e, 3)
+                    net.eval_raw(ix, Color::Black, e),
+                    net.eval_raw(&other, Color::White, e)
                 );
             }
         });
@@ -636,7 +418,10 @@ mod tests {
         walk(|b, ix, _| {
             let e = b.empty_count();
             if (1..=MAX_EMPTIES).contains(&e) {
-                assert_eq!(net.eval_raw(ix, true, e, 2), back.eval_raw(ix, true, e, 2));
+                assert_eq!(
+                    net.eval_raw(ix, Color::Black, e),
+                    back.eval_raw(ix, Color::Black, e)
+                );
             }
         });
     }

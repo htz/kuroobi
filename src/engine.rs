@@ -7,22 +7,14 @@ use crate::clock::ClockSearch;
 use crate::nnue::Nnue;
 use crate::order::OrderEval;
 use crate::pattern::KUROOBI_PATTERNS_UNTIED;
-use crate::solver::{final_score, EndSolverMode, EndSolverResult, Solver};
+use crate::solver::{final_score, EndSolverResult, Solver};
 use crate::stop::StopHandle;
 use crate::{Board, Position};
 
-/// A search value as discs for the screen, clamped to the board.
-pub fn stone_scale(v: f32) -> f32 {
-    let v = if v.abs() >= 999.0 { v / 1000.0 } else { v };
-    if v.is_finite() {
-        v.clamp(-64.0, 64.0)
-    } else {
-        NON_FINITE_VALUES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        0.0
-    }
+/// A search value on the board's scale; an aborted search's is far below it.
+fn discs(v: i32) -> f32 {
+    v.clamp(-64, 64) as f32
 }
-
-pub static NON_FINITE_VALUES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 const BACKUP_DEPTH: u32 = 60;
 
@@ -35,7 +27,7 @@ const BOOK_MIN_EMPTIES: u8 = 28;
 /// of searched: gendata's schedule (at depth 16 on 21-24 empties, mean error against exact solves 1.31 -> 0.69
 /// discs at no more time). Levels at depth 14-22 measured the same way found the empties just above their solve
 /// faster and closer this way too.
-const SELECTIVE_T: [f32; 4] = [1.1, 0.8, 0.6, 0.4];
+pub const SELECTIVE_T: [f32; 4] = [1.1, 0.8, 0.6, 0.4];
 /// Below this depth the search beats the selective solve's fixed few milliseconds at every empties.
 const SELECTIVE_MIN_DEPTH: u32 = 14;
 
@@ -54,6 +46,8 @@ pub struct EngineConfig {
     pub solve_empties: u8,
     pub threads: usize,
     pub mpc: bool,
+    /// Solves the empties just above `solve_empties` selectively (`SELECTIVE_T`) instead of searching them.
+    pub selective: bool,
     pub midgame_hash_bits: u32,
     pub solver_hash_bits: u32,
     pub endgame: PathBuf,
@@ -79,6 +73,7 @@ impl Default for EngineConfig {
             solve_empties: 18,
             threads: 4,
             mpc: true,
+            selective: true,
             midgame_hash_bits: 22,
             solver_hash_bits: 22,
             endgame: PathBuf::from("weights/endgame.zst"),
@@ -99,7 +94,7 @@ pub struct MoveEval {
     pub learned: bool,
     pub depth: u32,
     pub cut: bool,
-    /// The ProbCut confidence the move was searched at, in sigmas; `None` for the midgame's default.
+    /// The ProbCut confidence the move was searched or solved at, in sigmas; `None` without ProbCut.
     pub mpc_t: Option<f32>,
     /// The time a clock move was given; `None` off the clock.
     pub budget: Option<std::time::Duration>,
@@ -157,7 +152,6 @@ impl Progress {
 pub struct Engine {
     order: std::sync::Arc<OrderEval>,
     search: ClockSearch,
-    /// Built on the first move played on a clock.
     solver: Solver,
     config: EngineConfig,
     stop: StopHandle,
@@ -172,8 +166,8 @@ pub struct Engine {
     learn_path: std::path::PathBuf,
     /// The learned file is there but could not be read: never written over.
     learned_unread: bool,
-    /// Nodes outside the midgame search: the solver's and the clock search's.
-    other_nodes: u64,
+    /// The search's and the solver's.
+    nodes: u64,
     progress: std::sync::Arc<Progress>,
 }
 
@@ -288,19 +282,27 @@ impl EngineAssets {
     }
 }
 
-/// The ProbCut confidence a level solves `empties` at selectively; `None` where it solves exactly or searches.
 fn at_level(c: &crate::clock::Choice) -> MoveEval {
     MoveEval {
         pos: c.mv,
-        value: stone_scale(c.score as f32),
+        value: discs(c.score),
         depth: c.depth as u32,
         mpc_t: crate::clock::margin_sigmas(c.margin),
         ..Default::default()
     }
 }
 
+fn game_over(board: &Board) -> MoveEval {
+    MoveEval {
+        value: final_score(board) as f32,
+        exact: true,
+        ..Default::default()
+    }
+}
+
+/// The ProbCut confidence a level solves `empties` at selectively; `None` where it solves exactly or searches.
 fn selective_t(c: &EngineConfig, empties: u8) -> Option<f32> {
-    if c.depth < SELECTIVE_MIN_DEPTH || empties <= c.solve_empties {
+    if !c.selective || c.depth < SELECTIVE_MIN_DEPTH || empties <= c.solve_empties {
         return None;
     }
     SELECTIVE_T
@@ -441,41 +443,47 @@ impl Engine {
             learned_gen,
             learn_path,
             learned_unread,
-            other_nodes: 0,
+            nodes: 0,
             progress,
         })
     }
 
-    fn watch_deadline(
-        &self,
-        deadline: Option<crate::time::Instant>,
-    ) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
-        Some(crate::stop::watch_deadline(deadline?, self.stop.clone()))
-    }
-
-    fn backup_move(
-        &mut self,
-        board: &Board,
-        deadline: crate::time::Instant,
-    ) -> (Option<Position>, f32) {
+    fn backup_move(&mut self, board: &Board, deadline: crate::time::Instant) -> MoveEval {
         let now = crate::time::Instant::now();
         let until = now
             + deadline
                 .saturating_duration_since(now)
                 .mul_f32(BACKUP_SHARE);
         let c = self.search_to(board, BACKUP_DEPTH, Some(until));
-        (c.mv, c.score as f32)
+        MoveEval {
+            pos: c.mv,
+            value: discs(c.score),
+            depth: BACKUP_DEPTH,
+            cut: true,
+            ..Default::default()
+        }
     }
 
-    fn stop_watch_done(
+    /// Solves exactly, or at ProbCut confidence `t`; true with it when the deadline or a stop cut it.
+    fn solve_until(
         &mut self,
-        watcher: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    ) -> bool {
-        let Some(done) = watcher else { return false };
-        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        board: &Board,
+        t: Option<f32>,
+        deadline: Option<crate::time::Instant>,
+    ) -> (EndSolverResult, bool) {
+        self.progress.set_kind(Progress::SOLVE);
+        let watcher = deadline.map(|at| crate::stop::watch_deadline(at, self.stop.clone()));
+        let r = match t {
+            Some(t) => self.solver.solve_selective(board, t, &self.order),
+            None => self.solver.solve_with_eval(board, Some(&*self.order)),
+        };
+        self.nodes += r.nodes;
         let cut = self.stop.is_stopped();
-        self.stop.reset();
-        cut
+        if let Some(done) = watcher {
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.stop.reset();
+        }
+        (r, cut)
     }
 
     fn search_to(
@@ -488,38 +496,67 @@ impl Engine {
         let c = self.search.at_depth(board, depth, deadline, &mut |p| {
             progress.reached(p.depth as u32, Some(p.mv), p.score as f32)
         });
-        self.other_nodes += c.nodes;
+        self.nodes += c.nodes;
         c
     }
 
-    /// The backup move comes back only when the deadline cut the solve.
+    /// A solve cut short gives its last warm-up rung, or else the move searched before it began.
     fn solve_within(
         &mut self,
         board: &Board,
+        t: Option<f32>,
         deadline: Option<crate::time::Instant>,
-        kind: u8,
-        solve: impl FnOnce(&mut Solver, &OrderEval) -> EndSolverResult,
-    ) -> (EndSolverResult, bool, Option<MoveEval>) {
-        let backup = deadline.map(|d| self.backup_move(board, d));
-        self.progress.set_kind(kind);
-        let watcher = self.watch_deadline(deadline);
-        let r = solve(&mut self.solver, &self.order);
-        self.other_nodes += r.nodes;
-        let cut = self.stop_watch_done(watcher);
-        let backup = backup
-            .filter(|(p, _)| cut && p.is_some())
-            .map(|(pos, value)| MoveEval {
-                pos,
-                value: stone_scale(value),
-                depth: BACKUP_DEPTH,
-                cut: true,
-                ..Default::default()
-            });
-        (r, cut, backup)
+    ) -> MoveEval {
+        let backup = deadline.map(|at| self.backup_move(board, at));
+        let (r, cut) = self.solve_until(board, t, deadline);
+        if cut {
+            if let Some((value, pos)) = self.solver.warm_rung.filter(|(_, p)| p.is_some()) {
+                return MoveEval {
+                    pos,
+                    value: discs(value),
+                    cut,
+                    ..Default::default()
+                };
+            }
+            if let Some(backup) = backup.filter(|b| b.pos.is_some()) {
+                return backup;
+            }
+        }
+        MoveEval {
+            pos: r.best_move,
+            value: discs(r.value),
+            exact: t.is_none() && !cut,
+            depth: t.map_or(0, |_| u32::from(board.empty_count())),
+            cut,
+            mpc_t: t,
+            ..Default::default()
+        }
+    }
+
+    /// `board` as the levels take it: solved, solved selectively just above that, or searched to `depth`.
+    fn value_at(
+        &mut self,
+        board: &Board,
+        depth: u32,
+        deadline: Option<crate::time::Instant>,
+    ) -> MoveEval {
+        if board.is_game_over() {
+            return game_over(board);
+        }
+        let empties = board.empty_count();
+        let t = selective_t(&self.config, empties);
+        if t.is_some() || empties <= self.config.solve_empties {
+            return self.solve_within(board, t, deadline);
+        }
+        let found = self.search_to(board, depth, deadline);
+        MoveEval {
+            cut: found.depth < depth.min(u32::from(empties)) as i32,
+            ..at_level(&found)
+        }
     }
 
     pub fn nodes(&self) -> u64 {
-        self.other_nodes
+        self.nodes
     }
 
     pub fn book_size(&self) -> usize {
@@ -707,18 +744,14 @@ impl Engine {
             return mv;
         }
         if board.is_game_over() {
-            return MoveEval {
-                value: final_score(board) as f32,
-                exact: true,
-                ..Default::default()
-            };
+            return game_over(board);
         }
         let progress = self.progress.clone();
         let t0 = crate::time::Instant::now();
         let c = self.search.choose(board, clock, |p| {
             progress.reached(p.depth as u32, Some(p.mv), p.score as f32)
         });
-        self.other_nodes += c.nodes;
+        self.nodes += c.nodes;
         let mut out = MoveEval {
             pos: c.mv,
             value: c.score as f32,
@@ -730,13 +763,8 @@ impl Engine {
             ..Default::default()
         };
         if c.solve && !self.stop.is_stopped() && crate::time::Instant::now() < c.deadline {
-            self.progress.set_kind(Progress::SOLVE);
-            let watcher = self.watch_deadline(Some(c.deadline));
-            let r = self
-                .solver
-                .solve_with_eval(EndSolverMode::Perfect, board, Some(&*self.order));
-            self.other_nodes += r.nodes;
-            out.cut = self.stop_watch_done(watcher);
+            let (r, cut) = self.solve_until(board, None, Some(c.deadline));
+            out.cut = cut;
             if !out.cut && r.best_move.is_some() {
                 out.pos = r.best_move;
                 out.value = r.value as f32;
@@ -764,7 +792,7 @@ impl Engine {
         if board.is_game_over() || self.stop.is_stopped() {
             return;
         }
-        self.other_nodes += self.search.ponder(board, span);
+        self.nodes += self.search.ponder(board, span);
     }
 
     pub fn choose_within(
@@ -787,80 +815,16 @@ impl Engine {
         if let Some(mv) = self.book_move(board) {
             return mv;
         }
-        let c = &self.config;
-        if board.is_game_over() {
-            return MoveEval {
-                value: final_score(board) as f32,
-                exact: true,
-                ..Default::default()
-            };
-        }
-        if let Some(t) = selective_t(c, board.empty_count()) {
-            let (r, cut, backup) =
-                self.solve_within(board, deadline, Progress::SOLVE, |solver, order| {
-                    solver.solve_selective(board, t, order)
-                });
-            if let Some(backup) = backup {
-                return backup;
-            }
-            MoveEval {
-                pos: r.best_move,
-                value: stone_scale(r.value as f32),
-                depth: board.empty_count() as u32,
-                cut,
-                mpc_t: Some(t),
-                ..Default::default()
-            }
-        } else if board.empty_count() <= c.solve_empties {
-            let (r, cut, backup) =
-                self.solve_within(board, deadline, Progress::SOLVE, |solver, order| {
-                    solver.solve_with_eval(EndSolverMode::Perfect, board, Some(order))
-                });
-            if cut {
-                if let Some((value, pos)) = self.solver.warm_rung.filter(|(_, p)| p.is_some()) {
-                    return MoveEval {
-                        pos,
-                        value: stone_scale(value as f32),
-                        cut: true,
-                        ..Default::default()
-                    };
-                }
-            }
-            if let Some(backup) = backup {
-                return backup;
-            }
-            MoveEval {
-                pos: r.best_move,
-                value: stone_scale(r.value as f32),
-                exact: !cut,
-                ..Default::default()
-            }
-        } else {
-            let depth = c.depth;
-            let found = self.search_to(board, depth, deadline);
-            self.stop.reset();
-            MoveEval {
-                cut: found.depth < depth.min(u32::from(board.empty_count())) as i32,
-                ..at_level(&found)
-            }
-        }
+        let mv = self.value_at(board, self.config.depth, deadline);
+        self.stop.reset();
+        mv
     }
 
     /// A selective endgame solve at ProbCut confidence `t` (in sigmas): a final disc difference, not an exact one.
     pub fn solve_selective(&mut self, board: &Board, t: f32) -> MoveEval {
         self.stop.reset();
         self.progress.clear();
-        let (r, cut, _) = self.solve_within(board, None, Progress::SOLVE, |solver, order| {
-            solver.solve_selective(board, t, order)
-        });
-        MoveEval {
-            pos: r.best_move,
-            value: stone_scale(r.value as f32),
-            depth: board.empty_count() as u32,
-            cut,
-            mpc_t: Some(t),
-            ..Default::default()
-        }
+        self.solve_within(board, Some(t), None)
     }
 
     /// The line the tables still hold after `first`, `None` for a pass; it ends where an entry was overwritten.
@@ -921,7 +885,7 @@ impl Engine {
             JobStep::Search(b) => {
                 let saved_solve = self.config.solve_empties;
                 self.config.solve_empties = saved_solve.min(20);
-                let v = self.eval_position_inner(&b, learn_depth);
+                let v = self.value_at(&b, learn_depth, None);
                 self.config.solve_empties = saved_solve;
                 job.feed(v.value);
                 None
@@ -970,40 +934,7 @@ impl Engine {
 
     pub fn eval_position(&mut self, board: &Board, depth: u32) -> MoveEval {
         self.stop.reset();
-        self.eval_position_inner(board, depth)
-    }
-
-    fn eval_position_inner(&mut self, board: &Board, depth: u32) -> MoveEval {
-        if board.is_game_over() {
-            return MoveEval {
-                value: final_score(board) as f32,
-                exact: true,
-                ..Default::default()
-            };
-        }
-        if let Some(t) = selective_t(&self.config, board.empty_count()) {
-            let r = self.solver.solve_selective(board, t, &self.order);
-            return MoveEval {
-                pos: r.best_move,
-                value: stone_scale(r.value as f32),
-                depth: board.empty_count() as u32,
-                mpc_t: Some(t),
-                ..Default::default()
-            };
-        }
-        if board.empty_count() <= self.config.solve_empties {
-            let r = self
-                .solver
-                .solve_with_eval(EndSolverMode::Perfect, board, Some(&*self.order));
-            MoveEval {
-                pos: r.best_move,
-                value: stone_scale(r.value as f32),
-                exact: true,
-                ..Default::default()
-            }
-        } else {
-            at_level(&self.search_to(board, depth, None))
-        }
+        self.value_at(board, depth, None)
     }
 
     pub fn analyze_deepening(
@@ -1020,44 +951,32 @@ impl Engine {
             let mut out: Vec<(Position, MoveEval)> = Vec::new();
             let mut all_exact = true;
             for pos in board.movable_iter() {
-                if self.stop.is_stopped() {
-                    self.search.clear_table();
-                    return;
-                }
                 let mut child = *board;
                 child.make_move_bits(pos);
                 let ev = if child.is_game_over() {
-                    MoveEval {
-                        pos: Some(pos),
-                        value: -(final_score(&child) as f32),
-                        exact: true,
-                        ..Default::default()
-                    }
+                    game_over(&child)
                 } else if u32::from(child.empty_count()) <= depth {
-                    let r = self.solver.solve_with_eval(
-                        EndSolverMode::Perfect,
-                        &child,
-                        Some(&*self.order),
-                    );
-                    self.other_nodes += r.nodes;
-                    MoveEval {
-                        pos: Some(pos),
-                        value: stone_scale(-(r.value as f32)),
-                        exact: true,
-                        ..Default::default()
-                    }
+                    self.solve_within(&child, None, None)
                 } else {
                     all_exact = false;
                     self.search.clear_table();
                     let c = self.search.at_depth(&child, depth, None, &mut |_| {});
-                    self.other_nodes += c.nodes;
+                    self.nodes += c.nodes;
                     let ev = at_level(&c);
                     MoveEval {
-                        pos: Some(pos),
-                        value: -ev.value,
                         depth: ev.depth + 1, // child at d = d+1 plies from the parent
                         ..ev
                     }
+                };
+                // A search stopped under way has no value for its move, so the pass goes with it.
+                if self.stop.is_stopped() {
+                    self.search.clear_table();
+                    return;
+                }
+                let ev = MoveEval {
+                    pos: Some(pos),
+                    value: -ev.value,
+                    ..ev
                 };
                 out.push((pos, ev));
             }
@@ -1208,7 +1127,7 @@ mod tests {
         .unwrap();
         let end = engine.play_clock(&board, std::time::Duration::from_secs(60));
         let mut solver = Solver::new(20);
-        let exact = solver.solve(EndSolverMode::Perfect, &board);
+        let exact = solver.solve(&board);
         assert!(end.exact);
         assert_eq!(end.value, exact.value as f32);
     }

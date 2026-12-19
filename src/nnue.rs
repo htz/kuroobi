@@ -309,7 +309,6 @@ impl NnueOf<EndDims> {
                 .iter()
                 .map(|b| b * SO_SCORE)
                 .collect(),
-            mobility: vec![0.0; PLIES],
         }
     }
 }
@@ -1212,26 +1211,11 @@ impl<D: Dims> NnueOf<D> {
 }
 
 impl<D: Dims> NnueOf<D> {
-    #[inline]
-    fn features_black(&self, indices: &PatternIndices) -> [u32; MAX_MASKS] {
-        let mut f = [0u32; MAX_MASKS];
-        let raw = indices.raw();
-        for m in 0..self.n_masks {
-            f[m] = self.mask_off[m] + raw[m] as u32;
-        }
-        f
-    }
-
-    #[inline]
+    /// Each mask's row as `player` reads the board.
+    #[inline(always)]
     fn features_player(&self, indices: &PatternIndices, player: Color) -> [u32; MAX_MASKS] {
-        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-        return PatternIndexer::player_rows(indices, player, &self.mask_off);
-        #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
-        if player == Color::Black {
-            self.features_black(indices)
-        } else {
-            self.indexer.swapped_rows(indices, &self.mask_off)
-        }
+        let view = indices.view(player);
+        std::array::from_fn(|m| self.mask_off[m] + view[m] as u32)
     }
 
     #[inline]
@@ -1455,7 +1439,7 @@ impl<D: Dims> NnueOf<D> {
         target: f32,
         sink: &mut GradSinkOf<D>,
     ) -> f32 {
-        let feats = self.features_black(indices);
+        let feats = self.features_player(indices, Color::Black);
         let raw = self.ft_raw(&feats);
         let acc = fold_pairs_f32::<D>(&raw);
         let (pa, pa_z) = self.pa_forward(&feats, stage);
@@ -2510,7 +2494,7 @@ mod tests {
         let stage = crate::nnue::stage(&board);
         let mob = 3usize;
 
-        let evaluated = nn.forward(&nn.features_black(&ix), mob, stage);
+        let evaluated = nn.forward(&nn.features_player(&ix, Color::Black), mob, stage);
 
         let mut sink = GradSinkOf::<MainDims>::new(1);
         let sq0 = nn.grad_black_into(&ix, stage, mob, 0.0, &mut sink);
@@ -2584,7 +2568,7 @@ mod tests {
         let mut sink = GradSinkOf::<MainDims>::new(1);
         nn.grad_black_into(&ix, stage, mob, target, &mut sink);
 
-        let feats = nn.features_black(&ix);
+        let feats = nn.features_player(&ix, Color::Black);
         let loss = |nn: &Nnue| -> f32 {
             let out = nn.forward(&feats, mob, stage);
             let e = (out - target) / SO_SCORE;

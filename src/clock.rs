@@ -1760,7 +1760,7 @@ mod tests {
                 let replies: Vec<(Board, i32)> = replies
                     .into_iter()
                     .filter(|b| b.movable() != 0)
-                    .map(|b| (b, solver.solve(crate::EndSolverMode::Perfect, &b).value))
+                    .map(|b| (b, solver.solve(&b).value))
                     .collect();
                 // A later ponder that runs to the end rewrites what an earlier stopped one left,
                 // so every stop is checked on a table of its own.

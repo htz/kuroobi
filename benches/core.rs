@@ -2,7 +2,7 @@
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
 
-use kuroobi::{bitboard, Board, EndSolverMode, Position, Solver};
+use kuroobi::{bitboard, Board, Position, Solver};
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -55,7 +55,7 @@ fn bench_solver(c: &mut Criterion) {
         let mut solver = Solver::new(18);
         b.iter(|| {
             solver.clear_tables();
-            solver.solve(EndSolverMode::Perfect, black_box(&board))
+            solver.solve(black_box(&board))
         })
     });
 }
@@ -66,12 +66,12 @@ fn bench_solver_nps(c: &mut Criterion) {
     for empties in [14u8, 16, 18] {
         let board = position_with_empties(empties, 42);
         let mut solver = Solver::new(18);
-        let nodes = solver.solve(EndSolverMode::Perfect, &board).nodes;
+        let nodes = solver.solve(&board).nodes;
         group.throughput(Throughput::Elements(nodes));
         group.bench_function(format!("empties_{empties}"), |b| {
             b.iter(|| {
                 solver.clear_tables();
-                solver.solve(EndSolverMode::Perfect, black_box(&board))
+                solver.solve(black_box(&board))
             })
         });
     }

@@ -1,6 +1,6 @@
 //! Endgame-solver integration tests: deeper positions and self-consistency.
 
-use kuroobi::{Board, EndSolverMode, Position, Solver};
+use kuroobi::{Board, Position, Solver};
 
 mod common;
 use common::position_with_empties;
@@ -36,7 +36,7 @@ fn solver_exact_matches_bruteforce_across_seeds() {
         }
         let expected = negamax(&board, false);
         let mut solver = Solver::new(16);
-        let got = solver.solve(EndSolverMode::Perfect, &board);
+        let got = solver.solve(&board);
         assert_eq!(
             got.value,
             expected,
@@ -52,7 +52,7 @@ fn solver_deep_endgame_16_empties() {
     assert!(!board.is_game_over());
 
     let mut solver = Solver::new(18);
-    let perfect = solver.solve(EndSolverMode::Perfect, &board);
+    let perfect = solver.solve(&board);
     assert!(perfect.nodes > 0);
     let best = perfect.best_move.expect("legal move must exist");
     assert!(board.movable() & best.to_bit() != 0);
@@ -61,41 +61,11 @@ fn solver_deep_endgame_16_empties() {
 
     let mut child = board;
     child.make_move_bits(best);
-    let reply = solver.solve(EndSolverMode::Perfect, &child);
+    let reply = solver.solve(&child);
     assert_eq!(
         -reply.value, perfect.value,
         "value must be consistent one ply deeper (PV consistency)"
     );
-}
-
-#[test]
-fn solver_modes_are_consistent() {
-    let board = position_with_empties(12, 7);
-    let mut solver = Solver::new(16);
-
-    let perfect = solver.solve(EndSolverMode::Perfect, &board);
-    let wld = solver.solve(EndSolverMode::WinLossDraw, &board);
-    assert_eq!(wld.value.signum(), perfect.value.signum(), "WLD sign");
-
-    let wd = solver.solve(EndSolverMode::WinDraw, &board);
-    if perfect.value > 0 {
-        assert!(wd.value > 0, "WinDraw must report a win when winning");
-    } else {
-        assert!(
-            wd.value <= 0,
-            "WinDraw must not report a win when not winning"
-        );
-    }
-
-    let dl = solver.solve(EndSolverMode::DrawLoss, &board);
-    if perfect.value < 0 {
-        assert!(dl.value < 0, "DrawLoss must report a loss when losing");
-    } else {
-        assert!(
-            dl.value >= 0,
-            "DrawLoss must not report a loss when not losing"
-        );
-    }
 }
 
 /// White to move with b1, c1 and h8 empty; after h8 black cannot move and white plays on.
@@ -116,10 +86,7 @@ fn solver_passes_for_a_side_without_moves() {
     let expected = negamax(&board, false);
     assert_eq!(expected, -2);
     let mut solver = Solver::new(16);
-    assert_eq!(solver.solve(EndSolverMode::Perfect, &board).value, expected);
-    assert!(solver.solve(EndSolverMode::WinLossDraw, &board).value < 0);
-    assert!(solver.solve(EndSolverMode::DrawLoss, &board).value < 0);
-    assert!(solver.solve(EndSolverMode::WinDraw, &board).value <= 0);
+    assert_eq!(solver.solve(&board).value, expected);
 
     let mut over = board;
     over.pass();
@@ -136,10 +103,7 @@ fn solver_passes_for_a_side_without_moves() {
         }
         over.make_move_bits(Position::from_index(m.trailing_zeros()).unwrap());
     }
-    assert_eq!(
-        solver.solve(EndSolverMode::Perfect, &over).value,
-        over.score()
-    );
+    assert_eq!(solver.solve(&over).value, over.score());
 }
 
 /// A wiped-out position solved right after two others: the last narrowing window used to be (-64, -64),
@@ -157,10 +121,7 @@ fn solver_needs_no_window_below_minus_64() {
     assert_eq!(expected, -64);
     let mut solver = Solver::new(12);
     for b in earlier {
-        solver.solve(EndSolverMode::Perfect, &Board::from_string(b).unwrap());
+        solver.solve(&Board::from_string(b).unwrap());
     }
-    assert_eq!(
-        solver.solve(EndSolverMode::Perfect, &target).value,
-        expected
-    );
+    assert_eq!(solver.solve(&target).value, expected);
 }

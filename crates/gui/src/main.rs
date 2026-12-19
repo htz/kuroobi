@@ -1002,7 +1002,6 @@ async fn think(app: State<'_, App>) -> Result<ThinkView, String> {
     let board = app.game.lock().unwrap().board;
     let eng = app.engine.clone();
     let act = app.activity.clone();
-    let stop = app.stop.clone();
     let clock = {
         let c = app.clocks.lock().unwrap();
         (c.total > 0).then(|| std::time::Duration::from_secs_f64(c.left(board.player())))
@@ -1018,12 +1017,8 @@ async fn think(app: State<'_, App>) -> Result<ThinkView, String> {
             None => e.choose(&board),
         };
         let nodes = guard.as_ref().unwrap().nodes() - n0;
-        let aborted = nodes > 0
-            && stop
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|h| h.is_stopped());
+        // Off the clock only a stop cuts a search.
+        let aborted = clock.is_none() && mv.cut;
         (mv, t0.elapsed().as_secs_f32(), nodes, aborted)
     })
     .await
