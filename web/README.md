@@ -51,11 +51,12 @@ draws a position with a link to it in Study.
 ## Deploy
 
 The site is served from an S3 bucket through CloudFront; the infrastructure lives elsewhere. GitHub Actions
-deploys from `main`, and only from there, the site and the model each only when it changed:
+deploys from `main`, and only from there:
 
-- `deploy-site.yml` (pages, scripts, the wasm; `web/` other than `model/`, `crates/web`, the engine's `src/`)
-  builds the site and uploads it.
-- `deploy-model.yml` (`model/`) uploads `eval.bin`, `endgame.bin` and `book.bin` and points `engine/model.json` at them.
+- `deploy-site.yml` (pages, scripts, the wasm), started by hand, builds the version given as `ref` and uploads it
+  once its engine has read the model being served. The default is the last version that reads `model/eval.bin`:
+  `main`'s engine needs a network retrained with the current patterns.
+- `deploy-model.yml` (`model/`, whenever it changes) uploads `eval.bin`, `endgame.bin` and `book.bin` and points `engine/model.json` at them.
 
 Both assume a role through GitHub's OIDC and read the repository variables `AWS_REGION`,
 `AWS_DEPLOY_ROLE_ARN`, `KUROOBI_WEB_BUCKET` and `KUROOBI_WEB_DISTRIBUTION_ID`.

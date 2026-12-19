@@ -1,21 +1,15 @@
 name: Deploy site
 
-# The site (pages, scripts and the engine's wasm) whenever what it is built from changes on main.
+# The site (pages, scripts and the engine's wasm), by hand: main's engine reads a 641,520-row network and web/model
+# still holds a 297,432-row one, so what goes out is the last version whose engine reads it.
 # The model is deployed on its own (deploy-model.yml), so a site change never re-uploads it.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'web/**'
-      - '!web/model/**'
-      - 'crates/web/**'
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'crates/gui/src-ui/tokens.css'
-      - 'crates/gui/icons/**'
-      - '.github/workflows/deploy-site.yml'
   workflow_dispatch:
+    inputs:
+      ref:
+        description: The version to deploy
+        default: 145eee6b396b835ff10aedb33346d24226a57135
+        required: true
 
 permissions:
   id-token: write
@@ -33,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -69,6 +65,31 @@ jobs:
         shell: sh -eu {0}
         run: |
           sh scripts/engine.sh --wasm
+          # A network of another shape fails only in the reader's browser, so the one being served is read here first.
+          site=$(sed -n "s/.*site: *'\\(https[^']*\\)'.*/\\1/p" astro.config.mjs)
+          cat > "$RUNNER_TEMP/reads.mjs" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const site = process.argv[2];
+          const module = await WebAssembly.compile(readFileSync('public/engine/kuroobi_ai.wasm'));
+          const imports = {};
+          for (const i of WebAssembly.Module.imports(module)) (imports[i.module] ??= {})[i.name] = () => 0;
+          const { exports: ai } = await WebAssembly.instantiate(module, imports);
+          const get = async (path) => {
+            const r = await fetch(new URL(path, site));
+            if (!r.ok) throw new Error(`${path}: ${r.status}`);
+            return r;
+          };
+          const put = async ({ url }) => {
+            const bytes = new Uint8Array(await (await get(url)).arrayBuffer());
+            const at = ai.alloc(bytes.length);
+            new Uint8Array(ai.memory.buffer, at, bytes.length).set(bytes);
+            return [at, bytes.length];
+          };
+          const model = await (await get('/engine/model.json')).json();
+          if (ai.load_model(...(await put(model)), ...(await put(model.order)), 1) !== 0)
+            throw new Error(`this engine cannot read ${model.url}`);
+          JS
+          node "$RUNNER_TEMP/reads.mjs" "$site"
           # The build fetches the fonts from Google, which now and then fails one file; a retry gets it.
           for try in 1 2 3; do
             npm run build && break
