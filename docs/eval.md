@@ -102,7 +102,7 @@ network ships zstd-compressed the same way (`endnet_from_nnue`, 246 MB to
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
 model's own ProbCut calibration — σ(empties, depth, probe depth), the
-per-position factor α and the per-empties mean and σ — written by `nnue_mpccalib`
+per-position factor α and the game search's table of mean and σ — written by `nnue_mpccalib`
 (see [Search](search.md#probcut-mpc)); a file without σ searches without
 ProbCut.
 

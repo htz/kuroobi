@@ -166,14 +166,16 @@ nnue_mpccalib --alpha --threads 8 --stride 7 --write \
   trained.bin sample.rec
 ```
 
-`--model` fits the game search's per-empties mean and σ instead, from
-every depth from 1 to `--max-depth` and each empties count from
-`--min-empties` to `--max-empties` (a row pools its neighbours within two).
-It takes the options of the sigma fit above, `--from-csv` included.
+`--model` measures the game search's own table instead: the game search
+without ProbCut at every depth from 0 to `--max-depth`, then per empties
+count from `--min-empties` to `--max-empties` (pooling its neighbours
+within four, weighted less the further off) and depth, the mean and σ of that depth's value minus its
+probe's. It takes the options of the sigma fit above, `--from-csv`
+included. Depth 16 costs some 90 core-seconds a position.
 
 ```sh
-nnue_mpccalib --model --threads 10 --max-depth 14 --min-empties 16 \
-  --max-empties 50 --write trained.bin sample.rec
+nnue_mpccalib --model --threads 10 --max 600 --max-depth 16 \
+  --min-empties 14 --max-empties 50 --write trained.bin sample.rec
 ```
 
 ### nnue_to_engine

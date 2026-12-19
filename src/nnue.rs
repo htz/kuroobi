@@ -1109,68 +1109,97 @@ impl MpcAlpha {
     }
 }
 
-/// Mean and spread of a deep search's value minus a shallower one's, fitted per empties count.
+/// The game search's ProbCut, measured: mean and sigma of a deep search's value minus its probe's,
+/// per empties count and search depth.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MpcModel {
+pub struct MpcTable {
     /// Ascending.
     pub empties: Vec<u32>,
-    /// Per empties: mean `m0 + m1 * shallow + m2 * depth`, then ln sigma `k0 + k1 * shallow + k2 * sqrt(depth)`.
-    pub rows: Vec<[f32; 6]>,
+    /// Ascending.
+    pub depths: Vec<u32>,
+    /// `[empties][depth]`, row-major: (mean, sigma).
+    pub cells: Vec<[f32; 2]>,
 }
 
-impl MpcModel {
-    const MAGIC: &'static [u8; 8] = b"MPCMODEL";
+impl MpcTable {
+    const MAGIC: &'static [u8; 8] = b"MPCTABLE";
 
-    /// (mean, sigma) from the row of the nearest fitted empties count, the fewer on a tie.
-    pub fn value(&self, empties: u32, depth: u32, shallow: u32) -> (f32, f32) {
-        let i = self.empties.partition_point(|&e| e < empties);
-        let i = if i == self.empties.len()
-            || (i > 0 && empties - self.empties[i - 1] <= self.empties[i] - empties)
-        {
+    fn nearest(points: &[u32], x: u32) -> usize {
+        let i = points.partition_point(|&p| p < x);
+        if i == points.len() || (i > 0 && x - points[i - 1] <= points[i] - x) {
             i - 1
         } else {
             i
-        };
-        let [m0, m1, m2, k0, k1, k2] = self.rows[i];
-        let (d, s) = (depth as f32, shallow as f32);
-        (m0 + m1 * s + m2 * d, (k0 + k1 * s + k2 * d.sqrt()).exp())
+        }
+    }
+
+    /// (mean, sigma) at the nearest measured empties count and depth, the fewer on a tie.
+    pub fn value(&self, empties: u32, depth: u32) -> (f32, f32) {
+        let e = Self::nearest(&self.empties, empties);
+        let d = Self::nearest(&self.depths, depth);
+        let [mu, sigma] = self.cells[e * self.depths.len() + d];
+        (mu, sigma)
     }
 
     fn write_to(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
         w.write_all(Self::MAGIC)?;
         w.write_all(&(self.empties.len() as u32).to_le_bytes())?;
-        for (e, row) in self.empties.iter().zip(&self.rows) {
-            w.write_all(&e.to_le_bytes())?;
-            for v in row {
-                w.write_all(&v.to_le_bytes())?;
-            }
+        w.write_all(&(self.depths.len() as u32).to_le_bytes())?;
+        for &v in self.empties.iter().chain(&self.depths) {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        for v in self.cells.iter().flatten() {
+            w.write_all(&v.to_le_bytes())?;
         }
         Ok(())
     }
 
-    fn read_body(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcModel>> {
+    fn read_body(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcTable>> {
+        let bad = |what| std::io::Error::new(std::io::ErrorKind::InvalidData, what);
         let mut u = [0u8; 4];
-        r.read_exact(&mut u)?;
-        let n = u32::from_le_bytes(u) as usize;
-        let (mut empties, mut rows) = (Vec::with_capacity(n), Vec::with_capacity(n));
-        for _ in 0..n {
+        let mut next = |r: &mut dyn std::io::Read| -> std::io::Result<[u8; 4]> {
             r.read_exact(&mut u)?;
-            empties.push(u32::from_le_bytes(u));
-            let mut row = [0.0f32; 6];
-            for v in row.iter_mut() {
-                r.read_exact(&mut u)?;
-                *v = f32::from_le_bytes(u);
-            }
-            rows.push(row);
+            Ok(u)
+        };
+        let ne = u32::from_le_bytes(next(r)?) as usize;
+        let nd = u32::from_le_bytes(next(r)?) as usize;
+        if ne > 64 || nd > 64 {
+            return Err(bad("ProbCut table larger than the board"));
         }
-        Ok((n > 0).then_some(MpcModel { empties, rows }))
+        let mut points = Vec::with_capacity(ne + nd);
+        for _ in 0..ne + nd {
+            points.push(u32::from_le_bytes(next(r)?));
+        }
+        let depths = points.split_off(ne);
+        let empties = points;
+        let mut cells = Vec::with_capacity(ne * nd);
+        for _ in 0..ne * nd {
+            let mu = f32::from_le_bytes(next(r)?);
+            let sigma = f32::from_le_bytes(next(r)?);
+            cells.push([mu, sigma]);
+        }
+        let ascending = |v: &[u32]| v.windows(2).all(|w| w[0] < w[1]);
+        if !ascending(&empties) || !ascending(&depths) {
+            return Err(bad("ProbCut table axes out of order"));
+        }
+        if !cells
+            .iter()
+            .all(|&[mu, s]| mu.is_finite() && s.is_finite() && s > 0.0)
+        {
+            return Err(bad("ProbCut table holds an unusable cell"));
+        }
+        Ok((ne > 0 && nd > 0).then_some(MpcTable {
+            empties,
+            depths,
+            cells,
+        }))
     }
 }
 
 /// The optional sections after the weights, in any order, up to the end of the file.
 fn read_sections(
     r: &mut impl std::io::Read,
-) -> std::io::Result<(Option<MpcAlpha>, Option<MpcModel>)> {
+) -> std::io::Result<(Option<MpcAlpha>, Option<MpcTable>)> {
     let (mut alpha, mut model) = (None, None);
     loop {
         let mut magic = [0u8; 8];
@@ -1181,8 +1210,8 @@ fn read_sections(
         }
         if &magic == MpcAlpha::MAGIC {
             alpha = MpcAlpha::read_body(r)?;
-        } else if &magic == MpcModel::MAGIC {
-            model = MpcModel::read_body(r)?;
+        } else if &magic == MpcTable::MAGIC {
+            model = MpcTable::read_body(r)?;
         } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1238,7 +1267,7 @@ pub struct NnueOf<D: Dims> {
 
     mpc_sigma: Option<MpcSigma>,
     mpc_alpha: Option<MpcAlpha>,
-    mpc_model: Option<MpcModel>,
+    mpc_table: Option<MpcTable>,
 }
 
 /// 2 MB, inside L2: the game search at 1 thread, 2^14..2^18 slots, 2.17 / 2.11 / 2.11 / 2.13 / 2.16 s.
@@ -1310,7 +1339,7 @@ impl<D: Dims> NnueOf<D> {
             sq: stack_q::StackQ::default(),
             mpc_sigma: None,
             mpc_alpha: None,
-            mpc_model: None,
+            mpc_table: None,
         }
     }
 
@@ -1330,12 +1359,12 @@ impl<D: Dims> NnueOf<D> {
         self.mpc_sigma = sigma;
     }
 
-    pub fn mpc_model(&self) -> Option<&MpcModel> {
-        self.mpc_model.as_ref()
+    pub fn mpc_table(&self) -> Option<&MpcTable> {
+        self.mpc_table.as_ref()
     }
 
-    pub fn set_mpc_model(&mut self, model: Option<MpcModel>) {
-        self.mpc_model = model;
+    pub fn set_mpc_table(&mut self, table: Option<MpcTable>) {
+        self.mpc_table = table;
     }
 
     pub fn quantize(&mut self) {
@@ -2047,8 +2076,8 @@ impl<D: Dims> NnueOf<D> {
         if let Some(a) = &self.mpc_alpha {
             a.write_to(w)?;
         }
-        if let Some(m) = &self.mpc_model {
-            m.write_to(w)?;
+        if let Some(t) = &self.mpc_table {
+            t.write_to(w)?;
         }
         Ok(())
     }
@@ -2147,7 +2176,7 @@ impl<D: Dims> NnueOf<D> {
         read_into(r, &mut self.so_out_b)?;
         read_into(r, &mut self.pa)?;
         read_into(r, &mut self.pa_bias)?;
-        (self.mpc_alpha, self.mpc_model) = read_sections(&mut r)?;
+        (self.mpc_alpha, self.mpc_table) = read_sections(&mut r)?;
         Ok(())
     }
 
@@ -2209,8 +2238,8 @@ impl<D: Dims> NnueOf<D> {
         if let Some(a) = &self.mpc_alpha {
             a.write_to(w)?;
         }
-        if let Some(m) = &self.mpc_model {
-            m.write_to(w)?;
+        if let Some(t) = &self.mpc_table {
+            t.write_to(w)?;
         }
         Ok(())
     }
@@ -2388,7 +2417,7 @@ impl<D: Dims> NnueOf<D> {
             let n = t.len();
             *t = read_f32s(r, n)?;
         }
-        (self.mpc_alpha, self.mpc_model) = read_sections(r)?;
+        (self.mpc_alpha, self.mpc_table) = read_sections(r)?;
         self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
         Ok(())
     }
@@ -2564,7 +2593,7 @@ mod tests {
             -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
         ])));
         nn.set_mpc_alpha(Some(alpha_for_test()));
-        nn.set_mpc_model(Some(model_for_test()));
+        nn.set_mpc_table(Some(table_for_test()));
         let mut bytes = Vec::new();
         nn.write_web(&mut bytes).unwrap();
 
@@ -2580,7 +2609,7 @@ mod tests {
 
         assert_eq!(web.mpc_sigma(), nn.mpc_sigma());
         assert_eq!(web.mpc_alpha(), nn.mpc_alpha());
-        assert_eq!(web.mpc_model(), nn.mpc_model());
+        assert_eq!(web.mpc_table(), nn.mpc_table());
         let boards = walk_boards();
         assert!(boards.len() > 100);
         for b in &boards {
@@ -2599,7 +2628,7 @@ mod tests {
             -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
         ])));
         nn.set_mpc_alpha(Some(alpha_for_test()));
-        nn.set_mpc_model(Some(model_for_test()));
+        nn.set_mpc_table(Some(table_for_test()));
         nn.quantize();
         let mut bytes = Vec::new();
         nn.write_rows(&mut bytes).unwrap();
@@ -2609,7 +2638,7 @@ mod tests {
         assert!(rows.ft.is_empty() && rows.pa.is_empty());
         assert_eq!(rows.mpc_sigma(), nn.mpc_sigma());
         assert_eq!(rows.mpc_alpha(), nn.mpc_alpha());
-        assert_eq!(rows.mpc_model(), nn.mpc_model());
+        assert_eq!(rows.mpc_table(), nn.mpc_table());
         for b in &walk_boards() {
             let ix = nn.indexer.init(b.black, b.white);
             let want = nn.eval_from_indices(&ix, b).to_bits();
@@ -2701,19 +2730,17 @@ mod tests {
         std::fs::remove_dir(&dir).ok();
     }
 
-    fn model_for_test() -> MpcModel {
-        MpcModel {
+    fn table_for_test() -> MpcTable {
+        MpcTable {
             empties: vec![20, 30],
-            rows: vec![
-                [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
-                [-1.0, 0.1, 0.0, 1.0, 0.0, 0.0],
-            ],
+            depths: vec![4, 8],
+            cells: vec![[0.5, 1.0], [0.25, 2.0], [-1.0, 3.0], [-0.5, 4.0]],
         }
     }
 
     #[test]
-    fn a_file_carries_its_model_beside_its_alpha_and_one_without_them_still_loads() {
-        let dir = std::env::temp_dir().join(format!("kuroobi-model-{}", std::process::id()));
+    fn a_file_carries_its_table_beside_its_alpha_and_one_without_them_still_loads() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-table-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("m.bin");
 
@@ -2722,20 +2749,20 @@ mod tests {
         nn.save(&path).unwrap();
         let mut back = Nnue::new(test_patterns());
         back.load(&path).unwrap();
-        assert_eq!(back.mpc_model(), None);
+        assert_eq!(back.mpc_table(), None);
 
-        nn.set_mpc_model(Some(model_for_test()));
+        nn.set_mpc_table(Some(table_for_test()));
         nn.save(&path).unwrap();
         let mut back = Nnue::new(test_patterns());
         back.load(&path).unwrap();
-        assert_eq!(back.mpc_model(), Some(&model_for_test()));
+        assert_eq!(back.mpc_table(), Some(&table_for_test()));
         assert_eq!(back.mpc_alpha(), None);
 
         nn.set_mpc_alpha(Some(alpha_for_test()));
         nn.save(&path).unwrap();
         let mut back = Nnue::new(test_patterns());
         back.load(&path).unwrap();
-        assert_eq!(back.mpc_model(), Some(&model_for_test()));
+        assert_eq!(back.mpc_table(), Some(&table_for_test()));
         assert_eq!(back.mpc_alpha(), Some(&alpha_for_test()));
 
         std::fs::remove_file(&path).ok();
@@ -2743,18 +2770,37 @@ mod tests {
     }
 
     #[test]
-    fn the_model_reads_the_row_of_the_nearest_fitted_empties() {
-        let m = model_for_test();
-        for e in [0, 20, 24, 25] {
-            assert_eq!(m.value(e, 8, 4), (0.5, 1.0), "{e}");
-        }
-        for e in [26, 30, 60] {
-            let (mu, sigma) = m.value(e, 8, 4);
-            assert!(
-                (mu - -0.6).abs() < 1e-6 && (sigma - 1f32.exp()).abs() < 1e-6,
-                "{e}"
-            );
-        }
+    fn the_table_reads_the_nearest_measured_cell() {
+        let t = table_for_test();
+        assert_eq!(t.value(25, 6), (0.5, 1.0), "ties go to the fewer");
+        assert_eq!(t.value(0, 2), (0.5, 1.0));
+        assert_eq!(
+            t.value(20, 20),
+            (0.25, 2.0),
+            "past the deepest, the deepest"
+        );
+        assert_eq!(t.value(26, 7), (-0.5, 4.0));
+        assert_eq!(t.value(60, 4), (-1.0, 3.0));
+    }
+
+    #[test]
+    fn a_table_out_of_order_or_with_an_unusable_cell_is_refused() {
+        let read = |t: &MpcTable| {
+            let mut bytes = Vec::new();
+            t.write_to(&mut bytes).unwrap();
+            MpcTable::read_body(&mut &bytes[8..])
+        };
+        assert!(read(&table_for_test()).is_ok());
+        let mut t = table_for_test();
+        t.empties = vec![30, 20];
+        assert!(read(&t).is_err());
+        let mut t = table_for_test();
+        t.cells[1][1] = 0.0;
+        assert!(read(&t).is_err());
+        let mut huge = Vec::new();
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge.extend_from_slice(&1u32.to_le_bytes());
+        assert!(MpcTable::read_body(&mut huge.as_slice()).is_err());
     }
 
     #[test]

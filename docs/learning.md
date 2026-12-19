@@ -74,7 +74,7 @@ and the phase table's rows of a range that covers whole phase-table buckets,
 leaving every other stage untouched.
 
 After training, `nnue_mpccalib` measures the network's ProbCut σ (with
-α and the game search's per-empties model) and writes it into the same weights file
+α and the game search's own table) and writes it into the same weights file
 (see [Search](search.md#probcut-mpc)); a network without it searches
 without ProbCut. `nnue_to_engine` then writes the file the engines load.
 

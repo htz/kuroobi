@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::bitboard;
 use crate::fan::{AbortChain, FanList, HasKids, Kids};
 use crate::midgame::StopHandle;
-use crate::nnue::{MpcModel, MpcSigma, Nnue};
+use crate::nnue::{MpcSigma, MpcTable, Nnue};
 use crate::pattern_index::PatternIndices;
 use crate::solver::final_score_bb;
 use crate::zobrist;
@@ -22,12 +22,15 @@ const MIN: i32 = -127;
 const MAX: i32 = 127;
 const NO_MOVE: u8 = 64;
 /// ProbCut probe depth for each search depth (-1: no probe); none from depth 35 up.
-const PROBE_DEPTH: [i8; 35] = [
+pub const PROBE_DEPTH: [i8; 35] = [
     -1, -1, 0, 1, 2, 1, 2, 3, 4, 3, 4, 3, 4, 5, 4, 5, 4, 5, 6, 7, 8, 9, 10, 9, 10, 9, 10, 9, 10, 9,
     10, 9, 10, 9, 10,
 ];
 /// ProbCut margins in half-sigmas, widened one step per full-depth pass; after the last, the solve.
 const MARGINS: [i32; 5] = [3, 4, 5, 6, 8];
+/// On the measured table's sigma, for the error probes add inside probes. Drift from the search without
+/// ProbCut at depth 17, 25 empties: 0.78 discs at 1.0, 0.66 here, 0.40 at 1.33 for 1.6x the time.
+const TABLE_SPREAD: f32 = 1.17;
 /// Past this many discs on the board the rest is searched exactly.
 const EXACT_DISCS: i32 = 60;
 /// Nodes this deep share their siblings after the first, or all of them where every one should fail low.
@@ -254,10 +257,10 @@ impl Table {
 struct Shared {
     nn: Arc<Nnue>,
     table: Table,
-    /// Without a measured sigma the model searches without ProbCut.
+    /// Without a measured table or sigma the model searches without ProbCut.
     sigma: Option<MpcSigma>,
     /// Supersedes `sigma` where the weights carry it.
-    model: Option<MpcModel>,
+    table_mpc: Option<MpcTable>,
     /// Set at the deadline or by `stop`: everything unwinds and the pass is dropped.
     timeout: AtomicBool,
     deadline_ns: AtomicU64,
@@ -623,12 +626,16 @@ impl Worker<'_> {
             }
         }
 
-        let probe = PROBE_DEPTH.get(depth as usize).filter(|&&d| d >= 0);
-        if let (false, Some(sigma), Some(&d1)) = (pv, self.sh.sigma, probe) {
-            let (mu, sigma) = match &self.sh.model {
-                Some(m) => m.value(empties as u32, depth as u32, d1 as u32),
-                None => (0.0, sigma.value(empties as u32, depth as u32, d1 as u32)),
-            };
+        let probe = PROBE_DEPTH.get(depth as usize).filter(|&&d| d >= 0 && !pv);
+        let fit = probe.and_then(|&d1| match (&self.sh.table_mpc, self.sh.sigma) {
+            (Some(t), _) => {
+                let (mu, sigma) = t.value(empties as u32, depth as u32);
+                Some((d1, (mu, sigma * TABLE_SPREAD)))
+            }
+            (None, Some(s)) => Some((d1, (0.0, s.value(empties as u32, depth as u32, d1 as u32)))),
+            (None, None) => None,
+        });
+        if let Some((d1, (mu, sigma))) = fit {
             let mu = mu.round() as i32;
             let s = ((sigma * self.margin as f32) / 2.0).round().max(1.0) as i32;
             let (lo, hi) = ((alpha - s - mu).max(MIN), (beta + s - mu).min(MAX));
@@ -1061,13 +1068,28 @@ impl ClockSearch {
         threads: usize,
         stop: Option<StopHandle>,
     ) -> ClockSearch {
-        let sigma = nn.mpc_sigma();
-        let model = nn.mpc_model().cloned();
+        ClockSearch::build(nn, table_bits, threads, stop, true)
+    }
+
+    /// One thread searching without ProbCut, for measuring ProbCut itself.
+    pub fn without_probcut(nn: Arc<Nnue>, table_bits: u32) -> ClockSearch {
+        ClockSearch::build(nn, table_bits, 1, None, false)
+    }
+
+    fn build(
+        nn: Arc<Nnue>,
+        table_bits: u32,
+        threads: usize,
+        stop: Option<StopHandle>,
+        probcut: bool,
+    ) -> ClockSearch {
+        let sigma = nn.mpc_sigma().filter(|_| probcut);
+        let mpc = nn.mpc_table().filter(|_| probcut).cloned();
         let sh = Arc::new(Shared {
             nn,
             table: Table::new(table_bits),
             sigma,
-            model,
+            table_mpc: mpc,
             timeout: AtomicBool::new(false),
             deadline_ns: AtomicU64::new(u64::MAX),
             epoch: Instant::now(),
@@ -1120,6 +1142,17 @@ impl ClockSearch {
                 },
             );
         }
+    }
+
+    /// `b`'s value at each of `depths` (ascending), deepened on one table as a game's passes are.
+    pub fn values_at(&mut self, b: &Board, depths: &[u32]) -> Vec<Option<i32>> {
+        self.new_game();
+        self.sh.timeout.store(false, Relaxed);
+        self.sh.deadline_ns.store(u64::MAX, Relaxed);
+        depths
+            .iter()
+            .map(|&d| self.pass(b, d as i32, MIN, MAX, 0).0.map(|(v, _)| v))
+            .collect()
     }
 
     pub fn new_game(&mut self) {

@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use kuroobi::clock::{ClockSearch, PROBE_DEPTH};
 use kuroobi::midgame::{mpc_reduced_depth, NnueSearch, SharedTt};
-use kuroobi::nnue::{MpcAlpha, MpcModel, MpcSigma, Nnue};
+use kuroobi::nnue::{MpcAlpha, MpcSigma, MpcTable, Nnue};
 use kuroobi::pattern::KUROOBI_PATTERNS_UNTIED;
 use kuroobi::trainer::load_examples_binary;
 
@@ -271,7 +272,7 @@ fn main() -> ExitCode {
         return calibrate_alpha(&nnue_path, &paths, stride, alpha_per_stage, threads, write);
     }
     if model && depths.is_empty() {
-        depths = (1..=max_depth).collect();
+        depths = (0..=max_depth).collect();
     }
     let pairs = if model {
         Vec::new()
@@ -287,6 +288,7 @@ fn main() -> ExitCode {
             &nnue_path,
             &paths,
             &depths,
+            model,
             Scan {
                 stride,
                 min_empties,
@@ -308,11 +310,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     if model {
-        let Some(m) = fit_model(&kept, &depths, min_empties, max_empties, min_cell) else {
-            eprintln!("too few cells to fit a model; measure more positions");
+        let Some(m) = fit_table(&kept, &depths, min_empties, max_empties, min_cell) else {
+            eprintln!("too few cells to fit a table; measure more positions");
             return ExitCode::FAILURE;
         };
-        report_model(&m);
+        report_table(&m);
         if !write {
             println!(
                 "not written (pass --write to store this in {})",
@@ -320,10 +322,10 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        if !rewrite_model(&nnue_path, |nn| nn.set_mpc_model(Some(m))) {
+        if !rewrite_model(&nnue_path, |nn| nn.set_mpc_table(Some(m))) {
             return ExitCode::FAILURE;
         }
-        println!("model written to {}", nnue_path.display());
+        println!("table written to {}", nnue_path.display());
         return ExitCode::SUCCESS;
     }
     let cells = build_cells(&kept, &pairs, &depths, empties_bin, min_cell);
@@ -464,10 +466,14 @@ fn read_csv(path: &Path, depths: &mut Vec<u32>) -> Result<Vec<(u32, Vec<f32>)>, 
     Ok(out)
 }
 
+/// Values at `depths` of positions from `paths`: the midgame search's, or with `clock` the game
+/// search's, deepened on one table per position (NaN where the depth reaches the end). Without ProbCut;
+/// the midgame search clears its table before every depth.
 fn measure(
     nnue_path: &Path,
     paths: &[PathBuf],
     depths: &[u32],
+    clock: bool,
     Scan {
         stride,
         min_empties,
@@ -513,20 +519,35 @@ fn measure(
                 let nn = nn.clone();
                 s.spawn(move || {
                     let tt = std::sync::Arc::new(SharedTt::new(18));
-                    let mut search = NnueSearch::new(nn, tt.clone());
+                    let mut search = NnueSearch::new(nn.clone(), tt.clone());
                     search.threads = 1; // sequential search keeps the tree fixed
+                    let mut game = clock.then(|| ClockSearch::without_probcut(nn, 20));
                     let mut out = Vec::new();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(board) = boards.get(i) else { break };
                         let empties = 64 - (board.black | board.white).count_ones();
-                        let vals = depths
-                            .iter()
-                            .map(|&d| {
-                                tt.clear();
-                                search.best_move_deadline(board, d, None).1
-                            })
-                            .collect();
+                        let vals = match &mut game {
+                            Some(g) => {
+                                let reach: Vec<u32> =
+                                    depths.iter().copied().filter(|&d| d < empties).collect();
+                                let mut got = g.values_at(board, &reach).into_iter();
+                                depths
+                                    .iter()
+                                    .map(|&d| match d < empties {
+                                        true => got.next().flatten().map_or(f32::NAN, |v| v as f32),
+                                        false => f32::NAN,
+                                    })
+                                    .collect()
+                            }
+                            None => depths
+                                .iter()
+                                .map(|&d| {
+                                    tt.clear();
+                                    search.best_move_deadline(board, d, None).1
+                                })
+                                .collect(),
+                        };
                         out.push((empties, vals));
                     }
                     out
@@ -569,7 +590,7 @@ fn keep_finite(rows: &[(u32, Vec<f32>)]) -> Vec<&(u32, Vec<f32>)> {
     let kept: Vec<&(u32, Vec<f32>)> = rows
         .iter()
         .filter(|(_, v)| {
-            let ok = v.iter().all(|x| x.abs() <= DISC_LIMIT);
+            let ok = v.iter().all(|x| x.is_nan() || x.abs() <= DISC_LIMIT);
             if !ok {
                 dropped += 1;
             }
@@ -868,101 +889,84 @@ fn calibrate_alpha(
     ExitCode::SUCCESS
 }
 
-/// Rows of each empties count pool its neighbours within this many, the count itself weighted double.
-const MODEL_WINDOW: u32 = 2;
+/// Rows of each empties count pool its neighbours within this many, weighted less the further off.
+const TABLE_WINDOW: u32 = 4;
 
-/// Per empties count: the mean of deep - shallow over every measured pair of the same parity at
-/// least two plies apart, linear in both depths; its log spread linear in shallow and sqrt(deep).
-fn fit_model(
+/// Per empties count and search depth: mean and sigma of the depth's value minus its probe's
+/// (`PROBE_DEPTH`), as measured. A depth with too few samples takes the shallower one's cell.
+fn fit_table(
     kept: &[&(u32, Vec<f32>)],
     depths: &[u32],
     min_empties: u32,
     max_empties: u32,
     min_cell: usize,
-) -> Option<MpcModel> {
-    let mut pairs = Vec::new();
-    for (i, &d) in depths.iter().enumerate() {
-        for (j, &s) in depths.iter().enumerate() {
-            if d >= s + 2 && (d - s) % 2 == 0 {
-                pairs.push((d, s, i, j));
-            }
-        }
+) -> Option<MpcTable> {
+    let col = |d: u32| depths.iter().position(|&x| x == d);
+    let pairs: Vec<(u32, usize, usize)> = depths
+        .iter()
+        .filter_map(|&d| {
+            let p = *PROBE_DEPTH.get(d as usize)?;
+            Some((d, col(d)?, col(u32::try_from(p).ok()?)?))
+        })
+        .collect();
+    let table_depths: Vec<u32> = pairs.iter().map(|p| p.0).collect();
+    if table_depths.is_empty() {
+        return None;
     }
-    let (mut empties, mut rows) = (Vec::new(), Vec::new());
+    let (mut empties, mut cells) = (Vec::new(), Vec::new());
     for e in min_empties..=max_empties {
-        let mut mean_rows = Vec::new();
-        let mut sigma_rows = Vec::new();
-        for &(d, s, i, j) in &pairs {
-            if d >= e {
-                continue;
-            }
-            let (mut n, mut sum, mut sq) = (0.0f64, 0.0f64, 0.0f64);
+        let mut row: Vec<[f32; 2]> = Vec::new();
+        for &(_, i, j) in &pairs {
+            let (mut count, mut n, mut sum, mut sq) = (0usize, 0.0f64, 0.0f64, 0.0f64);
             for (re, v) in kept {
-                if re.abs_diff(e) > MODEL_WINDOW {
+                let off = re.abs_diff(e);
+                if off > TABLE_WINDOW || v[i].is_nan() || v[j].is_nan() {
                     continue;
                 }
-                let w = if *re == e { 2.0 } else { 1.0 };
-                let x = (v[i] - v[j]) as f64;
+                let w = f64::from(TABLE_WINDOW + 1 - off);
+                let x = f64::from(v[i] - v[j]);
+                count += 1;
                 n += w;
                 sum += w * x;
                 sq += w * x * x;
             }
-            if n < min_cell as f64 {
-                continue;
+            let cell = (count >= min_cell).then(|| {
+                let mu = sum / n;
+                [
+                    mu as f32,
+                    ((sq / n - mu * mu).max(0.0).sqrt() as f32).max(1.0),
+                ]
+            });
+            match (cell, row.last()) {
+                (Some(c), _) => row.push(c),
+                (None, Some(&last)) => row.push(last),
+                (None, None) => break,
             }
-            let mu = sum / n;
-            let sd = (sq / n - mu * mu).max(1e-6).sqrt();
-            mean_rows.push(([1.0, s as f64, d as f64], mu, n));
-            sigma_rows.push(([1.0, s as f64, (d as f64).sqrt()], sd.ln(), n));
         }
-        if mean_rows.len() < 6 {
-            continue;
+        if row.len() == pairs.len() {
+            empties.push(e);
+            cells.extend(row);
         }
-        let (Some(m), Some(k)) = (least_squares(&mean_rows), least_squares(&sigma_rows)) else {
-            continue;
-        };
-        empties.push(e);
-        rows.push([m[0], m[1], m[2], k[0], k[1], k[2]].map(|x| x as f32));
     }
-    (!empties.is_empty()).then_some(MpcModel { empties, rows })
+    (!empties.is_empty()).then_some(MpcTable {
+        empties,
+        depths: table_depths,
+        cells,
+    })
 }
 
-fn least_squares(rows: &[([f64; 3], f64, f64)]) -> Option<[f64; 3]> {
-    let mut a = [[0.0f64; 4]; 3];
-    for (x, y, w) in rows {
-        for r in 0..3 {
-            for c in 0..3 {
-                a[r][c] += w * x[r] * x[c];
-            }
-            a[r][3] += w * x[r] * y;
-        }
+fn report_table(t: &MpcTable) {
+    print!("empties");
+    for d in &t.depths {
+        print!(" {:>9}", format!("d{d}"));
     }
-    for col in 0..3 {
-        let p = (col..3).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
-        a.swap(col, p);
-        if a[col][col].abs() < 1e-12 {
-            return None;
+    println!("   (mean/sigma)");
+    for &e in &t.empties {
+        print!("{e:7}");
+        for &d in &t.depths {
+            let (mu, s) = t.value(e, d);
+            print!(" {:>9}", format!("{mu:+.1}/{s:.1}"));
         }
-        for r in 0..3 {
-            if r != col {
-                let f = a[r][col] / a[col][col];
-                for c in col..4 {
-                    a[r][c] -= f * a[col][c];
-                }
-            }
-        }
-    }
-    Some([a[0][3] / a[0][0], a[1][3] / a[1][1], a[2][3] / a[2][2]])
-}
-
-fn report_model(m: &MpcModel) {
-    println!("empties  mean(8,4)  sigma(8,4)  mean(14,6)  sigma(14,6)  mean(20,8)  sigma(20,8)");
-    for &e in &m.empties {
-        let v = |d, s| m.value(e, d, s);
-        let (a, b, c) = (v(8, 4), v(14, 6), v(20, 8));
-        println!(
-            "{e:7} {:10.2} {:11.2} {:11.2} {:12.2} {:11.2} {:12.2}",
-            a.0, a.1, b.0, b.1, c.0, c.1
-        );
+        println!();
     }
 }
