@@ -8,7 +8,7 @@ on:
     inputs:
       ref:
         description: The version to deploy
-        default: 145eee6b396b835ff10aedb33346d24226a57135
+        default: f3c4938941b793f3ae23f6e3cbd711bc6a98ba7c
         required: true
 
 permissions:
@@ -29,6 +29,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+      - uses: actions/checkout@v7
+        with:
+          path: .main
+          sparse-checkout: crates/web
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -65,31 +69,10 @@ jobs:
         shell: sh -eu {0}
         run: |
           sh scripts/engine.sh --wasm
-          # A network of another shape fails only in the reader's browser, so the one being served is read here first.
-          site=$(sed -n "s/.*site: *'\\(https[^']*\\)'.*/\\1/p" astro.config.mjs)
-          cat > "$RUNNER_TEMP/reads.mjs" <<'JS'
-          import { readFileSync } from 'node:fs';
-          const site = process.argv[2];
-          const module = await WebAssembly.compile(readFileSync('public/engine/kuroobi_ai.wasm'));
-          const imports = {};
-          for (const i of WebAssembly.Module.imports(module)) (imports[i.module] ??= {})[i.name] = () => 0;
-          const { exports: ai } = await WebAssembly.instantiate(module, imports);
-          const get = async (path) => {
-            const r = await fetch(new URL(path, site));
-            if (!r.ok) throw new Error(`${path}: ${r.status}`);
-            return r;
-          };
-          const put = async ({ url }) => {
-            const bytes = new Uint8Array(await (await get(url)).arrayBuffer());
-            const at = ai.alloc(bytes.length);
-            new Uint8Array(ai.memory.buffer, at, bytes.length).set(bytes);
-            return [at, bytes.length];
-          };
-          const model = await (await get('/engine/model.json')).json();
-          if (ai.load_model(...(await put(model)), ...(await put(model.order)), 1) !== 0)
-            throw new Error(`this engine cannot read ${model.url}`);
-          JS
-          node "$RUNNER_TEMP/reads.mjs" "$site"
+          # An engine the page cannot start, or that cannot read the network being served, fails only in the reader's browser.
+          cp ../.main/crates/web/check_engine.mjs ../crates/web/
+          site=$(sed -n "s/.*site: *'\(https[^']*\)'.*/\1/p" astro.config.mjs)
+          node ../crates/web/check_engine.mjs public/engine/kuroobi_ai.wasm public/engine/kuroobi_ai_mt.wasm "$site"
           # The build fetches the fonts from Google, which now and then fails one file; a retry gets it.
           for try in 1 2 3; do
             npm run build && break

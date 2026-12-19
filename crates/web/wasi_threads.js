@@ -132,6 +132,7 @@ export function imports(memory, ctl) {
     fd_prestat_dir_name: () => ERRNO_BADF,
     fd_read: () => ERRNO_BADF,
     path_open: () => ERRNO_NOSYS,
+    path_filestat_get: () => ERRNO_NOSYS,
   };
   const spawn = (arg) => {
     for (let at = 1; at < ctl.length; at += SLOT) {
