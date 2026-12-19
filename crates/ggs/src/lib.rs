@@ -180,8 +180,7 @@ pub fn search_log(
         let at = if mv.exact || mv.depth == 0 {
             format!("{}@100%", s.empties)
         } else {
-            let t = mv.mpc_t.unwrap_or_else(kuroobi::midgame::mpc_t);
-            format!("{}@{}%", mv.depth, confidence_pct(t))
+            format!("{}@{}%", mv.depth, mv.mpc_t.map_or(100, confidence_pct))
         };
         let pv: Vec<String> =
             s.pv.iter()
@@ -251,6 +250,7 @@ mod tests {
             pos: sq("f5"),
             value: 2.4,
             depth: 22,
+            mpc_t: Some(1.1),
             ..Default::default()
         };
         assert_eq!(

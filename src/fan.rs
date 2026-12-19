@@ -1,4 +1,4 @@
-//! Siblings opened to idle threads (young brothers wait): the bookkeeping both searches share.
+//! Siblings opened to idle threads (young brothers wait): the bookkeeping of the search.
 
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};

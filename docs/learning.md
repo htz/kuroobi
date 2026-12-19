@@ -8,7 +8,7 @@ options are listed in [CLI tools](cli.md#training).
 
 The record format is `kuroobi::record`, 24 bytes in a `.rec` file:
 mover's discs, opponent's discs, search value, what the search value is
-(solved, selective solve and its ProbCut t, midgame search and its depth,
+(solved, selective solve and its ProbCut t, search and its depth,
 or unknown), final disc difference and where it comes from, move played,
 random-move flag, side to move, and whether the record starts a game.
 Ply is `60 - empties`.
@@ -74,7 +74,7 @@ and the phase table's rows of a range that covers whole phase-table buckets,
 leaving every other stage untouched.
 
 After training, `nnue_mpccalib` measures the network's ProbCut σ (with
-α and the game search's own table) and writes it into the same weights file
+the search's own table) and writes it into the same weights file
 (see [Search](search.md#probcut-mpc)); a network without it searches
 without ProbCut. `nnue_to_engine` then writes the file the engines load.
 

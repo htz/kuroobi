@@ -135,7 +135,7 @@ nnue_mpccalib --threads 10 --max 6000 --write \
   trained.bin sample.rec
 ```
 
-The source file has to span the empty counts the midgame searches; one
+The source file has to span the empty counts the search covers; one
 whose positions all sit in a narrow band fits the six coefficients on
 that band and extrapolates the rest. Without `--write` the fit is only
 printed. Every argument that is not an option is taken as a file.
@@ -155,18 +155,7 @@ printed. Every argument that is not an option is taken as a file.
 | `--csv <path>` | — | Save the raw measurements |
 | `--from-csv <path>` | — | Fit saved measurements instead of searching (no data files needed). Only correct for the weights they were measured on |
 
-`--alpha` measures the per-position factor on the margin instead: 2000
-positions at each of 22/28/34/40/46/52 empties (`--alpha-per-stage`),
-root values at depths 10/14/18 and their reduced depths, RMS error per
-own × opponent mobility band. Run it after sigma, on the same data; of
-the options above it takes `--threads`, `--stride` and `--write`.
-
-```sh
-nnue_mpccalib --alpha --threads 8 --stride 7 --write \
-  trained.bin sample.rec
-```
-
-`--model` measures the game search's own table instead: the game search
+`--model` measures the search's own table instead: the search
 without ProbCut at every depth from 0 to `--max-depth`, then per empties
 count from `--min-empties` to `--max-empties` (pooling its neighbours
 within four, weighted less the further off) and depth, the mean and σ of that depth's value minus its
@@ -389,7 +378,7 @@ kuroobi-ggs --serve [--depth N] [--solve-empties N]
 | `--depth <n>` / `--solve-empties <n>` | 10 / 20 | The level for `--serve` and `--fixed-level` |
 | `--threads <n>` | 8 | Search threads |
 | `--solver-hash <n>` | 22 | Transposition table size for exact solving (2^n entries) |
-| `--midgame-hash <n>` | 22 | Transposition table size for the search on the clock (2^n entries) |
+| `--midgame-hash <n>` | 22 | Transposition table size for the search (2^n entries) |
 | `--no-ponder` | off | Leave the threads idle while the opponent thinks instead of searching its position |
 | `--no-mpc`, `--endgame`, `--eval` | | As above |
 

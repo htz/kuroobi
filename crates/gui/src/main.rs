@@ -52,7 +52,7 @@ struct App {
     game: Mutex<Reversi>,
     fs: Mutex<Option<flipsight::manager::Handle>>,
     engine: Arc<Mutex<Option<Engine>>>,
-    stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
     ggs: Mutex<Option<ggs::Handle>>,
     learn_on: Mutex<bool>,
     activity: Arc<Mutex<Activity>>,
@@ -495,7 +495,7 @@ fn local_engine_cfg() -> EngineConfig {
 
 fn ensure_engine_in(
     engine_slot: &Arc<Mutex<Option<Engine>>>,
-    stop_slot: &Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    stop_slot: &Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
 ) -> Result<(), String> {
     if engine_slot.lock().unwrap().is_some() {
         return Ok(());
@@ -513,7 +513,7 @@ fn ensure_engine_in(
 
 fn preload_engine(
     engine_slot: Arc<Mutex<Option<Engine>>>,
-    stop_slot: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    stop_slot: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
     activity: Arc<Mutex<Activity>>,
     on_loaded: impl FnOnce() + Send + 'static,
 ) {

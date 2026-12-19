@@ -26,7 +26,7 @@ export function FsScreen({ nav, fs, ggs, onNav, prefs, onKifu, confirm, say }: {
   onKifu: (title: string, kifu: string, parts?: string[]) => void; confirm: Ask; say: (s: string) => void;
 }) {
   const snap = fs ?? { cores: 1, bots: [], adding: null, token_change: null, connected: false, playing: false,
-                      tables: { app: [22, 24], min: 16, max: [26, 26], entry: [16, 32, 32], memory: 0 } };
+                      tables: { app: [22, 24], min: 16, max: [26, 26], entry: [16, 32], memory: 0 } };
   // A bot that is not connected has its games on the site read again when its screens open.
   const idle = snap.bots.filter((b) => !liveConn(b.conn)).map((b) => b.id).join(',');
   useEffect(() => {
@@ -307,7 +307,7 @@ function FsMine({ fs, ggs, confirm, say }: { fs: FsSnapshot; ggs: GgsSnapshot | 
               {t('fs.mine.threads_sum', { m, n: threadsOf(sel) })}
             </span></div>
           <div style={row}><span style={rowLabel}>{t('fs.mine.hash_mid')}</span>
-            <Select value={String(sel.hash[0] ?? 0)} options={hashOpts(fs, 0, (b) => midBytes(fs.tables, b, !!sel.level), fs.tables.app[0])}
+            <Select value={String(sel.hash[0] ?? 0)} options={hashOpts(fs, 0, (b) => midBytes(fs.tables, b), fs.tables.app[0])}
                     onChange={(v) => run(fsApi.set(sel.id, { hashMid: Number(v) }))} /></div>
           <div style={row}><span style={rowLabel}>{t('fs.mine.hash_end')}</span>
             <Select value={String(sel.hash[1] ?? 0)} options={hashOpts(fs, 1, (b) => endBytes(fs.tables, b), fs.tables.app[1])}
@@ -374,7 +374,7 @@ function FsMine({ fs, ggs, confirm, say }: { fs: FsSnapshot; ggs: GgsSnapshot | 
             <Field label={t('fs.mine.cap')}><Select value={newCap} options={capOpts} onChange={setNewCap} /></Field>
             <Field label={t('fs.mine.threads')}><Select value={newThreads} options={threadOpts} onChange={setNewThreads} /></Field>
             <Field label={t('fs.mine.hash_mid')}>
-              <Select value={newHash[0]} options={hashOpts(fs, 0, (b) => midBytes(fs.tables, b, !!newLevel), null)}
+              <Select value={newHash[0]} options={hashOpts(fs, 0, (b) => midBytes(fs.tables, b), null)}
                       onChange={(v) => setNewHash([v, newHash[1]])} /></Field>
             <Field label={t('fs.mine.hash_end')}>
               <Select value={newHash[1]} options={hashOpts(fs, 1, (b) => endBytes(fs.tables, b), null)}

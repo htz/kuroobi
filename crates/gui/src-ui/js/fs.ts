@@ -41,8 +41,8 @@ export const threadsOf = (b: FsBotRow): number => b.threads * 2 * matchesOf(b);
 
 /** One game's table bytes at `bits`: midgame (the clock search's on a clock, the midgame
  * search's at a level) and endgame (the solver's). */
-export const midBytes = (tb: FsTables, bits: number, level: boolean): number => 2 ** bits * tb.entry[level ? 1 : 0];
-export const endBytes = (tb: FsTables, bits: number): number => 2 ** bits * tb.entry[2];
+export const midBytes = (tb: FsTables, bits: number): number => 2 ** bits * tb.entry[0];
+export const endBytes = (tb: FsTables, bits: number): number => 2 ** bits * tb.entry[1];
 
 /** A bot's midgame and endgame bits: its own, else the app's. */
 export const hashOf = (tb: FsTables, b: FsBotRow): [number, number] => [b.hash[0] ?? tb.app[0], b.hash[1] ?? tb.app[1]];
@@ -50,7 +50,7 @@ export const hashOf = (tb: FsTables, b: FsBotRow): [number, number] => [b.hash[0
 /** One game's tables of a bot, in bytes; a match plays its two games at once, each with its own. */
 export const tablesOf = (tb: FsTables, b: FsBotRow): number => {
   const [mid, end] = hashOf(tb, b);
-  return midBytes(tb, mid, !!b.level) + endBytes(tb, end);
+  return midBytes(tb, mid) + endBytes(tb, end);
 };
 
 export const sizeText = (bytes: number): string =>

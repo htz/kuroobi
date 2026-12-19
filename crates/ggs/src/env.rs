@@ -150,8 +150,7 @@ pub fn hash_bits_max() -> [u32; 2] {
                 .unwrap_or(ALWAYS)
         };
         [
-            // An engine that has played both on a clock and at a level holds both tables.
-            largest(|b| kuroobi::clock::table_bytes(b) + kuroobi::midgame::SharedTt::bytes(b)),
+            largest(kuroobi::clock::table_bytes),
             largest(kuroobi::solver::table_bytes),
         ]
     })

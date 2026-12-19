@@ -1,17 +1,16 @@
 # Search
 
-Three searches and their transposition tables (one each):
+Two searches and their transposition tables (one each):
 
 | Search | File | Plays |
 |---|---|---|
-| Search on a clock | `clock.rs` | Every move of a game on a clock, from the end of the book to the exact solve (GUI games with a clock, GGS) |
-| Midgame search | `midgame.rs` | Fixed levels, analysis and hints, book generation, the solver's selective probes, and the fallback move when a solve is cut |
-| Endgame exact solve | `solver.rs` | The end of a clocked game once the clock search has nothing left to widen, and the fixed levels from their solve empties (from depth 14, the four empties above those selectively) |
+| Search | `clock.rs` | Every move of a game on a clock, from the end of the book to the exact solve (GUI games with a clock, GGS); to a fixed depth: levels, analysis and hints, book generation, the solver's selective probes, and the fallback move when a solve is cut |
+| Endgame exact solve | `solver.rs` | The end of a clocked game once the search has nothing left to widen, and the fixed levels from their solve empties (from depth 14, the four empties above those selectively) |
 
-All three evaluate with the NNUE ([Evaluation function](eval.md)); the
+Both evaluate with the NNUE ([Evaluation function](eval.md)); the
 solver orders its moves with the endgame network.
 
-## Search on a clock (`clock.rs`)
+## Search (`clock.rs`)
 
 ![What each search covers](img/search-flow.svg)
 
@@ -73,7 +72,7 @@ older generation gives way to a new one. The size is the midgame
 table's setting (`hash_mid`); a new game clears it.
 
 **Threads.** Helper threads only search siblings (YBWC, the bookkeeping in
-`fan.rs` shared with the midgame search). From depth 9 a node opens the
+`fan.rs`). From depth 9 a node opens the
 siblings after its first move to every idle thread; an expected All node
 opens all of them at once. From depth 7 a node does so only while some
 thread has no work, and from depth 5 only while an awake one looks for
@@ -108,157 +107,19 @@ depth:
 There is nothing to calibrate per machine: a slower
 machine reaches less depth in the same budget.
 
-## Midgame search (`midgame.rs`)
+**To a fixed depth.** `ClockSearch::at_depth` runs the same search to
+exactly the depth asked for: passes two plies apart that share its parity,
+all at the narrowest ProbCut margin. With a deadline no new pass starts
+past half of the time, and a pass the deadline cuts is discarded. The
+margin and the first move's allowance that a game on a clock carries over
+are left as they were. `Engine::choose_within` plays levels with it, and
+analysis runs it per move from a cleared table.
 
-`NnueSearch` searches with continuous NNUE values (f32 discs) and a null
-window of 0.01 disc. `Engine::choose_within` runs it to the level's depth
-(or a deadline), analysis runs it per move from a cleared table, and the solver
-runs it as a shallow probe.
-
-### Iterations and when to stop
-
-Iterative deepening from depth 1, each depth inheriting the previous
-one's best move through the table. With a deadline:
-
-- **A depth starts only if it can finish.** Its time is predicted from
-  the growth the last two depths showed, clamped to 2-6 times the last
-  depth's time; if that passes the deadline, the search stops with the
-  last completed depth. A depth the deadline cuts is discarded.
-- **A settled move stops early.** From depth 28, once 10% of the time is
-  spent, if the best move is the one of one or two depths back and every
-  other move fails a null-window check 2 discs below the best value, the
-  search stops. The best move can alternate between two candidates across
-  depths, which is why two back counts.
-
-### One node
-
-- **PVS**: the first child gets the full window; the rest are checked
-  with a null window and re-searched with a full window when they beat
-  alpha. The re-search window starts at the null-window result.
-- **The table's move is searched on its own, before any ordering.** If it
-  cuts, the ordering — one NNUE evaluation per child — never runs. Both
-  stored moves still get a large bonus in the ordering keys, so where the
-  table's move is not searched first (an expected All node about to
-  split, below) it still sorts first.
-- **Depth-1 null-window nodes** have their own routine: no table, no list,
-  no scoring of the moves. Each side keeps a rate per square of how often
-  that move cut such a node when tried (a running average over about the
-  last 16 tries, starting from the square types: corner, box, block, then
-  X/C), and the move with the highest rate goes first; the node returns the
-  moment alpha is exceeded. Against the fixed square-type order this
-  searches 5-8% fewer nodes. They are the most numerous nodes and sit
-  below every split, so
-  the table's round trips there would be pure sequential cost. (The four
-  centre squares are in none of the four masks; they are never legal.)
-- **Depth 0** evaluates without probing the table, and a pass at depth 0
-  evaluates inline, so depth-1 nodes need no child hashes.
-- **Prefetch from the parent.** Ordering has already built each child's
-  board, so it hashes it there and issues a prefetch (to L2) of the
-  child's table line, which arrives while the remaining moves are being
-  ordered. The table almost always misses the cache, and the child's
-  first action is to probe it.
-- **Indices are copied, never undone** (see
-  [Incremental pattern indices](eval.md#incremental-pattern-indices)).
-
-### Move ordering
-
-Every move is scored and sorted; the keys depend on the node type:
-
-| Node | Key (larger first) |
-|---|---|
-| Table moves | the best move, then the second best, ahead of everything |
-| Null window | 0.25 × weighted mobility − the child's evaluation |
-| Full window (PV) | (35 × weighted mobility + 17 × potential mobility) / 269 − the child's evaluation |
-
-Weighted mobility is `38 − (2 × opponent replies + opponent corner
-replies)`; potential mobility is 38 less the empties next to the
-mover's discs. The child's evaluation is used from depth 3 (`EVAL_ORDER_DEPTH`);
-at depth 2 mobility alone orders.
-
-Every move is scored even when the table has a move: the younger
-siblings are exactly what the parallel search hands out, and a badly
-ordered sibling that beats alpha stops the fan-out and has everything
-behind it re-searched.
-
-### The transposition table (`SharedTt`)
-
-4-way buckets of 128 bytes, a pair of cache lines each (four 24-byte
-entries and padding), each entry holding the 64-bit hash key, f32 lower and upper bounds, two best
-moves, the depth and the ProbCut relax level. 2^22 entries (134MB) by
-default (`hash_mid`). Clearing advances an epoch instead of writing the
-table.
-
-- **Two bounds, not one value with a tag.** A node that failed low leaves
-  only an upper bound; a later search that needs a lower bound would learn
-  nothing from a single tagged value. Both ends accumulate in the same
-  entry, and a hit narrows the window from both sides. ProbCut is
-  probabilistic, so searching a node with another window can give
-  `lower > upper`; lowering one bound past the other moves both.
-- **Two best moves.** A new best move pushes the old one to second.
-- **Replacement by level.** An entry's level is (depth, relax level). A
-  store for the same position merges at the same level, overwrites a
-  lower level and is dropped against a higher one; a new position takes
-  the first slot that is empty, of an older epoch, or at a level no
-  higher than its own, and is dropped if all four are worth more.
-  Shallow stores near the leaves must not evict the deep entries the next
-  iteration needs, which a direct-mapped table cannot express.
-- **An entry is used only by a search at its own relax level or below**
-  (the relax level is how far a helper's ProbCut margin was widened, below).
-  Without that, a helper adopts the main thread's more aggressive pruning as
-  its own.
-- **A torn-down search stores nothing**, and ProbCut cuts are never
-  stored (see [ProbCut](#probcut-mpc)).
-
-### Parallel search
-
-The search keeps its helper threads from one move to the next and starts
-them anew when the thread count changes. An idle one looks for work for a
-few tens of microseconds before it sleeps, since waking it takes longer
-than the next node takes to open its siblings. Results are not
-bit-identical to the sequential search, by design.
-
-**Shallow depths: Lazy SMP** (depths 1-10). Each helper searches the root
-on its own, some ahead of the main depth (helper `i` by twice the
-trailing zeros of `i + 1` plies) and some with ProbCut widened by
-`1.18^level` (level `i / 2`, at most 2), filling the shared table for the
-main thread.
-
-**Deeper: open siblings (YBWC).** From depth 11, a node at or above the
-split depth leaves its unsearched siblings open (`Fan`) after the first
-child returns:
-
-- **Any idle thread takes the next sibling from the open node nearest the
-  root**, where the pieces are largest. The parent takes from the same
-  list, so nothing waits for a thread that is busy elsewhere.
-- **An expected All node opens its siblings before its first child
-  returns.** Every move of an All node gets searched anyway. The type
-  alternates down a null-window subtree (the child of a Cut node is an All
-  node, and so is the root of a fail-low probe); a first child that does
-  cut aborts the siblings.
-- **A sibling that beats alpha closes the fan.** At a null-window node
-  that is the cut. At a PV node the sibling is re-searched with the full
-  window, and the siblings not yet settled are opened again under the
-  raised alpha: work on the old window is stopped rather than finished.
-- **A parent waiting for its fan helps only fans under it.** A fan
-  elsewhere could hold it past the moment its own result is ready, and the
-  cut it is about to return would then arrive after other threads had
-  searched siblings it would have stopped.
-- **Abort flags chain through every ancestor**, so an aborted ancestor
-  stops all the tasks under it instead of leaving them running for a
-  parent that waits. A fan and its kids share one word of flags, allocated only at nodes that split;
-  the fan-out's own cutoff is a local bool, which also works where no flag
-  exists.
-- **The split depth** (`YBWC_MIN`) is 6 on two threads and 5 from three,
-  and one less while an awake thread looks for work.
-- **One worker starts the next depth**, and from 13 threads another the one after, while the rest split the current
-  one (from depth 11 and three threads), opening its own nodes to the pool like the
-  main thread, and stops when the current depth returns. Split work runs
-  out near the end of a depth; the next depth is work that is certain to
-  be needed.
-
-The search knobs in this section (`YBWC_MIN`, `SMP_MAX_DEPTH`, `MPC_T`,
-…) are constants in a normal build; `--features tunable` reads them from
-the environment variable of the same name.
+**As a probe.** The solver's selective cuts ask `Probe::reaches` whether a
+position is worth a bound at a shallow depth: one thread, no ProbCut, on
+the search's own table. Entries written without ProbCut count as the widest
+margin, so they serve every search while none of the others' serve a
+probe. The bound is rounded away from the cut.
 
 ---
 
@@ -269,40 +130,18 @@ shallow one and skips the deep search when the shallow result passes the
 window by a confidence margin. Restricted to null-window nodes (never on
 the PV).
 
-The error model is measured per network. `nnue_mpccalib` searches
-held-out positions at several depths, each as an **independent search with
-a cleared table**, fits σ(empties, depth, probe depth) as a quadratic in a
-linear combination of the three (six coefficients), and writes it into
-the weights file it was given (`--write`). With `--alpha` it also
-measures a per-position factor α from own and opponent mobility (4 × 4
-bands) at several depths and empties, interpolated linearly in both, and
-writes it next to σ. With `--model` it measures the game search itself:
-values at every depth up to `--max-depth`, deepened on one table per
-position as a game's passes are, without ProbCut. For each empties count
-and depth it keeps the mean and σ of that depth's value minus its probe's,
-as measured, with no fitted form. The game search reads the nearest cell; past
-the deepest measured depth, the deepest.
+The error model is measured per network by `nnue_mpccalib`, which
+searches held-out positions without ProbCut, deepened on one table per
+position as a game's passes are, and writes the result into the weights
+file it was given (`--write`). With `--model` it keeps, for each empties
+count and depth, the mean and σ of that depth's value minus its probe's,
+as measured, with no fitted form. The search reads the nearest cell; past
+the deepest measured depth, the deepest. Without `--model` it fits σ(empties,
+depth, probe depth) as a quadratic in a linear combination of the three
+(six coefficients), which the search uses where the weights carry no table.
 
-In the midgame search (`mpc_cut`):
-
-- From depth 4. The probe depth is `2*(d/4) + (d&1)` — roughly
-  half, but **parity-preserving** (tempo parity has a strong effect on
-  the evaluation error)
-- The margin is `t × σ`, with `t = 1.1` (`midgame::mpc_t()`) scaled per
-  node: by `1.05 / (1 + 0.05·dev)`, where `dev` counts how often the line
-  left the first-searched move, by α where the weights carry it, and by
-  `1.18^level` for a Lazy SMP helper's relax level
-- Two stages: the static evaluation must clear the bound by the margin
-  less 4 discs before the probe runs at all
-- ProbCut stays on inside its own probe, up to three levels deep, unless
-  the probe reaches the end of the game (empties < depth + 6);
-- **ProbCut results are never written to the transposition table**, so an
-  unproven bound never masquerades as a settled value carrying a depth
-- Off in a bare `NnueSearch` (the exactness tests assume that) and on in
-  `EngineConfig` by default; `--no-mpc` turns it off
-
-The search on a clock applies its own form (above): the same σ, its own
-probe-depth table and a margin set per pass rather than per node.
+How a node applies it is under [One node](#search-clockrs) above; `--no-mpc`
+turns it off.
 
 ---
 
@@ -428,13 +267,13 @@ but **the score it returns, which centres the exact pass's window**.
   pay for itself
 
 **A solve whose value is the answer** (`solve_selective`: the four
-empties above a level's solve, gendata's) cuts both ways with an NNUE midgame probe instead, in a window
+empties above a level's solve, gendata's) cuts both ways with an NNUE probe instead, in a window
 ±6: the one-sided cut strays further at the same nodes. Its `t` is in
 sigmas of `selective_sigma(empties, probe depth)`.
 
 **A cut solve plays the last rung's move** when the 3.6 rung finished
 (`Solver::warm_rung`); otherwise `Engine::choose_within`, when it has a
-deadline, plays a midgame search given 5% of the time before the solve
+deadline, plays a search given 5% of the time before the solve
 started.
 
 ### Parallel solve
@@ -477,8 +316,6 @@ accumulates **only when it exceeds the window (`val > cur`)**.
     if val > max { max = val; }                       // node value
     if val > cur && val > best_val { best_val = val; best = Some(child); }
 
-The midgame search keeps the same separation (`best` and `best_val`).
-
 ### An abort destroys the proof that the window was not exceeded
 
 When one sibling produces a β cut, the remaining threads are aborted.
@@ -491,14 +328,14 @@ node returns `ABORTED` and leaves the decision to the caller.
 `-ABORTED` becomes `i32::MAX`, gets written to the transposition table
 and then collapses the moment it is rounded to `i8`. **There are many
 paths that propagate the value with its sign flipped**, so the
-sentinel has to be a value that survives negation. In the midgame search
-`ABORTED` is −∞, and a node that would store it stores nothing.
+sentinel has to be a value that survives negation. In the search
+a stopped node returns `None` instead, and stores nothing.
 
 ### Verifiers
 
 Checks make the engine play and compare the move: the parallel search's
-move against the sequential exact solve, the midgame search against
-itself, the same through `Engine::choose_within`, and the fallback move on
+move against the sequential exact solve, the search against a plain
+negamax, the same through `Engine::choose_within`, and the fallback move on
 a deadline. A `--features tunable` build raises the abort rate with
 `SOLVER_CHAOS=n` (a thread that has not produced a cut aborts once every
 n times).

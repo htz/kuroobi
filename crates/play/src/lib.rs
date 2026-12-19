@@ -13,7 +13,7 @@ use kuroobi::{Board, Position};
 pub struct EngineWorker {
     pub tx: std::sync::mpsc::Sender<Job>,
     pub rx: std::sync::mpsc::Receiver<Done>,
-    pub stop: kuroobi::midgame::StopHandle,
+    pub stop: kuroobi::stop::StopHandle,
     pub busy: bool,
     pub mid: Option<String>,
     pub pending_hash: u64,

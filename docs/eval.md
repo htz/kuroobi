@@ -4,8 +4,8 @@ The part that turns a board into a number. The evaluators share one
 mechanism for reading the board — groups of squares (patterns) whose
 indices are kept up to date as moves are played:
 
-- **The NNUE** is the evaluation the searches play with: the search on a
-  clock, the midgame search and the solver's selective probes.
+- **The NNUE** is the evaluation the searches play with: every move and
+  analysis, and the solver's selective probes.
 - **The endgame network** orders the endgame solver's moves, screens its
   cuts and gives its warm-up the starting estimate.
 
@@ -103,9 +103,9 @@ A compressed file is named `*.zst`: the tools that compress refuse any
 other name, and nothing that writes uncompressed accepts it. The browser loads the web model `nnue_to_web`
 writes (`BBRVWEB1`). Each header carries the accumulator width, the feature count and the phase-table and
 stack sizes, and a mismatch fails the load. The file also carries the
-model's own ProbCut calibration — σ(empties, depth, probe depth), the
-per-position factor α and the game search's table of mean and σ — written by `nnue_mpccalib`
-(see [Search](search.md#probcut-mpc)); a file without σ searches without
+model's own ProbCut calibration — σ(empties, depth, probe depth) and the
+table of mean and σ — written by `nnue_mpccalib` (see
+[Search](search.md#probcut-mpc)); a file with neither searches without
 ProbCut.
 
 ### How it runs

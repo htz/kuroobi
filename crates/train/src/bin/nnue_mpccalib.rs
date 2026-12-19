@@ -5,8 +5,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kuroobi::clock::{ClockSearch, PROBE_DEPTH};
-use kuroobi::midgame::{mpc_reduced_depth, NnueSearch, SharedTt};
-use kuroobi::nnue::{MpcAlpha, MpcSigma, MpcTable, Nnue};
+use kuroobi::nnue::{MpcSigma, MpcTable, Nnue};
 use kuroobi::pattern::KUROOBI_PATTERNS_UNTIED;
 use kuroobi::trainer::load_examples_binary;
 
@@ -167,8 +166,6 @@ struct Args {
     from_csv: Option<PathBuf>,
     show_cells: bool,
     write: bool,
-    alpha: bool,
-    alpha_per_stage: usize,
     model: bool,
 }
 
@@ -190,8 +187,6 @@ fn parse_args() -> Args {
         from_csv: None,
         show_cells: false,
         write: false,
-        alpha: false,
-        alpha_per_stage: 2000usize,
         model: false,
     };
 
@@ -222,9 +217,7 @@ fn parse_args() -> Args {
             "--from-csv" => a.from_csv = it.next().map(PathBuf::from),
             "--cells" => a.show_cells = true,
             "--write" => a.write = true,
-            "--alpha" => a.alpha = true,
             "--model" => a.model = true,
-            "--alpha-per-stage" => set(&mut a.alpha_per_stage, it.next()),
             "--depths" => {
                 if let Some(v) = it.next() {
                     a.depths = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -252,8 +245,6 @@ fn main() -> ExitCode {
         from_csv,
         show_cells,
         write,
-        alpha,
-        alpha_per_stage,
         model,
     } = parse_args();
     let want_data = from_csv.is_none();
@@ -268,9 +259,6 @@ fn main() -> ExitCode {
     }
     let nnue_path = paths.remove(0);
 
-    if alpha {
-        return calibrate_alpha(&nnue_path, &paths, stride, alpha_per_stage, threads, write);
-    }
     if model && depths.is_empty() {
         depths = (0..=max_depth).collect();
     }
@@ -288,7 +276,6 @@ fn main() -> ExitCode {
             &nnue_path,
             &paths,
             &depths,
-            model,
             Scan {
                 stride,
                 min_empties,
@@ -403,10 +390,9 @@ struct Scan {
 /// The (depth, pc_depth) pairs to fit, and the depths they need searched.
 fn depth_pairs(max_depth: u32, depths: &mut Vec<u32>) -> Option<Vec<(u32, u32)>> {
     let mut pairs: Vec<(u32, u32)> = Vec::new();
-    for d in kuroobi::midgame::MPC_MIN_DEPTH..=max_depth {
-        let p = mpc_reduced_depth(d);
-        if p >= 1 && p < d {
-            pairs.push((d, p));
+    for (d, &p) in (0..=max_depth).zip(&PROBE_DEPTH) {
+        if p >= 1 {
+            pairs.push((d, p as u32));
         }
     }
     if depths.is_empty() {
@@ -466,14 +452,12 @@ fn read_csv(path: &Path, depths: &mut Vec<u32>) -> Result<Vec<(u32, Vec<f32>)>, 
     Ok(out)
 }
 
-/// Values at `depths` of positions from `paths`: the midgame search's, or with `clock` the game
-/// search's, deepened on one table per position (NaN where the depth reaches the end). Without ProbCut;
-/// the midgame search clears its table before every depth.
+/// The search's values at `depths` of positions from `paths`, without ProbCut, deepened on one table
+/// per position (NaN where the depth reaches the end).
 fn measure(
     nnue_path: &Path,
     paths: &[PathBuf],
     depths: &[u32],
-    clock: bool,
     Scan {
         stride,
         min_empties,
@@ -518,36 +502,23 @@ fn measure(
                 let (next, boards, depths) = (&next, &boards, &depths);
                 let nn = nn.clone();
                 s.spawn(move || {
-                    let tt = std::sync::Arc::new(SharedTt::new(18));
-                    let mut search = NnueSearch::new(nn.clone(), tt.clone());
-                    search.threads = 1; // sequential search keeps the tree fixed
-                    let mut game = clock.then(|| ClockSearch::without_probcut(nn, 20));
+                    let mut search = ClockSearch::new(nn, 20, 1, None);
+                    search.set_probcut(false);
                     let mut out = Vec::new();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(board) = boards.get(i) else { break };
                         let empties = 64 - (board.black | board.white).count_ones();
-                        let vals = match &mut game {
-                            Some(g) => {
-                                let reach: Vec<u32> =
-                                    depths.iter().copied().filter(|&d| d < empties).collect();
-                                let mut got = g.values_at(board, &reach).into_iter();
-                                depths
-                                    .iter()
-                                    .map(|&d| match d < empties {
-                                        true => got.next().flatten().map_or(f32::NAN, |v| v as f32),
-                                        false => f32::NAN,
-                                    })
-                                    .collect()
-                            }
-                            None => depths
-                                .iter()
-                                .map(|&d| {
-                                    tt.clear();
-                                    search.best_move_deadline(board, d, None).1
-                                })
-                                .collect(),
-                        };
+                        let reach: Vec<u32> =
+                            depths.iter().copied().filter(|&d| d < empties).collect();
+                        let mut got = search.values_at(board, &reach).into_iter();
+                        let vals = depths
+                            .iter()
+                            .map(|&d| match d < empties {
+                                true => got.next().flatten().map_or(f32::NAN, |v| v as f32),
+                                false => f32::NAN,
+                            })
+                            .collect();
                         out.push((empties, vals));
                     }
                     out
@@ -624,6 +595,9 @@ fn build_cells(
     for (e, v) in kept {
         for &(d, p) in pairs {
             let err = (v[idx(d)] - v[idx(p)]) as f64;
+            if err.is_nan() {
+                continue;
+            }
             let slot = acc.entry((*e / empties_bin, d, p)).or_insert(Acc {
                 n: 0,
                 sq: 0.0,
@@ -735,158 +709,6 @@ fn report_span(pairs: &[(u32, u32)], sigma: &MpcSigma) {
         pairs.len(),
         60 * pairs.len()
     );
-}
-
-const ALPHA_EMPTIES: [u32; 6] = [22, 28, 34, 40, 46, 52];
-const ALPHA_DEPTHS: [u32; 3] = [10, 14, 18];
-/// Pseudo-samples at a ratio of 1 added to every cell, so thin cells stay near 1.
-const ALPHA_PRIOR: f64 = 12.0;
-
-/// Unlike sigma, measured with ProbCut on: α scales the cut as the search makes it.
-fn calibrate_alpha(
-    nnue_path: &Path,
-    paths: &[PathBuf],
-    stride: usize,
-    per_stage: usize,
-    threads: usize,
-    write: bool,
-) -> ExitCode {
-    let Some(nn) = load_quantized(nnue_path) else {
-        return ExitCode::FAILURE;
-    };
-
-    let mut boards: Vec<kuroobi::Board> = Vec::new();
-    let mut per = [0usize; ALPHA_EMPTIES.len()];
-    'outer: for path in paths {
-        let examples = match load_examples_binary(path) {
-            Ok(ex) => ex,
-            Err(err) => {
-                eprintln!("failed to load {}: {err}", path.display());
-                return ExitCode::FAILURE;
-            }
-        };
-        for ex in examples.iter().step_by(stride.max(1)) {
-            let board = ex.board();
-            let empties = 64 - (board.black | board.white).count_ones();
-            let Some(k) = ALPHA_EMPTIES.iter().position(|&e| e == empties) else {
-                continue;
-            };
-            if per[k] >= per_stage || board.movable() == 0 {
-                continue;
-            }
-            per[k] += 1;
-            boards.push(board);
-            if per.iter().all(|&n| n >= per_stage) {
-                break 'outer;
-            }
-        }
-    }
-    eprintln!(
-        "alpha: {} positions ({per:?} per empty count) on {threads} threads",
-        boards.len()
-    );
-
-    let mut depths: Vec<u32> = ALPHA_DEPTHS
-        .iter()
-        .flat_map(|&d| [d, mpc_reduced_depth(d)])
-        .collect();
-    depths.sort_unstable();
-    depths.dedup();
-    let next = AtomicUsize::new(0);
-    let rows: Vec<(u32, u32, u32, Vec<f32>)> = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..threads)
-            .map(|_| {
-                let (next, boards, depths, nn) = (&next, &boards, &depths, nn.clone());
-                s.spawn(move || {
-                    let tt = std::sync::Arc::new(SharedTt::new(20));
-                    let mut search = NnueSearch::new(nn, tt.clone());
-                    search.threads = 1;
-                    search.mpc = true;
-                    let mut out = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(board) = boards.get(i) else { break };
-                        let mut opp = *board;
-                        opp.pass();
-                        let vals = depths
-                            .iter()
-                            .map(|&d| {
-                                tt.clear();
-                                search.best_move_deadline(board, d, None).1
-                            })
-                            .collect();
-                        out.push((
-                            board.empty_count() as u32,
-                            board.movable_count() as u32,
-                            opp.movable_count() as u32,
-                            vals,
-                        ));
-                    }
-                    out
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|h| h.join().unwrap())
-            .collect()
-    });
-
-    let at = |d: u32| depths.iter().position(|&x| x == d).unwrap();
-    let b = MpcAlpha::BUCKETS;
-    let (ne, nd) = (ALPHA_EMPTIES.len(), ALPHA_DEPTHS.len());
-    let mut cells = vec![0.0f32; nd * ne * b * b];
-    for (di, &d) in ALPHA_DEPTHS.iter().enumerate() {
-        let (hi, lo) = (at(d), at(mpc_reduced_depth(d)));
-        for (ei, &e) in ALPHA_EMPTIES.iter().enumerate() {
-            let errs: Vec<(u32, u32, f64)> = rows
-                .iter()
-                .filter(|r| r.0 == e && r.3[hi].abs() <= DISC_LIMIT && r.3[lo].abs() <= DISC_LIMIT)
-                .map(|r| (r.1, r.2, (r.3[hi] - r.3[lo]) as f64))
-                .collect();
-            if errs.is_empty() {
-                continue;
-            }
-            let rms = (errs.iter().map(|x| x.2 * x.2).sum::<f64>() / errs.len() as f64).sqrt();
-            let mut sum = vec![(0.0f64, 0usize); b * b];
-            for &(own, opp, err) in &errs {
-                let c = &mut sum[MpcAlpha::bucket(own) * b + MpcAlpha::bucket(opp)];
-                c.0 += (err / rms).powi(2);
-                c.1 += 1;
-            }
-            for (ci, &(s2, n)) in sum.iter().enumerate() {
-                let r = ((s2 + ALPHA_PRIOR) / (n as f64 + ALPHA_PRIOR)).sqrt();
-                cells[(di * ne + ei) * b * b + ci] = r as f32;
-            }
-            println!(
-                "depth {d:2} <- {:2}, {e} empties: rms {rms:.2} discs over {}",
-                mpc_reduced_depth(d),
-                errs.len()
-            );
-        }
-    }
-    let table = MpcAlpha {
-        depths: ALPHA_DEPTHS.to_vec(),
-        empties: ALPHA_EMPTIES.to_vec(),
-        cells,
-    };
-    let (lo, hi) = table
-        .cells
-        .iter()
-        .fold((f32::MAX, f32::MIN), |(a, z), &v| (a.min(v), z.max(v)));
-    println!("alpha spans {lo:.2}..{hi:.2}");
-    if !write {
-        println!(
-            "not written (pass --write to store this in {})",
-            nnue_path.display()
-        );
-        return ExitCode::SUCCESS;
-    }
-    if !rewrite_model(nnue_path, |nn| nn.set_mpc_alpha(Some(table))) {
-        return ExitCode::FAILURE;
-    }
-    println!("alpha written to {}", nnue_path.display());
-    ExitCode::SUCCESS
 }
 
 /// Rows of each empties count pool its neighbours within this many, weighted less the further off.

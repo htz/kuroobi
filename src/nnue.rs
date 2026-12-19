@@ -1016,99 +1016,6 @@ pub struct MpcSigma {
     pub qc: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct MpcAlpha {
-    pub depths: Vec<u32>,
-    pub empties: Vec<u32>,
-    /// `[depth][empties][own bucket][opp bucket]`, row-major.
-    pub cells: Vec<f32>,
-}
-
-impl MpcAlpha {
-    pub const BUCKETS: usize = 4;
-    const MAGIC: &'static [u8; 8] = b"MPCALPHA";
-
-    pub fn bucket(mobility: u32) -> usize {
-        match mobility {
-            0..=5 => 0,
-            6..=8 => 1,
-            9..=11 => 2,
-            _ => 3,
-        }
-    }
-
-    fn cell(&self, d: usize, e: usize, own: usize, opp: usize) -> f32 {
-        let b = Self::BUCKETS;
-        self.cells[((d * self.empties.len() + e) * b + own) * b + opp]
-    }
-
-    fn along(points: &[u32], x: u32) -> (usize, usize, f32) {
-        if x <= points[0] {
-            return (0, 0, 0.0);
-        }
-        for i in 1..points.len() {
-            if x <= points[i] {
-                let f = (x - points[i - 1]) as f32 / (points[i] - points[i - 1]) as f32;
-                return (i - 1, i, f);
-            }
-        }
-        let last = points.len() - 1;
-        (last, last, 0.0)
-    }
-
-    pub fn value(&self, depth: u32, empties: u32, own_mobility: u32, opp_mobility: u32) -> f32 {
-        let (own, opp) = (Self::bucket(own_mobility), Self::bucket(opp_mobility));
-        let (d0, d1, fd) = Self::along(&self.depths, depth);
-        let (e0, e1, fe) = Self::along(&self.empties, empties);
-        let at = |d| self.cell(d, e0, own, opp) * (1.0 - fe) + self.cell(d, e1, own, opp) * fe;
-        at(d0) * (1.0 - fd) + at(d1) * fd
-    }
-
-    fn write_to(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
-        w.write_all(Self::MAGIC)?;
-        w.write_all(&(self.depths.len() as u32).to_le_bytes())?;
-        w.write_all(&(self.empties.len() as u32).to_le_bytes())?;
-        for &v in self.depths.iter().chain(&self.empties) {
-            w.write_all(&v.to_le_bytes())?;
-        }
-        for &v in &self.cells {
-            w.write_all(&v.to_le_bytes())?;
-        }
-        Ok(())
-    }
-
-    fn read_body(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcAlpha>> {
-        let mut u = [0u8; 4];
-        let mut next = |r: &mut dyn std::io::Read| -> std::io::Result<[u8; 4]> {
-            r.read_exact(&mut u)?;
-            Ok(u)
-        };
-        let nd = u32::from_le_bytes(next(r)?) as usize;
-        let ne = u32::from_le_bytes(next(r)?) as usize;
-        let mut depths = Vec::with_capacity(nd);
-        for _ in 0..nd {
-            depths.push(u32::from_le_bytes(next(r)?));
-        }
-        let mut empties = Vec::with_capacity(ne);
-        for _ in 0..ne {
-            empties.push(u32::from_le_bytes(next(r)?));
-        }
-        let n = nd * ne * Self::BUCKETS * Self::BUCKETS;
-        let mut cells = Vec::with_capacity(n);
-        for _ in 0..n {
-            cells.push(f32::from_le_bytes(next(r)?));
-        }
-        if nd == 0 || ne == 0 {
-            return Ok(None);
-        }
-        Ok(Some(MpcAlpha {
-            depths,
-            empties,
-            cells,
-        }))
-    }
-}
-
 /// The game search's ProbCut, measured: mean and sigma of a deep search's value minus its probe's,
 /// per empties count and search depth.
 #[derive(Debug, Clone, PartialEq)]
@@ -1196,22 +1103,36 @@ impl MpcTable {
     }
 }
 
+/// Passes over the MPCALPHA section older files carry, which no search reads.
+fn skip_alpha(r: &mut impl std::io::Read) -> std::io::Result<()> {
+    let mut counts = [0u8; 8];
+    r.read_exact(&mut counts)?;
+    let [nd, ne] = [0, 4].map(|i| u32::from_le_bytes(counts[i..i + 4].try_into().unwrap()) as u64);
+    let words = nd + ne + nd * ne * 16;
+    let skipped = std::io::copy(
+        &mut std::io::Read::take(&mut *r, words * 4),
+        &mut std::io::sink(),
+    )?;
+    if skipped != words * 4 {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
+}
+
 /// The optional sections after the weights, in any order, up to the end of the file.
-fn read_sections(
-    r: &mut impl std::io::Read,
-) -> std::io::Result<(Option<MpcAlpha>, Option<MpcTable>)> {
-    let (mut alpha, mut model) = (None, None);
+fn read_sections(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcTable>> {
+    let mut table = None;
     loop {
         let mut magic = [0u8; 8];
         match r.read_exact(&mut magic) {
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok((alpha, model)),
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(table),
             Err(e) => return Err(e),
             Ok(()) => {}
         }
-        if &magic == MpcAlpha::MAGIC {
-            alpha = MpcAlpha::read_body(r)?;
+        if &magic == b"MPCALPHA" {
+            skip_alpha(r)?;
         } else if &magic == MpcTable::MAGIC {
-            model = MpcTable::read_body(r)?;
+            table = MpcTable::read_body(r)?;
         } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1266,7 +1187,6 @@ pub struct NnueOf<D: Dims> {
     sq: stack_q::StackQ<D>,
 
     mpc_sigma: Option<MpcSigma>,
-    mpc_alpha: Option<MpcAlpha>,
     mpc_table: Option<MpcTable>,
 }
 
@@ -1338,21 +1258,12 @@ impl<D: Dims> NnueOf<D> {
             so_out_b: vec![0.0; D::SO_SIZES.5],
             sq: stack_q::StackQ::default(),
             mpc_sigma: None,
-            mpc_alpha: None,
             mpc_table: None,
         }
     }
 
     pub fn mpc_sigma(&self) -> Option<MpcSigma> {
         self.mpc_sigma
-    }
-
-    pub fn mpc_alpha(&self) -> Option<&MpcAlpha> {
-        self.mpc_alpha.as_ref()
-    }
-
-    pub fn set_mpc_alpha(&mut self, alpha: Option<MpcAlpha>) {
-        self.mpc_alpha = alpha;
     }
 
     pub fn set_mpc_sigma(&mut self, sigma: Option<MpcSigma>) {
@@ -2079,9 +1990,6 @@ impl<D: Dims> NnueOf<D> {
         ] {
             write_words(w, t, f32::to_le_bytes)?;
         }
-        if let Some(a) = &self.mpc_alpha {
-            a.write_to(w)?;
-        }
         if let Some(t) = &self.mpc_table {
             t.write_to(w)?;
         }
@@ -2182,7 +2090,7 @@ impl<D: Dims> NnueOf<D> {
         read_into(r, &mut self.so_out_b)?;
         read_into(r, &mut self.pa)?;
         read_into(r, &mut self.pa_bias)?;
-        (self.mpc_alpha, self.mpc_table) = read_sections(&mut r)?;
+        self.mpc_table = read_sections(&mut r)?;
         Ok(())
     }
 
@@ -2240,9 +2148,6 @@ impl<D: Dims> NnueOf<D> {
             .chain(&self.pa_bias)
         {
             w.write_all(&v.to_le_bytes())?;
-        }
-        if let Some(a) = &self.mpc_alpha {
-            a.write_to(w)?;
         }
         if let Some(t) = &self.mpc_table {
             t.write_to(w)?;
@@ -2423,7 +2328,7 @@ impl<D: Dims> NnueOf<D> {
             let n = t.len();
             *t = read_f32s(r, n)?;
         }
-        (self.mpc_alpha, self.mpc_table) = read_sections(r)?;
+        self.mpc_table = read_sections(r)?;
         self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
         Ok(())
     }
@@ -2598,7 +2503,6 @@ mod tests {
         nn.set_mpc_sigma(Some(MpcSigma::from_array([
             -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
         ])));
-        nn.set_mpc_alpha(Some(alpha_for_test()));
         nn.set_mpc_table(Some(table_for_test()));
         let mut bytes = Vec::new();
         nn.write_web(&mut bytes).unwrap();
@@ -2614,7 +2518,6 @@ mod tests {
         nn.quantize();
 
         assert_eq!(web.mpc_sigma(), nn.mpc_sigma());
-        assert_eq!(web.mpc_alpha(), nn.mpc_alpha());
         assert_eq!(web.mpc_table(), nn.mpc_table());
         let boards = walk_boards();
         assert!(boards.len() > 100);
@@ -2633,7 +2536,6 @@ mod tests {
         nn.set_mpc_sigma(Some(MpcSigma::from_array([
             -0.05, 0.3, -0.6, 0.011, 0.5, 3.25,
         ])));
-        nn.set_mpc_alpha(Some(alpha_for_test()));
         nn.set_mpc_table(Some(table_for_test()));
         nn.quantize();
         let mut bytes = Vec::new();
@@ -2643,7 +2545,6 @@ mod tests {
         rows.read_from(&mut bytes.as_slice()).unwrap();
         assert!(rows.ft.is_empty() && rows.pa.is_empty());
         assert_eq!(rows.mpc_sigma(), nn.mpc_sigma());
-        assert_eq!(rows.mpc_alpha(), nn.mpc_alpha());
         assert_eq!(rows.mpc_table(), nn.mpc_table());
         for b in &walk_boards() {
             let ix = nn.indexer.init(b.black, b.white);
@@ -2711,40 +2612,6 @@ mod tests {
         std::fs::remove_dir(&dir).ok();
     }
 
-    fn alpha_for_test() -> MpcAlpha {
-        let (depths, empties) = (vec![10, 18], vec![20, 40]);
-        let n = depths.len() * empties.len() * MpcAlpha::BUCKETS * MpcAlpha::BUCKETS;
-        MpcAlpha {
-            depths,
-            empties,
-            cells: (0..n).map(|i| 0.5 + i as f32 / 64.0).collect(),
-        }
-    }
-
-    #[test]
-    fn a_file_carries_its_alpha_and_one_written_without_it_still_loads() {
-        let dir = std::env::temp_dir().join(format!("kuroobi-alpha-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("m.bin");
-
-        let mut nn = Nnue::new(test_patterns());
-        nn.init_weights();
-        nn.save(&path).unwrap();
-        let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
-        assert_eq!(back.mpc_alpha(), None);
-
-        nn.set_mpc_alpha(Some(alpha_for_test()));
-        nn.save(&path).unwrap();
-        let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
-        assert_eq!(back.mpc_alpha(), Some(&alpha_for_test()));
-        assert_eq!(back.ft, nn.ft, "the weights before the table are untouched");
-
-        std::fs::remove_file(&path).ok();
-        std::fs::remove_dir(&dir).ok();
-    }
-
     fn table_for_test() -> MpcTable {
         MpcTable {
             empties: vec![20, 30],
@@ -2754,34 +2621,27 @@ mod tests {
     }
 
     #[test]
-    fn a_file_carries_its_table_beside_its_alpha_and_one_without_them_still_loads() {
-        let dir = std::env::temp_dir().join(format!("kuroobi-table-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("m.bin");
-
+    fn a_file_carries_its_table_and_an_older_one_with_an_alpha_section_still_loads() {
         let mut nn = Nnue::new(test_patterns());
         nn.init_weights();
-        nn.save(&path).unwrap();
-        let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
-        assert_eq!(back.mpc_table(), None);
+        let mut bytes = Vec::new();
+        nn.write_to(&mut bytes).unwrap();
+        let read = |bytes: &[u8]| {
+            let mut back = Nnue::new(test_patterns());
+            back.read_from(&mut &bytes[..]).map(|()| back)
+        };
+        assert_eq!(read(&bytes).unwrap().mpc_table(), None);
 
-        nn.set_mpc_table(Some(table_for_test()));
-        nn.save(&path).unwrap();
-        let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
+        bytes.extend_from_slice(b"MPCALPHA");
+        for v in [1u32, 2, 10, 20, 40] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[7; 2 * 16 * 4]);
+        assert!(read(&bytes[..bytes.len() - 1]).is_err());
+        table_for_test().write_to(&mut bytes).unwrap();
+        let back = read(&bytes).unwrap();
         assert_eq!(back.mpc_table(), Some(&table_for_test()));
-        assert_eq!(back.mpc_alpha(), None);
-
-        nn.set_mpc_alpha(Some(alpha_for_test()));
-        nn.save(&path).unwrap();
-        let mut back = Nnue::new(test_patterns());
-        back.load(&path).unwrap();
-        assert_eq!(back.mpc_table(), Some(&table_for_test()));
-        assert_eq!(back.mpc_alpha(), Some(&alpha_for_test()));
-
-        std::fs::remove_file(&path).ok();
-        std::fs::remove_dir(&dir).ok();
+        assert_eq!(back.ft, nn.ft, "the weights before it are untouched");
     }
 
     #[test]
@@ -2816,22 +2676,6 @@ mod tests {
         huge.extend_from_slice(&u32::MAX.to_le_bytes());
         huge.extend_from_slice(&1u32.to_le_bytes());
         assert!(MpcTable::read_body(&mut huge.as_slice()).is_err());
-    }
-
-    #[test]
-    fn alpha_is_the_cell_at_a_measured_point_and_the_mean_halfway() {
-        let a = alpha_for_test();
-        let (own, opp) = (10, 4); // buckets 2 and 0
-        let cell = |d: usize, e: usize| a.cell(d, e, 2, 0);
-        assert_eq!(a.value(10, 20, own, opp), cell(0, 0));
-        assert_eq!(a.value(18, 40, own, opp), cell(1, 1));
-        let mid = (cell(0, 0) + cell(0, 1) + cell(1, 0) + cell(1, 1)) / 4.0;
-        assert!((a.value(14, 30, own, opp) - mid).abs() < 1e-6);
-        assert_eq!(
-            a.value(30, 60, own, opp),
-            cell(1, 1),
-            "beyond the last points it holds"
-        );
     }
 
     #[test]

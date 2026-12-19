@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use crate::book::{Book, BookCandidate};
 use crate::clock::ClockSearch;
-use crate::midgame::{NnueSearch, SharedTt, StopHandle};
 use crate::nnue::Nnue;
 use crate::order::OrderEval;
 use crate::pattern::KUROOBI_PATTERNS_UNTIED;
 use crate::solver::{final_score, EndSolverMode, EndSolverResult, Solver};
+use crate::stop::StopHandle;
 use crate::{Board, Position};
 
 /// A search value as discs for the screen, clamped to the board.
@@ -64,15 +64,11 @@ pub struct EngineConfig {
 }
 
 impl EngineConfig {
-    /// The megabytes of transposition tables a game searches with: on a clock, the clock
-    /// search's table and the solver's; at a level, the midgame search's and the solver's.
-    pub fn table_mb(&self, on_clock: bool) -> f64 {
-        let mid = if on_clock {
-            crate::clock::table_bytes(self.midgame_hash_bits)
-        } else {
-            SharedTt::bytes(self.midgame_hash_bits)
-        };
-        (mid + crate::solver::table_bytes(self.solver_hash_bits)) as f64 / (1u64 << 20) as f64
+    /// The megabytes of transposition tables a game searches with: the search's and the solver's.
+    pub fn table_mb(&self) -> f64 {
+        (crate::clock::table_bytes(self.midgame_hash_bits)
+            + crate::solver::table_bytes(self.solver_hash_bits)) as f64
+            / (1u64 << 20) as f64
     }
 }
 
@@ -160,10 +156,8 @@ impl Progress {
 
 pub struct Engine {
     order: std::sync::Arc<OrderEval>,
-    search: NnueSearch,
+    search: ClockSearch,
     /// Built on the first move played on a clock.
-    clock: Option<ClockSearch>,
-    nnue: std::sync::Arc<Nnue>,
     solver: Solver,
     config: EngineConfig,
     stop: StopHandle,
@@ -295,6 +289,16 @@ impl EngineAssets {
 }
 
 /// The ProbCut confidence a level solves `empties` at selectively; `None` where it solves exactly or searches.
+fn at_level(c: &crate::clock::Choice) -> MoveEval {
+    MoveEval {
+        pos: c.mv,
+        value: stone_scale(c.score as f32),
+        depth: c.depth as u32,
+        mpc_t: crate::clock::margin_sigmas(c.margin),
+        ..Default::default()
+    }
+}
+
 fn selective_t(c: &EngineConfig, empties: u8) -> Option<f32> {
     if c.depth < SELECTIVE_MIN_DEPTH || empties <= c.solve_empties {
         return None;
@@ -399,18 +403,18 @@ impl Engine {
     /// Builds an engine on weights already loaded, so many engines share one copy.
     pub fn with_assets(assets: EngineAssets, config: EngineConfig) -> Result<Engine, String> {
         let (order, nn) = (assets.order, assets.nnue);
-        let tt = std::sync::Arc::new(SharedTt::new(config.midgame_hash_bits));
         let progress = std::sync::Arc::new(Progress::default());
-        let mut search = NnueSearch::new(nn.clone(), tt.clone());
-        let nnue = nn.clone();
-        search.set_progress(Some(progress.clone()));
-        search.threads = config.threads;
-        search.mpc = config.mpc;
-        let mut solver = Solver::new(config.solver_hash_bits);
-        solver.set_nnue(nn, tt);
-        solver.set_threads(config.threads);
         let stop = StopHandle::new();
-        search.set_stop(Some(stop.clone()));
+        let mut search = ClockSearch::new(
+            nn,
+            config.midgame_hash_bits,
+            config.threads,
+            Some(stop.clone()),
+        );
+        search.set_probcut(config.mpc);
+        let mut solver = Solver::new(config.solver_hash_bits);
+        solver.set_probe(search.probe());
+        solver.set_threads(config.threads);
         solver.set_stop(Some(stop.clone()));
         let learn_path = config.book.with_file_name("book_learn.txt");
         let base_key = files_key(&[&config.book]);
@@ -426,8 +430,6 @@ impl Engine {
         Ok(Engine {
             order,
             search,
-            clock: None,
-            nnue,
             solver,
             config,
             stop,
@@ -448,7 +450,7 @@ impl Engine {
         &self,
         deadline: Option<crate::time::Instant>,
     ) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
-        Some(crate::midgame::watch_deadline(deadline?, self.stop.clone()))
+        Some(crate::stop::watch_deadline(deadline?, self.stop.clone()))
     }
 
     fn backup_move(
@@ -461,14 +463,8 @@ impl Engine {
             + deadline
                 .saturating_duration_since(now)
                 .mul_f32(BACKUP_SHARE);
-        let (pos, value, _) = self
-            .search
-            .best_move_deadline(board, BACKUP_DEPTH, Some(until));
-        // The backup's own deadline trips the shared stop; left set, it kills the solve at once.
-        if crate::time::Instant::now() >= until {
-            self.stop.reset();
-        }
-        (pos, value)
+        let c = self.search_to(board, BACKUP_DEPTH, Some(until));
+        (c.mv, c.score as f32)
     }
 
     fn stop_watch_done(
@@ -480,6 +476,20 @@ impl Engine {
         let cut = self.stop.is_stopped();
         self.stop.reset();
         cut
+    }
+
+    fn search_to(
+        &mut self,
+        board: &Board,
+        depth: u32,
+        deadline: Option<crate::time::Instant>,
+    ) -> crate::clock::Choice {
+        let progress = &self.progress;
+        let c = self.search.at_depth(board, depth, deadline, &mut |p| {
+            progress.reached(p.depth as u32, Some(p.mv), p.score as f32)
+        });
+        self.other_nodes += c.nodes;
+        c
     }
 
     /// The backup move comes back only when the deadline cut the solve.
@@ -509,7 +519,7 @@ impl Engine {
     }
 
     pub fn nodes(&self) -> u64 {
-        self.search.nodes + self.other_nodes
+        self.other_nodes
     }
 
     pub fn book_size(&self) -> usize {
@@ -550,11 +560,7 @@ impl Engine {
     }
 
     pub fn hint_move(&mut self, board: &Board, pos: Position) {
-        let h = crate::zobrist::board_hash(board.player_bb(), board.opponent_bb());
-        self.search.tt.seed_move(h, pos.index());
-        if let Some(c) = self.clock.as_ref() {
-            c.seed_move(board, pos);
-        }
+        self.search.seed_move(board, pos);
     }
 
     pub fn stop_handle(&self) -> StopHandle {
@@ -579,19 +585,8 @@ impl Engine {
     }
 
     pub fn clear_tables(&mut self) {
-        self.search.clear();
+        self.search.new_game();
         self.solver.clear_tables();
-        if let Some(c) = self.clock.as_mut() {
-            c.new_game();
-        }
-    }
-
-    fn tt_best(&self, board: &Board) -> Option<Position> {
-        let h = crate::zobrist::board_hash(board.player_bb(), board.opponent_bb());
-        self.search
-            .tt
-            .best_move(h)
-            .and_then(|i| Position::from_index(i as u32))
     }
 
     pub fn book_base_value(&self, board: &Board) -> Option<f32> {
@@ -623,11 +618,8 @@ impl Engine {
     pub fn set_threads(&mut self, n: usize) {
         let n = n.max(1);
         self.config.threads = n;
-        self.search.threads = n;
+        self.search.set_threads(n);
         self.solver.set_threads(n);
-        if let Some(c) = self.clock.as_mut() {
-            c.set_threads(n);
-        }
     }
 
     pub fn choose(&mut self, board: &Board) -> MoveEval {
@@ -722,9 +714,8 @@ impl Engine {
             };
         }
         let progress = self.progress.clone();
-        let clock_search = self.clock_search();
         let t0 = crate::time::Instant::now();
-        let c = clock_search.choose(board, clock, |p| {
+        let c = self.search.choose(board, clock, |p| {
             progress.reached(p.depth as u32, Some(p.mv), p.score as f32)
         });
         self.other_nodes += c.nodes;
@@ -732,7 +723,9 @@ impl Engine {
             pos: c.mv,
             value: c.score as f32,
             depth: c.depth as u32,
-            mpc_t: (c.depth > 0).then(|| c.margin as f32 / 2.0),
+            mpc_t: (c.depth > 0)
+                .then(|| crate::clock::margin_sigmas(c.margin))
+                .flatten(),
             budget: Some(c.deadline.saturating_duration_since(t0)),
             ..Default::default()
         };
@@ -760,19 +753,7 @@ impl Engine {
         board: &Board,
         clock: std::time::Duration,
     ) -> std::time::Duration {
-        self.clock_search().budget(board, clock)
-    }
-
-    /// The clock search, built on the first move played on a clock.
-    fn clock_search(&mut self) -> &mut ClockSearch {
-        let (nnue, bits, threads, stop) = (
-            self.nnue.clone(),
-            self.config.midgame_hash_bits,
-            self.config.threads,
-            self.stop.clone(),
-        );
-        self.clock
-            .get_or_insert_with(|| ClockSearch::new(nnue, bits, threads, Some(stop)))
+        self.search.budget(board, clock)
     }
 
     /// While the opponent thinks on `board`, searches it on the clock search on a budget of `span`
@@ -783,7 +764,7 @@ impl Engine {
         if board.is_game_over() || self.stop.is_stopped() {
             return;
         }
-        self.other_nodes += self.clock_search().ponder(board, span);
+        self.other_nodes += self.search.ponder(board, span);
     }
 
     pub fn choose_within(
@@ -855,15 +836,12 @@ impl Engine {
                 ..Default::default()
             }
         } else {
-            let (pos, value, reached) = self.search.best_move_deadline(board, c.depth, deadline);
-            let cut = self.stop.is_stopped();
+            let depth = c.depth;
+            let found = self.search_to(board, depth, deadline);
             self.stop.reset();
             MoveEval {
-                pos,
-                value: stone_scale(value),
-                depth: reached,
-                cut,
-                ..Default::default()
+                cut: found.depth < depth.min(u32::from(board.empty_count())) as i32,
+                ..at_level(&found)
             }
         }
     }
@@ -906,8 +884,7 @@ impl Engine {
             let Some(p) = self
                 .solver
                 .table_move(&b)
-                .or_else(|| self.clock.as_ref()?.table_move(&b))
-                .or_else(|| self.tt_best(&b))
+                .or_else(|| self.search.table_move(&b))
                 .filter(|p| b.movable() >> p.index() & 1 == 1)
             else {
                 break;
@@ -1025,13 +1002,7 @@ impl Engine {
                 ..Default::default()
             }
         } else {
-            let (pos, value, reached) = self.search.best_move_deadline(board, depth, None);
-            MoveEval {
-                pos,
-                value: stone_scale(value),
-                depth: reached,
-                ..Default::default()
-            }
+            at_level(&self.search_to(board, depth, None))
         }
     }
 
@@ -1050,7 +1021,7 @@ impl Engine {
             let mut all_exact = true;
             for pos in board.movable_iter() {
                 if self.stop.is_stopped() {
-                    self.search.clear();
+                    self.search.clear_table();
                     return;
                 }
                 let mut child = *board;
@@ -1077,13 +1048,15 @@ impl Engine {
                     }
                 } else {
                     all_exact = false;
-                    self.search.clear();
-                    let (_, v, reached) = self.search.best_move_deadline(&child, depth, None);
+                    self.search.clear_table();
+                    let c = self.search.at_depth(&child, depth, None, &mut |_| {});
+                    self.other_nodes += c.nodes;
+                    let ev = at_level(&c);
                     MoveEval {
                         pos: Some(pos),
-                        value: stone_scale(-v),
-                        depth: reached + 1, // child at d = d+1 plies from the parent
-                        ..Default::default()
+                        value: -ev.value,
+                        depth: ev.depth + 1, // child at d = d+1 plies from the parent
+                        ..ev
                     }
                 };
                 out.push((pos, ev));
@@ -1095,7 +1068,7 @@ impl Engine {
             }
             depth = next_hint_depth(depth, full);
         }
-        self.search.clear();
+        self.search.clear_table();
     }
 }
 
@@ -1189,8 +1162,7 @@ mod tests {
             solver_hash_bits: 26,
             ..Default::default()
         };
-        assert_eq!(cfg.table_mb(true), 1024.0 + 2048.0);
-        assert_eq!(cfg.table_mb(false), 2048.0 + 2048.0);
+        assert_eq!(cfg.table_mb(), 1024.0 + 2048.0);
     }
 
     #[test]

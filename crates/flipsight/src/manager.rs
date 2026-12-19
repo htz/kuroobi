@@ -179,8 +179,8 @@ pub struct Tables {
     pub min: u32,
     /// The midgame and the endgame table's.
     pub max: [u32; 2],
-    /// Bytes an entry of the clock search's, the midgame search's and the solver's table takes.
-    pub entry: [usize; 3],
+    /// Bytes an entry of the search's and the solver's table takes.
+    pub entry: [usize; 2],
     /// This machine's memory, in bytes.
     pub memory: u64,
 }
@@ -193,7 +193,6 @@ fn tables() -> Tables {
         max: ggs::env::hash_bits_max(),
         entry: [
             kuroobi::clock::table_bytes(10) >> 10,
-            kuroobi::midgame::SharedTt::bytes(12) >> 12,
             kuroobi::solver::table_bytes(10) >> 10,
         ],
         memory: ggs::env::total_memory(),

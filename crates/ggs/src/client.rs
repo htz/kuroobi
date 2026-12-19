@@ -476,7 +476,7 @@ fn opts() -> &'static Options {
 
 pub fn spawn(
     host: Arc<dyn Host>,
-    local_stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
 ) -> Handle {
     spawn_with(host, local_stop, Options::default())
 }
@@ -484,7 +484,7 @@ pub fn spawn(
 /// One client per process: the server, the account and the options are process-wide.
 pub fn spawn_with(
     host: Arc<dyn Host>,
-    local_stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
     options: Options,
 ) -> Handle {
     let _ = OPTIONS.set(options);
@@ -800,7 +800,7 @@ struct Ctx {
     /// A password changed in this session, used by the next reconnect.
     pw_changed: Option<String>,
     host: Arc<dyn Host>,
-    stop: Option<kuroobi::midgame::StopHandle>,
+    stop: Option<kuroobi::stop::StopHandle>,
     snap: Arc<Mutex<Snapshot>>,
     engine: Option<Engine>,
     engine_cfg: EngineConfig,
@@ -816,7 +816,7 @@ struct Ctx {
     watchers: HashMap<String, std::collections::BTreeSet<String>>,
     /// Match ids whose observers have been asked for since we joined them.
     watch_asked: std::collections::HashSet<String>,
-    local_stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
     pending_watch: HashMap<String, Instant>,
     workers: Vec<EngineWorker>,
     /// Wakes the session when a worker has its move.
@@ -1060,7 +1060,7 @@ fn say(ctx: &mut Ctx, send: &mut impl FnMut(String), cmd: impl Into<String>) {
 fn new_ctx(
     host: Arc<dyn Host>,
     snap: Arc<Mutex<Snapshot>>,
-    local_stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
 ) -> Ctx {
     let res = resources();
     let engine_cfg = opts().engine.clone().unwrap_or_else(|| EngineConfig {
@@ -1112,7 +1112,7 @@ fn run(
     host: Arc<dyn Host>,
     rx: Receiver<Cmd>,
     snap: Arc<Mutex<Snapshot>>,
-    local_stop: Arc<Mutex<Option<kuroobi::midgame::StopHandle>>>,
+    local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
 ) {
     let mut ctx = new_ctx(host, snap, local_stop);
     if opts().persist {

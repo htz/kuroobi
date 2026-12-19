@@ -22,5 +22,5 @@
 <rect x="24" y="198" width="11" height="11" rx="2" fill="#ef7a7a"/>
 <text x="42" y="207" font-size="11" font-weight="600" fill="#1f2328">Exact solve</text>
 <text x="152" y="207" font-size="11" fill="#59636e">Once the widest margin is done: to the end without pruning, within the same move's time</text>
-<text x="24" y="232" font-size="10.5" fill="#59636e">Without a clock (fixed levels, analysis) the midgame search runs to the level's depth and the solve starts at its empties.</text>
+<text x="24" y="232" font-size="10.5" fill="#59636e">Without a clock (fixed levels, analysis) the same search runs to the level's depth and the solve starts at its empties.</text>
 </svg>

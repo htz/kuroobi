@@ -1,5 +1,5 @@
-//! The search for games on a clock: one alpha-beta search from the first move to the solve.
-//! Iterative deepening by two plies up to the full depth, then the same full-depth search again
+//! The search: on a clock, one alpha-beta search from the first move to the solve; or to a fixed depth.
+//! On a clock, iterative deepening by two plies up to the full depth, then the same full-depth search again
 //! with ever wider ProbCut margins until only the exact solve is left. Integer disc scores,
 //! siblings shared among threads, and a time rule from the clock alone.
 
@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use crate::bitboard;
 use crate::fan::{AbortChain, FanList, HasKids, Kids};
-use crate::midgame::StopHandle;
 use crate::nnue::{MpcSigma, MpcTable, Nnue};
 use crate::pattern_index::PatternIndices;
 use crate::solver::final_score_bb;
+use crate::stop::StopHandle;
 use crate::zobrist;
 use crate::{Board, Position};
 
@@ -28,6 +28,8 @@ pub const PROBE_DEPTH: [i8; 35] = [
 ];
 /// ProbCut margins in half-sigmas, widened one step per full-depth pass; after the last, the solve.
 const MARGINS: [i32; 5] = [3, 4, 5, 6, 8];
+/// The margin of a search without ProbCut: its entries serve every other search, and none of theirs serve it.
+const NO_PROBCUT: i32 = u8::MAX as i32;
 /// On the measured table's sigma, for the error probes add inside probes. Drift from the search without
 /// ProbCut at depth 17, 25 empties: 0.78 discs at 1.0, 0.66 here, 0.40 at 1.33 for 1.6x the time.
 const TABLE_SPREAD: f32 = 1.17;
@@ -99,6 +101,11 @@ const EXT_MIN_EMPTIES: i32 = 38;
 /// A hard position adds this many average move shares to its budget, up to half the clock.
 const EXT_SHARE: f64 = 1.8;
 const EXT_MAX_SHARE_OF_CLOCK: f64 = 0.5;
+
+/// A [`Choice::margin`] in sigmas; `None` for a search without ProbCut.
+pub fn margin_sigmas(margin: i32) -> Option<f32> {
+    (margin != NO_PROBCUT).then_some(margin as f32 / 2.0)
+}
 
 /// The bytes the clock search's table takes at `bits`.
 pub fn table_bytes(bits: u32) -> usize {
@@ -180,6 +187,12 @@ impl Table {
         }
     }
 
+    fn mark_used(&self) {
+        if !self.used.load(Relaxed) {
+            self.used.store(true, Relaxed);
+        }
+    }
+
     fn clear(&self, threads: usize) {
         if !self.used.swap(false, Relaxed) {
             return;
@@ -256,7 +269,7 @@ impl Table {
 #[repr(align(128))]
 struct Shared {
     nn: Arc<Nnue>,
-    table: Table,
+    table: Arc<Table>,
     /// Without a measured table or sigma the model searches without ProbCut.
     sigma: Option<MpcSigma>,
     /// Supersedes `sigma` where the weights carry it.
@@ -266,6 +279,36 @@ struct Shared {
     deadline_ns: AtomicU64,
     epoch: Instant,
     stop: Option<StopHandle>,
+}
+
+impl Shared {
+    fn new(nn: Arc<Nnue>, table: Arc<Table>, stop: Option<StopHandle>) -> Shared {
+        Shared {
+            sigma: nn.mpc_sigma(),
+            table_mpc: nn.mpc_table().cloned(),
+            nn,
+            table,
+            timeout: AtomicBool::new(false),
+            deadline_ns: AtomicU64::new(u64::MAX),
+            epoch: Instant::now(),
+            stop,
+        }
+    }
+
+    /// A new search until `deadline`, if there is one.
+    fn begin(&self, deadline: Option<Instant>) {
+        self.table.generation.fetch_add(1, Relaxed);
+        self.table.mark_used();
+        self.timeout.store(false, Relaxed);
+        self.set_deadline(deadline);
+    }
+
+    fn set_deadline(&self, deadline: Option<Instant>) {
+        let ns = deadline.map_or(u64::MAX, |d| {
+            d.saturating_duration_since(self.epoch).as_nanos() as u64
+        });
+        self.deadline_ns.store(ns, Relaxed);
+    }
 }
 
 /// The clock left to spend on `b` and the moves it is spread over.
@@ -626,7 +669,9 @@ impl Worker<'_> {
             }
         }
 
-        let probe = PROBE_DEPTH.get(depth as usize).filter(|&&d| d >= 0 && !pv);
+        let probe = PROBE_DEPTH
+            .get(depth as usize)
+            .filter(|&&d| d >= 0 && !pv && self.margin != NO_PROBCUT);
         let fit = probe.and_then(|&d1| match (&self.sh.table_mpc, self.sh.sigma) {
             (Some(t), _) => {
                 let (mu, sigma) = t.value(empties as u32, depth as u32);
@@ -1051,6 +1096,40 @@ pub struct ClockSearch {
     /// Index into `MARGINS` (its length: the solve), carried over while searches start at the full depth.
     step: usize,
     first_move: bool,
+    probcut: bool,
+}
+
+/// Single-threaded null-window searches without ProbCut; no deadline or stop reaches them.
+#[derive(Clone)]
+pub struct Probe {
+    sh: Arc<Shared>,
+}
+
+impl Probe {
+    pub fn eval(&self, b: &Board) -> f32 {
+        let acc = self.sh.nn.indices(b.black, b.white);
+        self.sh.nn.eval_from_indices(&acc, b)
+    }
+
+    /// Whether `b` is worth `bound` or more at `depth`, and the nodes it took.
+    pub fn reaches(&self, b: &Board, depth: i32, bound: i32) -> (bool, u64) {
+        let acc = self.sh.nn.indices(b.black, b.white);
+        let mut w = Worker {
+            sh: &self.sh,
+            nodes: 0,
+            history: [[0; 64]; 2],
+            margin: NO_PROBCUT,
+            root_mask: 0,
+            root_depth: -1,
+            stop: None,
+            pool: None,
+            expect_all: false,
+            probe: true,
+        };
+        self.sh.table.mark_used();
+        let r = w.search(b, &acc, depth, bound - 1, bound, false);
+        (r.is_some_and(|(v, _)| v >= bound), w.nodes)
+    }
 }
 
 impl Drop for ClockSearch {
@@ -1068,33 +1147,7 @@ impl ClockSearch {
         threads: usize,
         stop: Option<StopHandle>,
     ) -> ClockSearch {
-        ClockSearch::build(nn, table_bits, threads, stop, true)
-    }
-
-    /// One thread searching without ProbCut, for measuring ProbCut itself.
-    pub fn without_probcut(nn: Arc<Nnue>, table_bits: u32) -> ClockSearch {
-        ClockSearch::build(nn, table_bits, 1, None, false)
-    }
-
-    fn build(
-        nn: Arc<Nnue>,
-        table_bits: u32,
-        threads: usize,
-        stop: Option<StopHandle>,
-        probcut: bool,
-    ) -> ClockSearch {
-        let sigma = nn.mpc_sigma().filter(|_| probcut);
-        let mpc = nn.mpc_table().filter(|_| probcut).cloned();
-        let sh = Arc::new(Shared {
-            nn,
-            table: Table::new(table_bits),
-            sigma,
-            table_mpc: mpc,
-            timeout: AtomicBool::new(false),
-            deadline_ns: AtomicU64::new(u64::MAX),
-            epoch: Instant::now(),
-            stop,
-        });
+        let sh = Arc::new(Shared::new(nn, Arc::new(Table::new(table_bits)), stop));
         ClockSearch {
             pool: (threads > 1).then(|| Pool::start(threads - 1, &sh)),
             sh,
@@ -1102,6 +1155,18 @@ impl ClockSearch {
             history: [[0; 64]; 2],
             step: 0,
             first_move: true,
+            probcut: true,
+        }
+    }
+
+    pub fn set_probcut(&mut self, on: bool) {
+        self.probcut = on;
+    }
+
+    /// Searches without ProbCut on this search's table, for the endgame solver's probes.
+    pub fn probe(&self) -> Probe {
+        Probe {
+            sh: Arc::new(Shared::new(self.sh.nn.clone(), self.sh.table.clone(), None)),
         }
     }
 
@@ -1129,7 +1194,7 @@ impl ClockSearch {
     pub fn seed_move(&self, b: &Board, pos: Position) {
         let h = zobrist::board_hash(b.player_bb(), b.opponent_bb());
         if self.sh.table.get(h).is_none() {
-            self.sh.table.used.store(true, Relaxed);
+            self.sh.table.mark_used();
             self.sh.table.put(
                 h,
                 Entry {
@@ -1147,19 +1212,45 @@ impl ClockSearch {
     /// `b`'s value at each of `depths` (ascending), deepened on one table as a game's passes are.
     pub fn values_at(&mut self, b: &Board, depths: &[u32]) -> Vec<Option<i32>> {
         self.new_game();
-        self.sh.timeout.store(false, Relaxed);
-        self.sh.deadline_ns.store(u64::MAX, Relaxed);
+        self.sh.begin(None);
         depths
             .iter()
             .map(|&d| self.pass(b, d as i32, MIN, MAX, 0).0.map(|(v, _)| v))
             .collect()
     }
 
-    pub fn new_game(&mut self) {
+    pub fn clear_table(&mut self) {
         self.sh.table.clear(self.threads);
+    }
+
+    pub fn new_game(&mut self) {
+        self.clear_table();
         self.history = [[0; 64]; 2];
         self.step = 0;
         self.first_move = true;
+    }
+
+    fn margin(&self) -> i32 {
+        if self.probcut {
+            MARGINS[self.step]
+        } else {
+            NO_PROBCUT
+        }
+    }
+
+    fn worker(&self, root_depth: i32, margin: i32) -> Worker<'_> {
+        Worker {
+            sh: &self.sh,
+            nodes: 0,
+            history: self.history,
+            margin,
+            root_mask: 0,
+            root_depth,
+            stop: None,
+            pool: None,
+            expect_all: false,
+            probe: false,
+        }
     }
 
     /// One pass at `depth` over [alpha, beta] on all threads; `None` if it was stopped.
@@ -1173,22 +1264,129 @@ impl ClockSearch {
         root_mask: u64,
     ) -> (Option<(i32, u8)>, u64) {
         let acc = self.sh.nn.indices(b.black, b.white);
-        let mut w = Worker {
-            sh: &self.sh,
-            nodes: 0,
-            history: self.history,
-            margin: MARGINS[self.step],
-            root_mask,
-            root_depth: depth,
-            stop: None,
-            pool: self.pool.clone(),
-            expect_all: false,
-            probe: false,
-        };
+        let mut w = self.worker(depth, self.margin());
+        w.root_mask = root_mask;
+        w.pool = self.pool.clone();
         let r = w.search(b, &acc, depth, alpha, beta, true);
         let (nodes, history) = (w.nodes, w.history);
         self.history = history;
         (r, nodes)
+    }
+
+    fn decay_history(&mut self) {
+        for v in self.history.iter_mut().flatten() {
+            *v /= HISTORY_DECAY;
+        }
+    }
+
+    /// Passes at `depth`, the window widened until the value is inside it: the last one's result,
+    /// whether it failed low, and the nodes.
+    fn widening_pass(
+        &mut self,
+        b: &Board,
+        depth: i32,
+        alpha: &mut i32,
+        beta: &mut i32,
+    ) -> (Option<(i32, u8)>, bool, u64) {
+        let (mut result, mut fail_low, mut nodes) = (None, false, 0);
+        loop {
+            let (r, n) = self.pass(b, depth, *alpha, *beta, 0);
+            nodes += n;
+            let Some((s, mv)) = r else { break };
+            result = Some((s, mv));
+            fail_low = s <= *alpha;
+            if s > *alpha && s < *beta {
+                break;
+            }
+            *alpha = (*alpha).min(s - 2);
+            *beta = (*beta).max(s + 2);
+            if s <= MIN + 1 || s >= MAX - 1 {
+                (*alpha, *beta) = (MIN, MAX);
+            }
+        }
+        (result, fail_low, nodes)
+    }
+
+    /// The move worth `score` where the search scores the last empties without naming one.
+    fn exact_move(&self, b: &Board, score: i32) -> Option<Position> {
+        b.movable_iter().find(|&pos| {
+            let mut kid = *b;
+            kid.make_move_bits(pos);
+            let mut w = self.worker(0, NO_PROBCUT);
+            -w.exact(kid.player_bb(), kid.opponent_bb(), MIN, MAX, false) == score
+        })
+    }
+
+    /// `b` searched to exactly `depth` plies, deepening two at a time so every pass has its parity.
+    /// `depth` in the answer is the last one finished: less when the stop or `deadline` came first.
+    /// What the moves on a clock carry over is left as it was.
+    pub fn at_depth(
+        &mut self,
+        b: &Board,
+        depth: u32,
+        deadline: Option<Instant>,
+        on_pass: &mut dyn FnMut(Pass),
+    ) -> Choice {
+        let t0 = Instant::now();
+        let mut out = Choice {
+            mv: None,
+            score: 0,
+            depth: 0,
+            margin: self.margin(),
+            solve: false,
+            deadline: deadline.unwrap_or(t0),
+            nodes: 0,
+        };
+        let moves = b.movable();
+        if moves == 0 {
+            let mut passed = *b;
+            passed.pass();
+            if passed.movable() == 0 {
+                out.score = final_score_bb(b.player_bb(), b.opponent_bb());
+                return out;
+            }
+            let reply = self.at_depth(&passed, depth, deadline, &mut |_| {});
+            return Choice {
+                mv: None,
+                score: -reply.score,
+                ..reply
+            };
+        }
+        let step = std::mem::take(&mut self.step);
+        out.margin = self.margin();
+        self.sh.begin(deadline);
+        self.decay_history();
+        let target = (depth as i32).clamp(1, b.empty_count() as i32);
+        let half = deadline.map(|d| d.saturating_duration_since(t0).mul_f64(SETTLED_SHARE));
+        let (mut alpha, mut beta) = (MIN, MAX);
+        let mut d = 2 - target % 2;
+        while d <= target && half.is_none_or(|h| out.depth == 0 || t0.elapsed() < h) {
+            let (r, _, nodes) = self.widening_pass(b, d, &mut alpha, &mut beta);
+            out.nodes += nodes;
+            let Some((s, mv)) = r.filter(|_| !self.sh.timeout.load(Relaxed)) else {
+                break;
+            };
+            out.mv = match mv {
+                NO_MOVE => self.exact_move(b, s),
+                mv => Some(Position(mv)),
+            };
+            (out.score, out.depth) = (s, d);
+            on_pass(Pass {
+                depth: d,
+                margin: out.margin,
+                mv: out.mv.unwrap_or(Position(moves.trailing_zeros() as u8)),
+                score: s,
+            });
+            (alpha, beta) = (s - 2, s + 2);
+            d += 2;
+        }
+        self.step = step;
+        out.mv = out
+            .mv
+            .or_else(|| self.table_move(b))
+            .filter(|p| moves >> p.index() & 1 == 1)
+            .or(Some(Position(moves.trailing_zeros() as u8)));
+        out
     }
 
     /// Searches the opponent's position `b` while it thinks, until the stop or on a budget of `span`
@@ -1244,14 +1442,8 @@ impl ClockSearch {
         // A forced move still needs its value (it is reported and graphed), so it gets one pass.
         let forced = moves.count_ones() == 1;
         let sh = self.sh.clone();
-        sh.table.generation.fetch_add(1, Relaxed);
-        sh.table.used.store(true, Relaxed);
-        for v in self.history.iter_mut().flatten() {
-            *v /= HISTORY_DECAY;
-        }
-        sh.timeout.store(false, Relaxed);
-        sh.deadline_ns
-            .store((deadline - sh.epoch).as_nanos() as u64, Relaxed);
+        sh.begin(Some(deadline));
+        self.decay_history();
 
         let full = 64 - discs;
         let mut depth = (6 + discs % 2).min(full);
@@ -1267,25 +1459,8 @@ impl ClockSearch {
                 out.solve = true;
                 break;
             }
-            let mut fail_low = false;
-            let mut result = None;
-            loop {
-                let (r, nodes) = self.pass(b, depth, alpha, beta, 0);
-                out.nodes += nodes;
-                let Some((s, mv)) = r else { break };
-                result = Some((s, mv));
-                if s > alpha && s < beta {
-                    fail_low = false;
-                    break;
-                }
-                fail_low = s <= alpha;
-                alpha = alpha.min(s - 2);
-                beta = beta.max(s + 2);
-                if s <= MIN + 1 || s >= MAX - 1 {
-                    alpha = MIN;
-                    beta = MAX;
-                }
-            }
+            let (result, fail_low, nodes) = self.widening_pass(b, depth, &mut alpha, &mut beta);
+            out.nodes += nodes;
             let timeout = sh.timeout.load(Relaxed);
             let mut changed = false;
             if let Some((s, mv)) = result {
@@ -1295,7 +1470,7 @@ impl ClockSearch {
                     best = mv;
                     out.score = s;
                     out.depth = depth;
-                    out.margin = MARGINS[self.step];
+                    out.margin = self.margin();
                     on_pass(Pass {
                         depth,
                         margin: out.margin,
@@ -1331,8 +1506,7 @@ impl ClockSearch {
                         budget = (budget + extra).min(cap).max(budget);
                         deadline = t0 + Duration::from_secs_f64(budget);
                         out.deadline = deadline;
-                        sh.deadline_ns
-                            .store((deadline - sh.epoch).as_nanos() as u64, Relaxed);
+                        sh.set_deadline(Some(deadline));
                     }
                 }
                 if sh.timeout.load(Relaxed) {
@@ -1379,6 +1553,105 @@ mod tests {
         let mv = c.mv.expect("no move");
         assert_eq!(b.movable() >> mv.index() & 1, 1);
         assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+
+    fn lines(n: u64, plies: u32) -> Vec<Board> {
+        (0..n)
+            .map(|seed| {
+                let mut b = Board::new();
+                let mut x = seed + 1;
+                for _ in 0..plies {
+                    if b.movable() == 0 {
+                        b.pass();
+                    }
+                    let moves: Vec<_> = b.movable_iter().collect();
+                    if moves.is_empty() {
+                        break;
+                    }
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    b.make_move_bits(moves[(x >> 33) as usize % moves.len()]);
+                }
+                b
+            })
+            .collect()
+    }
+
+    /// The value by definition: every move, no window, no table.
+    fn reference(s: &ClockSearch, b: &Board, depth: i32) -> i32 {
+        if b.movable() == 0 {
+            let mut p = *b;
+            p.pass();
+            return if p.movable() == 0 {
+                final_score_bb(b.player_bb(), b.opponent_bb())
+            } else {
+                -reference(s, &p, depth)
+            };
+        }
+        if depth <= 0 && 64 - i32::from(b.empty_count()) <= EXACT_DISCS {
+            return s.worker(0, 0).eval(b, &s.sh.nn.indices(b.black, b.white));
+        }
+        b.movable_iter()
+            .map(|pos| {
+                let mut kid = *b;
+                kid.make_move_bits(pos);
+                -reference(s, &kid, depth - 1)
+            })
+            .max()
+            .unwrap()
+    }
+
+    fn random_net(probcut: bool) -> ClockSearch {
+        let mut nn = Nnue::new(KUROOBI_PATTERNS_UNTIED);
+        nn.init_weights();
+        nn.quantize();
+        let mut s = ClockSearch::new(Arc::new(nn), 16, 1, None);
+        s.set_probcut(probcut);
+        s
+    }
+
+    #[test]
+    fn a_fixed_depth_is_searched_to_that_depth_and_agrees_with_a_plain_negamax() {
+        let mut s = random_net(false);
+        for plies in [12, 33, 48, 55, 58] {
+            for b in lines(4, plies) {
+                for depth in 1..=4 {
+                    s.new_game();
+                    let c = s.at_depth(&b, depth, None, &mut |_| {});
+                    let want = reference(&s, &b, depth as i32);
+                    assert_eq!(c.score, want, "depth {depth}: {b:?}");
+                    let Some(mv) = c.mv else { continue };
+                    assert_eq!(c.depth, (depth as i32).min(i32::from(b.empty_count())));
+                    let mut kid = b;
+                    kid.make_move(mv).unwrap();
+                    assert_eq!(-reference(&s, &kid, depth as i32 - 1), want, "{mv:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_probe_tells_whether_the_value_reaches_the_bound() {
+        let s = random_net(true);
+        for b in lines(8, 30).iter().filter(|b| b.movable() != 0) {
+            let v = reference(&s, b, 3);
+            assert!(s.probe().reaches(b, 3, v).0);
+            assert!(!s.probe().reaches(b, 3, v + 1).0);
+        }
+    }
+
+    #[test]
+    fn a_deadline_cuts_a_fixed_depth_to_the_last_one_finished() {
+        for threads in [1, 4] {
+            let mut s = search();
+            s.set_threads(threads);
+            let t0 = Instant::now();
+            let until = t0 + Duration::from_millis(300);
+            let b = lines(1, 12)[0];
+            let c = s.at_depth(&b, 40, Some(until), &mut |_| {});
+            assert!(t0.elapsed() < Duration::from_secs(2));
+            assert!((1..40).contains(&c.depth), "{c:?}");
+            assert_eq!(b.movable() >> c.mv.unwrap().index() & 1, 1);
+        }
     }
 
     #[test]

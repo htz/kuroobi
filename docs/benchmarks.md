@@ -30,7 +30,7 @@ opening book, on the machine described under the
 
 ### At a fixed depth (evaluation compared)
 
-Level 8: an 8-ply midgame search and an exact solve from 16 empties
+Level 8: an 8-ply search and an exact solve from 16 empties
 (KUROOBI as `-l 8 --solve-empties 16 --no-mpc`). 100 openings per opponent.
 
 | Opponent | W-L-D | Score |

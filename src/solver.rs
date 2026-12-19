@@ -6,11 +6,12 @@
 
 use crate::bitboard;
 use crate::board::Board;
+use crate::clock::Probe;
 use crate::color::Color;
-use crate::midgame::StopHandle;
 use crate::order::{OrderEval, OrderIndexer, OrderIndices};
 use crate::position::Position;
 use crate::prefetch::l1 as prefetch;
+use crate::stop::StopHandle;
 use crate::zobrist;
 
 const PVS_LIMIT: u8 = 13;
@@ -320,7 +321,7 @@ struct SplitPoint {
     n_moves: usize,
     upper: i32,
     selective: Option<Selectivity>,
-    nnue: Option<NnueProbe>,
+    nnue: Option<Probe>,
     tt: *const HashTable,
     ev: *const OrderEval,
     group: *const AbortFlag<'static>,
@@ -1028,11 +1029,6 @@ pub struct EndSolverResult {
     pub nodes: u64,
 }
 
-pub type NnueProbe = (
-    std::sync::Arc<crate::nnue::Nnue>,
-    std::sync::Arc<crate::midgame::SharedTt>,
-);
-
 /// An entry of a worker's private cache; `best8` is the move plus one, 0 for none.
 #[derive(Clone, Copy)]
 #[repr(C, packed)]
@@ -1126,7 +1122,7 @@ fn zeroed_vec<T>(len: usize) -> Vec<T> {
 pub struct Solver {
     hash_table: HashTable,
     threads: usize,
-    nnue: Option<NnueProbe>,
+    nnue: Option<Probe>,
     scratch: Option<Scratch>,
     /// Set between games.
     wipe: bool,
@@ -1155,7 +1151,7 @@ struct Worker<'a> {
     best: Option<Position>,
     warm_score: Option<i32>,
     selective: Option<Selectivity>,
-    nnue: Option<NnueProbe>,
+    nnue: Option<Probe>,
 }
 
 impl<'a> Worker<'a> {
@@ -1280,12 +1276,8 @@ impl Solver {
         }
     }
 
-    pub fn set_nnue(
-        &mut self,
-        nn: std::sync::Arc<crate::nnue::Nnue>,
-        tt: std::sync::Arc<crate::midgame::SharedTt>,
-    ) {
-        self.nnue = Some((nn, tt));
+    pub fn set_probe(&mut self, probe: Probe) {
+        self.nnue = Some(probe);
     }
 
     /// Makes the next solve start from empty tables, as between games.
@@ -3367,15 +3359,13 @@ impl Worker<'_> {
             );
             return (v >= goal).then_some(upper);
         }
-        let (nn, mtt) = self.nnue.clone()?;
-        let mut acc = nn.indices(board.black, board.white);
-        if nn.eval_from_indices(&acc, board) < gate {
+        let nnue = self.nnue.as_ref()?;
+        if nnue.eval(board) < gate {
             return None;
         }
-        let mut ms = crate::midgame::NnueSearch::new(nn, mtt);
-        let v = ms.negamax(board, &mut acc, 2, goal - CUT_EPS, goal);
-        self.nodes += ms.nodes;
-        (v >= goal).then_some(upper)
+        let (high, nodes) = nnue.reaches(board, 2, goal.ceil() as i32);
+        self.nodes += nodes;
+        high.then_some(upper)
     }
 
     fn two_sided_cut(
@@ -3393,24 +3383,18 @@ impl Worker<'_> {
         let gate = (error - SELECTIVE_GATE_OFFSET).max(1.0);
         let (hi, lo) = (upper as f32 + error, lower as f32 - error);
 
-        if let Some((nn, mtt)) = self.nnue.clone() {
-            const EPS: f32 = 0.01;
-            let mut acc = nn.indices(board.black, board.white);
-            let d0 = nn.eval_from_indices(&acc, board);
-            let mut ms = crate::midgame::NnueSearch::new(nn, mtt);
-            let mut cut = None;
-            if hi < 64.0
-                && d0 >= upper as f32 + gate
-                && ms.negamax(board, &mut acc, pd as u32, hi - EPS, hi) >= hi
-            {
-                cut = Some(upper);
-            } else if lo > -64.0
-                && d0 <= lower as f32 - gate
-                && ms.negamax(board, &mut acc, pd as u32, lo, lo + EPS) <= lo
-            {
-                cut = Some(lower);
-            }
-            self.nodes += ms.nodes;
+        if let Some(nnue) = &self.nnue {
+            let d0 = nnue.eval(board);
+            let (cut, nodes) = if hi < 64.0 && d0 >= upper as f32 + gate {
+                let (high, nodes) = nnue.reaches(board, pd as i32, hi.ceil() as i32);
+                (high.then_some(upper), nodes)
+            } else if lo > -64.0 && d0 <= lower as f32 - gate {
+                let (high, nodes) = nnue.reaches(board, pd as i32, lo.floor() as i32 + 1);
+                ((!high).then_some(lower), nodes)
+            } else {
+                (None, 0)
+            };
+            self.nodes += nodes;
             return cut;
         }
 

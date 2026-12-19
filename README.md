@@ -108,7 +108,7 @@ On a clock, one search plays every move out of book. It deepens two
 plies a pass; once its depth reaches the end of the game it searches the full
 depth again with a wider ProbCut margin each pass, and when the widest
 margin is done it solves without pruning and returns the exact disc
-difference. Without a clock (the fixed levels, analysis) the midgame
+difference. Without a clock (the fixed levels, analysis) the same
 search runs to the level's depth and the solve starts at the level's
 empties.
 
@@ -163,7 +163,7 @@ warm-up the first estimate there. Details in
 |---|---|
 | [Board representation and bit operations](docs/board.md) | The 2×u64 layout, flipping, legal-move generation, position hashing, stable discs |
 | [Evaluation function](docs/eval.md) | Pattern evaluation, incremental indices, NNUE (architecture, integer inference, width) |
-| [Search](docs/search.md) | Search on a clock, midgame search (PVS, ProbCut, parallel search), endgame exact solve, transposition tables |
+| [Search](docs/search.md) | The search on a clock and to a fixed depth (ProbCut, parallel search), endgame exact solve, transposition tables |
 | [Learning](docs/learning.md) | Training data, NNUE training, the GPU step |
 | [Where it stands](docs/benchmarks.md) | Match results and FFO benchmarks |
 | [CLI tools](docs/cli.md) | Commands for self-play data, training, assembling a model, building the book and playing |
@@ -191,10 +191,10 @@ src/
 ├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON / AVX2 / AVX-512)
 ├── record.rs          training record format
 ├── wthor.rs           WTHOR archive reader (.wtb)
-├── clock.rs           the search for games on a clock, time rule included
-├── fan.rs             siblings shared among threads, for clock.rs and midgame.rs
-├── midgame.rs         NNUE midgame search for fixed levels and analysis: YBWC + Lazy SMP
+├── clock.rs           the search, on a clock or to a fixed depth, time rule included
+├── fan.rs             siblings shared among threads, for clock.rs
 ├── solver.rs          endgame exact solver
+├── stop.rs            stopping a search by hand or at a deadline
 ├── order.rs           the evaluation the solver orders moves with
 ├── stability.rs       stable discs
 ├── book.rs            opening book (8-fold symmetry, randomized within a margin)
