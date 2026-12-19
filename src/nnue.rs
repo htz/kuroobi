@@ -1103,42 +1103,17 @@ impl MpcTable {
     }
 }
 
-/// Passes over the MPCALPHA section older files carry, which no search reads.
-fn skip_alpha(r: &mut impl std::io::Read) -> std::io::Result<()> {
-    let mut counts = [0u8; 8];
-    r.read_exact(&mut counts)?;
-    let [nd, ne] = [0, 4].map(|i| u32::from_le_bytes(counts[i..i + 4].try_into().unwrap()) as u64);
-    let words = nd + ne + nd * ne * 16;
-    let skipped = std::io::copy(
-        &mut std::io::Read::take(&mut *r, words * 4),
-        &mut std::io::sink(),
-    )?;
-    if skipped != words * 4 {
-        return Err(std::io::ErrorKind::UnexpectedEof.into());
-    }
-    Ok(())
-}
-
-/// The optional sections after the weights, in any order, up to the end of the file.
-fn read_sections(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcTable>> {
-    let mut table = None;
-    loop {
-        let mut magic = [0u8; 8];
-        match r.read_exact(&mut magic) {
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(table),
-            Err(e) => return Err(e),
-            Ok(()) => {}
-        }
-        if &magic == b"MPCALPHA" {
-            skip_alpha(r)?;
-        } else if &magic == MpcTable::MAGIC {
-            table = MpcTable::read_body(r)?;
-        } else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "unknown section after the weights",
-            ));
-        }
+/// The table after the weights, where the file carries one.
+fn read_table(r: &mut impl std::io::Read) -> std::io::Result<Option<MpcTable>> {
+    let mut magic = [0u8; 8];
+    match r.read_exact(&mut magic) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(e),
+        Ok(()) if &magic == MpcTable::MAGIC => MpcTable::read_body(r),
+        Ok(()) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unknown section after the weights",
+        )),
     }
 }
 
@@ -2090,7 +2065,7 @@ impl<D: Dims> NnueOf<D> {
         read_into(r, &mut self.so_out_b)?;
         read_into(r, &mut self.pa)?;
         read_into(r, &mut self.pa_bias)?;
-        self.mpc_table = read_sections(&mut r)?;
+        self.mpc_table = read_table(&mut r)?;
         Ok(())
     }
 
@@ -2328,7 +2303,7 @@ impl<D: Dims> NnueOf<D> {
             let n = t.len();
             *t = read_f32s(r, n)?;
         }
-        self.mpc_table = read_sections(r)?;
+        self.mpc_table = read_table(r)?;
         self.sq = stack_q::StackQ::build_from_rows(self, ft_b, pa_b);
         Ok(())
     }
@@ -2621,7 +2596,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_carries_its_table_and_an_older_one_with_an_alpha_section_still_loads() {
+    fn a_file_carries_its_table_and_one_without_it_still_loads() {
         let mut nn = Nnue::new(test_patterns());
         nn.init_weights();
         let mut bytes = Vec::new();
@@ -2632,12 +2607,6 @@ mod tests {
         };
         assert_eq!(read(&bytes).unwrap().mpc_table(), None);
 
-        bytes.extend_from_slice(b"MPCALPHA");
-        for v in [1u32, 2, 10, 20, 40] {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        bytes.extend_from_slice(&[7; 2 * 16 * 4]);
-        assert!(read(&bytes[..bytes.len() - 1]).is_err());
         table_for_test().write_to(&mut bytes).unwrap();
         let back = read(&bytes).unwrap();
         assert_eq!(back.mpc_table(), Some(&table_for_test()));
