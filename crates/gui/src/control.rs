@@ -304,7 +304,7 @@ fn handle(app: &AppHandle, req: &Value) -> Result<Value, String> {
         }
         "call" => {
             let cmd = req["command"].as_str().ok_or("`command` is required")?;
-            if !COMMANDS.iter().any(|(n, _)| *n == cmd) || cmd == "control_reply" {
+            if !COMMANDS.contains(&cmd) || cmd == "control_reply" {
                 return Err(format!("unknown command `{cmd}`"));
             }
             via_screens(
