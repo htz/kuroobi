@@ -230,7 +230,7 @@ pub async fn fs_tally(id: i64) -> records::Tally {
     records::tally(id)
 }
 
-/// Every finished match without moves or evals; `last` few, whole, when given.
+/// The last `last` finished matches (every one without it), whole.
 #[tauri::command]
 pub async fn fs_results(id: i64, last: Option<usize>) -> Vec<serde_json::Value> {
     records::full(id, last)

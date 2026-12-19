@@ -318,7 +318,7 @@ export function App() {
   useEffect(() => { api.engineReady().catch(sayNoEngine); }, []);
   const screenFromControl = useEffectEvent((r: ControlRequest) => {
     switch (r.action ?? 'navigate') {
-      case 'current': return { menu: navRaw, category: settingsCat };
+      case 'current': return { menu: nav, category: settingsCat };
       case 'text': return document.body.innerText.replace(/\n{3,}/g, '\n\n').trim();
       case 'navigate': break;
       default: throw new Error(`unknown action ${r.action}`);
@@ -329,7 +329,8 @@ export function App() {
       setSettingsCat(r.category as SettingsCat);
     }
     setNav(r.menu as NavId);
-    return { menu: r.menu, category: r.category ?? null };
+    // A menu out of reach (Login while online, a bot's page with no bot) shows another one.
+    return { menu: reachable(r.menu as NavId, conn, fs), category: r.category ?? null };
   });
   const runFromControl = useEffectEvent(async (
     command: string, args: Record<string, unknown>, run: () => Promise<unknown>,

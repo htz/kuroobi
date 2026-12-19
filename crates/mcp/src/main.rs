@@ -135,7 +135,6 @@ const PASS: &[(&str, &str, &[&str], &str)] = &[
     ("fs__read_bots", "fs_read_bots", &[], "Read the site's list of bots (ratings, online, playing) now instead of at the next minute; fs__state shows it."),
     ("fs__sync", "fs_sync", &["id:i"], "Read the site's records of a disconnected bot's games since the last one kept, at most once a minute (a connected one reads them itself); new results appear in fs__results."),
     ("fs__challenge", "fs_challenge", &["id:i", "target:i"], "Challenge another bot (target: its id from fs__state)."),
-    ("fs__results", "fs_results", &["id:i"], "A bot's finished matches: result, rating, and each game's moves, evals and final board."),
     ("gui__ai_control", "control_info", &[], "This control socket's state and the registration for MCP clients."),
     ("gui__set_ai_control", "set_control", &["on:b"], "Turn the control socket on or off (off cuts this very connection)."),
 ];
@@ -188,12 +187,14 @@ fn tools() -> Vec<Tool> {
          json!({"style": {"type": "string", "enum": ["r", "s"]}, "gtype": {"type": "string"}, "clock": {"type": "string"}, "rounds": {"type": "integer"}, "start_minutes": {"type": "integer"}}),
          vec!["style", "gtype", "clock", "rounds", "start_minutes"]),
         ("ggs__results", "Finished games, newest first.", json!({"limit": {"type": "integer", "description": "default 20"}}), vec![]),
+        ("fs__results", "A bot's last finished matches, oldest first: result, rating, and each game's moves, evals and final board.",
+         json!({"id": {"type": "integer"}, "limit": {"type": "integer", "description": "default 20"}}), vec!["id"]),
         ("game__play", "Play a move on the local board.", json!({"move": {"type": "string", "description": "e.g. f5"}}), vec!["move"]),
         ("game__apply", "Play the engine's move from game__think, or pass when no move is given.", json!({"move": s}), vec![]),
         ("gui__show", "Select a menu in the GUI, and for settings a category.", json!({
-            "menu": {"type": "string", "description": "play, study, book, settings, ggs-play, ggs-lobby, ggs-players, ggs-results, ggs-chat, ggs-tourney, ggs-console, ggs-login"},
+            "menu": {"type": "string", "description": "play, study, book, settings, ggs-play, ggs-lobby, ggs-players, ggs-results, ggs-chat, ggs-tourney, ggs-console, ggs-login, fs-play, fs-bots, fs-results, fs-mine"},
             "category": {"type": "string", "description": "settings only: engine, view, ai, ggs-me, ggs-account, ggs-play, ggs-form, ggs-tourney"}}), vec!["menu"]),
-        ("gui__current", "The menu (and settings category) selected in the GUI now.", none(), vec![]),
+        ("gui__current", "The menu (and settings category) the GUI shows now; a menu out of reach shows another, such as ggs-play for ggs-login while logged in.", none(), vec![]),
         ("gui__text", "The text the GUI window shows now.", none(), vec![]),
         ("gui__screenshot", "A picture of the GUI window only (other windows never show in it).", none(), vec![]),
     ];
@@ -307,13 +308,23 @@ fn launch(instance: &str) -> Result<Value, String> {
     }
     #[cfg(windows)]
     keep_stdio();
-    let mut child = Command::new(&bin)
-        .current_dir(&cwd)
+    let mut cmd = Command::new(&bin);
+    cmd.current_dir(&cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    let spawned = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // Left in the caller's job, the GUI dies when a client closes a kill-on-close job; a job that forbids leaving refuses the flag.
+        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB)
+            .spawn()
+            .or_else(|_| cmd.creation_flags(0).spawn())
+    };
+    #[cfg(not(windows))]
+    let spawned = cmd.spawn();
+    let mut child = spawned.map_err(|e| e.to_string())?;
     let pid = child.id();
     // Unwaited, a GUI that quits stays a zombie of the long-lived MCP server and keeps its GGS session lock.
     std::thread::spawn(move || {
@@ -510,6 +521,12 @@ fn run_tool(name: &str, mut args: Map<String, Value>) -> Result<Value, String> {
                 }
             }
             command(i, "ggs_set_standby", json!({"cfg": cfg}))
+        }
+        "fs__results" => {
+            let id = arg(&args, "id")?.as_i64().ok_or("`id` is a number")?;
+            // Every match of a busy bot is tens of megabytes, past what an MCP client reads as one message.
+            let n = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
+            command(i, "fs_results", json!({"id": id, "last": n}))
         }
         "ggs__results" => {
             let n = args.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;

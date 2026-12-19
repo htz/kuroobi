@@ -220,7 +220,12 @@ pub fn reply(id: u64, ok: bool, value: Value) {
 
 fn summary(app: &AppHandle) -> Result<Value, String> {
     let st = app.state::<App>();
-    let engine_loaded = st.engine.lock().unwrap().is_some();
+    // A search holds the engine for its whole length; loading only takes it for a moment, so held means loaded.
+    let engine_loaded = match st.engine.try_lock() {
+        Ok(e) => e.is_some(),
+        Err(std::sync::TryLockError::WouldBlock) => true,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().is_some(),
+    };
     let g = st.ggs.lock().unwrap();
     let s = g
         .as_ref()
