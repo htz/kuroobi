@@ -19,14 +19,7 @@ impl manager::Host for FsHost {
         let _ = self.app.emit("fs", snapshot);
     }
     fn notify(&self, title: &str, body: &str) {
-        use tauri_plugin_notification::NotificationExt;
-        let _ = self
-            .app
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show();
+        crate::notify(&self.app, title, body);
     }
 }
 

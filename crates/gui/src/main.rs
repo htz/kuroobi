@@ -23,6 +23,11 @@ use kuroobi::engine::{Engine, EngineConfig};
 use kuroobi::game::Reversi;
 use kuroobi::{Board, Color, Position};
 
+fn notify(app: &tauri::AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
 /// The GGS client's view of the app: state goes to the screen, notices to the OS.
 struct GuiHost {
     app: tauri::AppHandle,
@@ -34,14 +39,7 @@ impl ::ggs::Host for GuiHost {
         let _ = self.app.emit("ggs", snapshot);
     }
     fn notify(&self, title: &str, body: &str) {
-        use tauri_plugin_notification::NotificationExt;
-        let _ = self
-            .app
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show();
+        notify(&self.app, title, body);
     }
     fn local_search_running(&self) -> bool {
         self.activity.lock().unwrap().local.is_some()
@@ -553,6 +551,21 @@ fn ensure_engine(app: &State<App>) -> Result<(), String> {
     ensure_engine_in(&app.engine, &app.stop)
 }
 
+/// Runs `f` on the local engine, built first if it is not there yet.
+async fn with_engine(
+    app: &State<'_, App>,
+    f: impl FnOnce(&mut Engine) + Send + 'static,
+) -> Result<(), String> {
+    let (eng, stop) = (app.engine.clone(), app.stop.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_engine_in(&eng, &stop)?;
+        f(eng.lock().unwrap().as_mut().ok_or("err.engine_not_ready")?);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn engine_ready(app: State<'_, App>) -> Result<(), String> {
     if std::env::var("KUROOBI_GGS_DEMO").is_ok() {
@@ -581,16 +594,7 @@ fn new_game(app: State<App>) -> GameView {
 
 #[tauri::command(async)]
 fn play(app: State<App>, sq: u8) -> Result<GameView, String> {
-    let mut game = app.game.lock().unwrap();
-    let pos = Position::from_index(sq as u32).ok_or("err.bad_square")?;
-    let (mover, from) = (game.board.player(), game.move_count());
-    game.make_move(pos).map_err(|e| format!("{e:?}"))?;
-    auto_pass(&mut game);
-    app.clocks
-        .lock()
-        .unwrap()
-        .moved(mover, from, game.move_count());
-    Ok(view(&game))
+    apply_move(app, Some(sq))
 }
 
 #[tauri::command(async)]
@@ -628,34 +632,12 @@ fn stop_search(app: State<App>) -> Result<(), String> {
 
 #[tauri::command]
 async fn set_use_book(app: State<'_, App>, on: bool) -> Result<(), String> {
-    let (eng, stop) = (app.engine.clone(), app.stop.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        ensure_engine_in(&eng, &stop)?;
-        eng.lock()
-            .unwrap()
-            .as_mut()
-            .ok_or("err.engine_not_ready")?
-            .set_use_book(on);
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    with_engine(&app, move |e| e.set_use_book(on)).await
 }
 
 #[tauri::command]
 async fn set_book_tolerance(app: State<'_, App>, discs: f32) -> Result<(), String> {
-    let (eng, stop) = (app.engine.clone(), app.stop.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        ensure_engine_in(&eng, &stop)?;
-        eng.lock()
-            .unwrap()
-            .as_mut()
-            .ok_or("err.engine_not_ready")?
-            .set_book_tolerance(discs);
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    with_engine(&app, move |e| e.set_book_tolerance(discs)).await
 }
 
 #[tauri::command(async)]
@@ -1001,18 +983,7 @@ async fn set_resource(
 
 #[tauri::command]
 async fn set_levels(app: State<'_, App>, depth: u32, solve_empties: u8) -> Result<(), String> {
-    let (eng, stop) = (app.engine.clone(), app.stop.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        ensure_engine_in(&eng, &stop)?;
-        eng.lock()
-            .unwrap()
-            .as_mut()
-            .ok_or("err.engine_not_ready")?
-            .set_levels(depth, solve_empties);
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    with_engine(&app, move |e| e.set_levels(depth, solve_empties)).await
 }
 
 #[derive(Serialize)]
@@ -1248,6 +1219,28 @@ fn board_line(b: &Board) -> String {
     format!("{} {side}", ggf_squares(b).replace('*', "X"))
 }
 
+/// Writes `body` where the person picks; `None` when the dialog is closed.
+fn save_text(
+    handle: &tauri::AppHandle,
+    (filter, extensions): (&str, &[&str]),
+    name: String,
+    body: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(path) = handle
+        .dialog()
+        .file()
+        .add_filter(i18n::t(filter), extensions)
+        .set_file_name(name)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let p = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&p, body).map_err(|e| e.to_string())?;
+    Ok(Some(p.display().to_string()))
+}
+
 /// Writes an exported record where the person picks; `None` when the dialog is closed.
 #[tauri::command]
 async fn save_kifu_text(
@@ -1255,32 +1248,21 @@ async fn save_kifu_text(
     text: String,
     ggf: bool,
 ) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
     if text.trim().is_empty() {
         return Err("err.record_empty".into());
     }
-    let (ext, name) = if ggf {
-        ("ggf", "kuroobi_game.ggf")
-    } else {
-        ("txt", "kuroobi_game.txt")
-    };
-    let Some(path) = handle
-        .dialog()
-        .file()
-        .add_filter(i18n::t("backend.filter.record"), &[ext])
-        .set_file_name(name)
-        .blocking_save_file()
-    else {
-        return Ok(None);
-    };
-    let p = path.into_path().map_err(|e| e.to_string())?;
+    let ext = if ggf { "ggf" } else { "txt" };
     let body = if text.ends_with('\n') {
         text
     } else {
         format!("{text}\n")
     };
-    std::fs::write(&p, body).map_err(|e| e.to_string())?;
-    Ok(Some(p.display().to_string()))
+    save_text(
+        &handle,
+        ("backend.filter.record", &[ext]),
+        format!("kuroobi_game.{ext}"),
+        body,
+    )
 }
 
 fn to_ggf(game: &Reversi, black: &str, white: &str) -> String {
@@ -1524,24 +1506,7 @@ fn extract_kifu(text: &str) -> String {
 }
 
 fn load_kifu_into(app: &State<App>, text: &str) -> Result<GameView, String> {
-    if let Some(loaded) = game_from_text(text) {
-        let mut game = app.game.lock().unwrap();
-        *game = loaded;
-        clock_loaded(app, &game);
-        return Ok(view(&game));
-    }
-    let (start, s) = plain_record(text);
-    if s.is_empty() && start.is_none() {
-        return Err("err.record_not_found".into());
-    }
-    let loaded = match &start {
-        Some(b) => Reversi::from_kifu_with_start(b, &s),
-        None => Reversi::from_kifu(&s),
-    }
-    .map_err(|e| {
-        eprintln!("cannot parse game record: {e}");
-        "err.record_unreadable".to_string()
-    })?;
+    let (loaded, _) = read_record(text)?;
     let mut game = app.game.lock().unwrap();
     *game = loaded;
     clock_loaded(app, &game);
@@ -1696,7 +1661,7 @@ struct KifuPreview {
 
 #[tauri::command(async)]
 fn preview_kifu(text: String) -> Result<KifuPreview, String> {
-    let (mut game, format) = read_record(&text).ok_or("err.record_parse_failed")?;
+    let (mut game, format) = read_record(&text).map_err(|_| "err.record_parse_failed")?;
     let line = game.line();
     while game.move_count() > 0 {
         game.undo().map_err(|e| format!("{e:?}"))?;
@@ -1738,35 +1703,35 @@ fn take_handoff_kifu() -> Option<String> {
 }
 
 fn game_from_text(text: &str) -> Option<Reversi> {
-    read_record(text).map(|(game, _)| game)
+    read_record(text).ok().map(|(game, _)| game)
 }
 
 /// The game in `text` and the format it was read as (the names `KifuPreview::format` uses).
-fn read_record(text: &str) -> Option<(Reversi, &'static str)> {
-    if let Some((start, kifu)) = parse_ggf(text) {
-        let game = match &start {
-            Some(b) => Reversi::from_kifu_with_start(b, &kifu).ok(),
-            None => Reversi::from_kifu(&kifu).ok(),
+fn read_record(text: &str) -> Result<(Reversi, &'static str), String> {
+    let (start, kifu, format) = if let Some((start, kifu)) = parse_ggf(text) {
+        (start, kifu, "ggf")
+    } else if let Some(kifu) = quest_moves(text) {
+        (None, kifu, "quest")
+    } else {
+        let (start, kifu) = plain_record(text);
+        let format = match (&start, kifu.is_empty()) {
+            (None, true) => return Err("err.record_not_found".into()),
+            (None, false) => "moves",
+            (Some(_), true) => "board",
+            (Some(_), false) => "board_moves",
         };
-        return game.map(|g| (g, "ggf"));
-    }
-    if let Some(kifu) = quest_moves(text) {
-        return Reversi::from_kifu(&kifu).ok().map(|g| (g, "quest"));
-    }
-    let (start, kifu) = plain_record(text);
-    match &start {
-        Some(b) => Reversi::from_kifu_with_start(b, &kifu).ok().map(|g| {
-            (
-                g,
-                if kifu.is_empty() {
-                    "board"
-                } else {
-                    "board_moves"
-                },
-            )
-        }),
-        None if kifu.is_empty() => None,
-        None => Reversi::from_kifu(&kifu).ok().map(|g| (g, "moves")),
+        (start, kifu, format)
+    };
+    let game = match &start {
+        Some(b) => Reversi::from_kifu_with_start(b, &kifu),
+        None => Reversi::from_kifu(&kifu),
+    };
+    match game {
+        Ok(g) => Ok((g, format)),
+        Err(e) => {
+            eprintln!("cannot parse game record: {e}");
+            Err("err.record_unreadable".into())
+        }
     }
 }
 
@@ -2232,22 +2197,15 @@ fn ggs_autoview() -> String {
 
 #[tauri::command]
 async fn ggs_save_log(handle: tauri::AppHandle, text: String) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
     if text.is_empty() {
         return Err("err.log_empty".into());
     }
-    let Some(path) = handle
-        .dialog()
-        .file()
-        .add_filter(i18n::t("backend.filter.log"), &["log", "txt"])
-        .set_file_name("ggs-log.txt")
-        .blocking_save_file()
-    else {
-        return Ok(None);
-    };
-    let p = path.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&p, text).map_err(|e| e.to_string())?;
-    Ok(Some(p.display().to_string()))
+    save_text(
+        &handle,
+        ("backend.filter.log", &["log", "txt"]),
+        "ggs-log.txt".into(),
+        text,
+    )
 }
 
 #[tauri::command]
@@ -2256,22 +2214,15 @@ async fn ggs_save_kifu(
     kifu: String,
     name: String,
 ) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
     if kifu.is_empty() {
         return Err("err.record_empty".into());
     }
-    let Some(path) = handle
-        .dialog()
-        .file()
-        .add_filter(i18n::t("backend.filter.record"), &["ggf", "txt", "kifu"])
-        .set_file_name(format!("{name}.txt"))
-        .blocking_save_file()
-    else {
-        return Ok(None);
-    };
-    let p = path.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&p, format!("{kifu}\n")).map_err(|e| e.to_string())?;
-    Ok(Some(p.display().to_string()))
+    save_text(
+        &handle,
+        ("backend.filter.record", &["ggf", "txt", "kifu"]),
+        format!("{name}.txt"),
+        format!("{kifu}\n"),
+    )
 }
 
 fn main() {
@@ -2806,7 +2757,7 @@ mod tests {
 
     #[test]
     fn tells_the_format_it_read() {
-        let fmt = |t: &str| read_record(t).map(|(_, f)| f);
+        let fmt = |t: &str| read_record(t).ok().map(|(_, f)| f);
         assert_eq!(fmt("f5d6c3"), Some("moves"));
         assert_eq!(fmt("(;GM[Othello]B[F5]W[D6];)"), Some("ggf"));
         assert_eq!(fmt(r#"{"moves":[{"m":"f5"},{"m":"d6"}]}"#), Some("quest"));
