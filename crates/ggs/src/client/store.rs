@@ -449,13 +449,6 @@ pub(super) fn wire_path() -> PathBuf {
     data_dir().join("ggs_wire.log")
 }
 
-pub(super) fn roll_if_large(p: &std::path::Path) {
-    const CAP: u64 = 8 * 1024 * 1024;
-    if std::fs::metadata(p).is_ok_and(|m| m.len() > CAP) {
-        let _ = std::fs::rename(p, p.with_extension("log.1"));
-    }
-}
-
 fn load_settings() -> Option<SavedSettings> {
     let text = std::fs::read_to_string(settings_path()).ok()?;
     serde_json::from_str(&text).ok()

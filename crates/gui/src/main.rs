@@ -15,11 +15,11 @@ use tauri::{Emitter, Manager, State};
 
 use ::ggs::client as ggs;
 use ::ggs::env::{
-    append_line, auto_threads, config_dir, learn_log_append, learn_log_path, now_secs, resources,
-    resources_path, LearnChange, LearnEntry, LEARN_LOG_MAX,
+    append_line, auto_threads, config_dir, engine_config, learn_log_path, now_secs, resources,
+    resources_path, search_threads, LearnEntry, TableRange, LEARN_LOG_MAX,
 };
 use ::ggs::i18n;
-use kuroobi::engine::{Engine, EngineConfig};
+use kuroobi::engine::Engine;
 use kuroobi::game::Reversi;
 use kuroobi::{Board, Color, Position};
 
@@ -477,20 +477,6 @@ fn remember_found_weights() {
     }
 }
 
-/// The local engine's files, threads and tables, from the resource settings.
-fn local_engine_cfg() -> EngineConfig {
-    let res = resources();
-    EngineConfig {
-        endgame: res.endgame_path(),
-        eval: res.eval_path(),
-        book: res.book_path(),
-        threads: res.threads.unwrap_or_else(auto_threads),
-        midgame_hash_bits: res.hash_mid_bits(),
-        solver_hash_bits: res.hash_end_bits(),
-        ..Default::default()
-    }
-}
-
 fn ensure_engine_in(
     engine_slot: &Arc<Mutex<Option<Engine>>>,
     stop_slot: &Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
@@ -500,7 +486,7 @@ fn ensure_engine_in(
     }
     // Built outside the lock: the weights take seconds to read, and everything that only looks at
     // the engine (the control socket's status, the screens' queries) would wait for them.
-    let engine = Engine::new(local_engine_cfg()).map_err(setup_error)?;
+    let engine = Engine::new(engine_config()).map_err(setup_error)?;
     let mut guard = engine_slot.lock().unwrap();
     if guard.is_none() {
         *stop_slot.lock().unwrap() = Some(engine.stop_handle());
@@ -759,30 +745,11 @@ fn learn_game(app: State<App>, my_color: String) -> Result<(), String> {
     if fin.black != board.black || fin.white != board.white {
         return Err("err.not_from_standard_start".into());
     }
-    let mut entry = LearnEntry {
-        at: now_secs(),
-        kifu: kifu.clone(),
-        black: board.black.count_ones() as u8,
-        white: board.white.count_ones() as u8,
-        positions: 0,
-        start: String::new(),
-        changes: Vec::new(),
-        opponent: String::new(),
-        my_color,
-    };
-    entry.positions = kuroobi::learn::BackupJob::new(None, &kifu, ggs::LEARN_DEPTH as u8)
-        .map_or(0, |j| j.remaining() as u32);
-    let task = play::LearnTask {
-        start: None,
-        kifu,
-        done: Box::new(move |r| {
-            if let Ok(out) = r {
-                entry.changes = out.changes.iter().map(LearnChange::of).collect();
-                learn_log_append(&entry);
-            }
-        }),
-    };
-    play::learner().submit(local_engine_cfg(), task)?;
+    ::ggs::env::learn_game(engine_config(), None, kifu, String::new(), &my_color, |r| {
+        if let Err(e) = r {
+            eprintln!("game not learned: {e}");
+        }
+    })?;
     Ok(())
 }
 
@@ -804,11 +771,8 @@ fn local_threads() -> ThreadsView {
 struct HashView {
     mid: u32,
     end: u32,
-    min: u32,
-    /// The midgame and the endgame table's.
-    max: [u32; 2],
-    /// Bytes an entry of the clock search's and the solver's table takes.
-    entry: [usize; 2],
+    #[serde(flatten)]
+    range: TableRange,
 }
 
 fn hash_view() -> HashView {
@@ -817,12 +781,7 @@ fn hash_view() -> HashView {
     HashView {
         mid,
         end,
-        min: kuroobi::resources::HASH_BITS_MIN,
-        max: ::ggs::env::hash_bits_max(),
-        entry: [
-            kuroobi::clock::table_bytes(10) >> 10,
-            kuroobi::solver::table_bytes(10) >> 10,
-        ],
+        range: ::ggs::env::table_range(),
     }
 }
 
@@ -848,7 +807,7 @@ async fn set_local_threads(app: State<'_, App>, n: Option<u32>) -> Result<(), St
     let mut r = resources();
     r.threads = n.map(|v| v.clamp(1, 64) as usize);
     r.save(&resources_path())?;
-    let threads = r.threads.unwrap_or_else(auto_threads);
+    let threads = search_threads(&r);
     let eng = app.engine.clone();
     tauri::async_runtime::spawn_blocking({
         let eng = eng.clone();
@@ -911,7 +870,7 @@ fn activity_status(app: State<App>) -> ActivityView {
     let learning = play::learner().status();
     ActivityView {
         local: a.local,
-        local_threads: resources().threads.unwrap_or_else(auto_threads) as u32,
+        local_threads: search_threads(&resources()) as u32,
         learn: learning.map(|l| (l.done, l.total)),
         learn_paused: learning.is_some_and(|l| l.paused),
         ggs_match,

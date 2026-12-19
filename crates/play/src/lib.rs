@@ -22,6 +22,7 @@ pub struct EngineWorker {
     pub stopped_at: Option<Instant>,
     pub progress: std::sync::Arc<kuroobi::engine::Progress>,
     pub threads: usize,
+    pub has_book: bool,
     pub sent_ms: u64,
     pub sent_empties: u8,
     /// The position (a caller's hash of it) a ponder was sent for and not yet stopped.
@@ -59,6 +60,11 @@ pub enum Job {
     Ponder {
         board: Board,
         span: Duration,
+    },
+    /// Plays nothing: the engine's choice at a fixed depth and solve, for a game being watched.
+    Analyze {
+        board: Board,
+        level: (u32, u8),
     },
     NewGame,
     SetUseBook(bool),
@@ -113,9 +119,11 @@ impl EngineWorker {
         on_done: impl Fn() + Send + 'static,
     ) -> Result<EngineWorker, String> {
         let mut threads = cfg.threads;
+        let mut level = (cfg.depth, cfg.solve_empties);
         let engine = Engine::with_assets(assets, cfg)?;
         let stop = engine.stop_handle();
         let progress = engine.progress();
+        let has_book = engine.has_book();
         let (jtx, jrx) = std::sync::mpsc::channel::<Job>();
         let (dtx, drx) = std::sync::mpsc::channel::<Done>();
         let (ptx, prx) = std::sync::mpsc::channel::<Pondered>();
@@ -137,8 +145,6 @@ impl EngineWorker {
                         if let Some(h) = hint {
                             engine.hint_move(&board, h);
                         }
-                        let nf0 = kuroobi::engine::NON_FINITE_VALUES
-                            .load(std::sync::atomic::Ordering::Relaxed);
                         let n0 = engine.nodes();
                         let mv = if fixed {
                             let share = (board.empty_count() as u32).div_ceil(2).max(1);
@@ -148,16 +154,6 @@ impl EngineWorker {
                             engine.play_clock(&board, clock)
                         };
                         let nodes = engine.nodes() - n0;
-                        let nf1 = kuroobi::engine::NON_FINITE_VALUES
-                            .load(std::sync::atomic::Ordering::Relaxed);
-                        if nf1 != nf0 {
-                            eprintln!(
-                                "!! search returned a non-finite value (empties {} depth {} cut {})",
-                                board.empty_count(),
-                                mv.depth,
-                                mv.cut
-                            );
-                        }
                         engine.progress().clear();
                         let r = report(&engine, &board, &mv, nodes);
                         if dtx.send(Done(Box::new(mv), r)).is_err() {
@@ -183,6 +179,21 @@ impl EngineWorker {
                         }
                         engine.stop_handle().reset();
                     }
+                    Job::Analyze {
+                        board,
+                        level: (depth, solve),
+                    } => {
+                        engine.set_levels(depth, solve);
+                        let n0 = engine.nodes();
+                        let mv = engine.choose(&board);
+                        engine.set_levels(level.0, level.1);
+                        engine.progress().clear();
+                        let r = report(&engine, &board, &mv, engine.nodes() - n0);
+                        if dtx.send(Done(Box::new(mv), r)).is_err() {
+                            return;
+                        }
+                        on_done();
+                    }
                     Job::NewGame => engine.clear_tables(),
                     Job::SetUseBook(b) => engine.set_use_book(b),
                     Job::SetBookTolerance(d) => engine.set_book_tolerance(d),
@@ -191,6 +202,7 @@ impl EngineWorker {
                         engine.set_threads(n);
                     }
                     Job::SetLevel(Some((depth, solve))) => {
+                        level = (depth, solve);
                         engine.set_levels(depth, solve);
                         (fixed, within_clock) = (true, true);
                     }
@@ -210,6 +222,7 @@ impl EngineWorker {
             stopped_at: None,
             progress,
             threads: 0,
+            has_book,
             sent_ms: 0,
             sent_empties: 0,
             pondering: None,
@@ -218,10 +231,49 @@ impl EngineWorker {
     }
 
     pub fn send(&mut self, job: Job) {
-        let counts = matches!(job, Job::Think { .. });
+        let counts = matches!(job, Job::Think { .. } | Job::Analyze { .. });
         if self.tx.send(job).is_ok() && counts {
             self.busy = true;
         }
+    }
+
+    pub fn set_threads(&mut self, n: usize) {
+        if self.threads != n {
+            self.send(Job::SetThreads(n));
+            self.threads = n;
+        }
+    }
+
+    pub fn start_think(
+        &mut self,
+        board: Board,
+        clock: Duration,
+        hint: Option<Position>,
+        threads: usize,
+    ) {
+        // A ponder clears the stop once it has ended; cleared here, it would run on ahead of the move.
+        if !self.stop_ponder() {
+            self.stop.reset();
+        }
+        self.set_threads(threads);
+        self.send(Job::Think { board, clock, hint });
+    }
+
+    /// Ponders `board`, which the caller knows as `key`, in place of whatever was pondered before.
+    pub fn start_ponder(&mut self, board: Board, span: Duration, key: u64, threads: usize) {
+        self.stop_ponder();
+        self.set_threads(threads);
+        self.send(Job::Ponder { board, span });
+        self.pondering = Some(key);
+    }
+
+    /// Stops the ponder sent, if any; whether there was one.
+    pub fn stop_ponder(&mut self) -> bool {
+        let pondering = self.pondering.take().is_some();
+        if pondering {
+            self.stop.stop();
+        }
+        pondering
     }
 }
 

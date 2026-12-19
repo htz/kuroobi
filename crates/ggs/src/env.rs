@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use kuroobi::engine::EngineConfig;
 use kuroobi::resources::Resources;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,25 @@ pub fn dirs_config() -> Option<PathBuf> {
 
 pub fn resources() -> Resources {
     Resources::load(&resources_path())
+}
+
+/// The threads a search gets: the setting, or half this machine's.
+pub fn search_threads(res: &Resources) -> usize {
+    res.threads.unwrap_or_else(auto_threads)
+}
+
+/// An engine on the files, threads and tables of the resource settings as they are now.
+pub fn engine_config() -> EngineConfig {
+    let res = resources();
+    EngineConfig {
+        endgame: res.endgame_path(),
+        eval: res.eval_path(),
+        book: res.book_path(),
+        threads: search_threads(&res),
+        midgame_hash_bits: res.hash_mid_bits(),
+        solver_hash_bits: res.hash_end_bits(),
+        ..Default::default()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -78,14 +98,60 @@ impl LearnChange {
     }
 }
 
-pub fn now_secs() -> u64 {
+pub fn epoch_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
-pub fn learn_log_append(e: &LearnEntry) {
+pub fn now_secs() -> u64 {
+    epoch_ms() / 1000
+}
+
+/// Queues a finished game for the book and returns the positions it will search. Once learned it goes into the
+/// learning log; `said` gets what came of it, on the learner's thread.
+pub fn learn_game(
+    cfg: EngineConfig,
+    start: Option<String>,
+    kifu: String,
+    opponent: String,
+    my_color: &str,
+    said: impl FnOnce(Result<String, String>) + Send + 'static,
+) -> Result<usize, String> {
+    let (_, end) = kuroobi::learn::replay(start.as_deref(), &kifu)?;
+    let mut entry = LearnEntry {
+        at: now_secs(),
+        kifu: kifu.clone(),
+        black: end.black.count_ones() as u8,
+        white: end.white.count_ones() as u8,
+        positions: 0,
+        start: start.clone().unwrap_or_default(),
+        changes: Vec::new(),
+        opponent,
+        my_color: my_color.to_string(),
+    };
+    let done = move |positions, r: Result<kuroobi::learn::BackupOutcome, String>| {
+        said(r.map(|out| {
+            entry.positions = positions;
+            entry.changes = out.changes.iter().map(LearnChange::of).collect();
+            learn_log_append(&entry);
+            format!(
+                "{} values updated, {} positions added",
+                out.updated, out.added
+            )
+        }))
+    };
+    play::learner().submit(
+        cfg,
+        play::LearnTask {
+            start,
+            kifu,
+            done: Box::new(done),
+        },
+    )
+}
+
+fn learn_log_append(e: &LearnEntry) {
     let path = learn_log_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -108,6 +174,13 @@ pub fn append_line(path: &std::path::Path, line: &str) {
     }
 }
 
+/// Moves a log past `cap` bytes to `<name>.1`, over the one before it.
+pub fn roll_if_large(p: &std::path::Path, cap: u64) {
+    if std::fs::metadata(p).is_ok_and(|m| m.len() > cap) {
+        let _ = std::fs::rename(p, p.with_extension("log.1"));
+    }
+}
+
 pub const LEARN_LOG_MAX: usize = 200;
 
 pub fn trim_learn_log(path: &std::path::Path) {
@@ -122,6 +195,12 @@ pub fn trim_learn_log(path: &std::path::Path) {
     let _ = kuroobi::resources::write_whole(path, &(keep + "\n"), false);
 }
 
+/// The `login:password` a credentials file starts with.
+pub fn login_line(text: &str) -> Option<(String, String)> {
+    let (l, p) = text.lines().next()?.split_once(':')?;
+    Some((l.trim().to_string(), p.trim().to_string()))
+}
+
 pub fn read_credentials() -> Option<(String, String)> {
     for c in [
         ".ggs_credentials",
@@ -129,12 +208,33 @@ pub fn read_credentials() -> Option<(String, String)> {
         "../../.ggs_credentials",
     ] {
         if let Ok(s) = std::fs::read_to_string(c) {
-            if let Some((l, p)) = s.lines().next().and_then(|l| l.split_once(':')) {
-                return Some((l.trim().to_string(), p.trim().to_string()));
+            if let Some(found) = login_line(&s) {
+                return Some(found);
             }
         }
     }
     None
+}
+
+/// What a screen needs to size the transposition tables.
+#[derive(Clone, Default, Serialize)]
+pub struct TableRange {
+    pub min: u32,
+    /// The midgame and the endgame table's.
+    pub max: [u32; 2],
+    /// Bytes an entry of the search's and the solver's table takes.
+    pub entry: [usize; 2],
+}
+
+pub fn table_range() -> TableRange {
+    TableRange {
+        min: kuroobi::resources::HASH_BITS_MIN,
+        max: hash_bits_max(),
+        entry: [
+            kuroobi::clock::table_bytes(10) >> 10,
+            kuroobi::solver::table_bytes(10) >> 10,
+        ],
+    }
 }
 
 /// The largest midgame and endgame table bits offered here: each side of an engine fits in half the memory.

@@ -605,16 +605,10 @@ fn find_order(b: Board, left: &[usize], seq: &mut Vec<usize>, now: &[u8]) -> boo
 
 /// The engine settings a bot runs with, from the shared resources.
 pub fn engine_config(threads: usize, use_book: bool) -> EngineConfig {
-    let res = ggs::env::resources();
     EngineConfig {
         threads,
-        midgame_hash_bits: res.hash_mid_bits(),
-        solver_hash_bits: res.hash_end_bits(),
-        endgame: res.endgame_path(),
-        eval: res.eval_path(),
-        book: res.book_path(),
         use_book,
-        ..Default::default()
+        ..ggs::env::engine_config()
     }
 }
 
@@ -626,10 +620,7 @@ const CHALLENGE_WAIT: Duration = Duration::from_secs(125);
 const COOL_DOWN: Duration = Duration::from_secs(600);
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    ggs::env::epoch_ms() as i64
 }
 
 #[cfg(not(windows))]
@@ -703,17 +694,9 @@ fn log(msg: &str) {
     let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = ggs::env::config_dir().join("flipsight");
     let path = dir.join("bot.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 4 << 20) {
-        let _ = std::fs::rename(&path, dir.join("bot.log.1"));
-    }
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    ggs::env::roll_if_large(&path, 4 << 20);
+    ggs::env::append_line(&path, &line);
 }
 
 /// The site writes ratings as strings ("2463.4217") or numbers.
@@ -789,8 +772,6 @@ struct Slot {
     sent: Option<Sent>,
     /// The midgame and endgame table bits its engine was built with.
     hash: (u32, u32),
-    /// The revision of the leg it is pondering, the opponent to move.
-    pondering: Option<i64>,
 }
 
 impl Drop for Bot {
@@ -901,7 +882,6 @@ impl Bot {
                 worker: EngineWorker::spawn_with(assets.clone(), engine_cfg.clone(), false, || {})?,
                 sent: None,
                 hash: (engine_cfg.midgame_hash_bits, engine_cfg.solver_hash_bits),
-                pondering: None,
             });
         }
         log(&format!(
@@ -1016,7 +996,6 @@ impl Bot {
                     slot.worker = w;
                     slot.sent = None;
                     slot.hash = hash;
-                    slot.pondering = None;
                 }
                 Err(e) => log(&format!("engine not rebuilt: {e}")),
             }
@@ -2046,21 +2025,8 @@ impl Bot {
                 continue;
             };
             let slot = &mut self.slots[k];
-            if slot.worker.threads != threads {
-                slot.worker.send(Job::SetThreads(threads));
-                slot.worker.threads = threads;
-            }
-            // A ponder clears the stop once it has ended; cleared here, it would run on.
-            if slot.pondering.take().is_some() {
-                slot.worker.stop.stop();
-            } else {
-                slot.worker.stop.reset();
-            }
-            slot.worker.send(Job::Think {
-                board,
-                clock: Duration::from_secs_f64(budget),
-                hint: None,
-            });
+            slot.worker
+                .start_think(board, Duration::from_secs_f64(budget), None, threads);
             slot.sent = Some(Sent {
                 key,
                 revision: leg.revision,
@@ -2091,7 +2057,7 @@ impl Bot {
         if self
             .owner
             .get(&key)
-            .is_some_and(|&k| self.slots[k].pondering == Some(leg.revision))
+            .is_some_and(|&k| self.slots[k].worker.pondering == Some(leg.revision as u64))
         {
             return;
         }
@@ -2113,26 +2079,17 @@ impl Bot {
         let Some(k) = self.slot_for(key) else {
             return;
         };
-        let slot = &mut self.slots[k];
-        if slot.pondering.is_some() {
-            slot.worker.stop.stop();
-        }
-        if slot.worker.threads != threads {
-            slot.worker.send(Job::SetThreads(threads));
-            slot.worker.threads = threads;
-        }
-        slot.worker.send(Job::Ponder {
+        self.slots[k].worker.start_ponder(
             board,
-            span: Duration::from_secs_f64(left),
-        });
-        slot.pondering = Some(leg.revision);
+            Duration::from_secs_f64(left),
+            leg.revision as u64,
+            threads,
+        );
     }
 
     fn stop_pondering(&mut self, key: (i64, usize)) {
         if let Some(&k) = self.owner.get(&key) {
-            if self.slots[k].pondering.take().is_some() {
-                self.slots[k].worker.stop.stop();
-            }
+            self.slots[k].worker.stop_ponder();
         }
     }
 
@@ -2156,7 +2113,6 @@ impl Bot {
                     worker: w,
                     sent: None,
                     hash,
-                    pondering: None,
                 });
                 self.slots.len() - 1
             }
@@ -2295,42 +2251,19 @@ impl Bot {
                 continue;
             };
             let kifu = kifu.to_string();
-            let (black, white) = match kuroobi::learn::replay(None, &kifu) {
-                Ok((_, fin)) => (fin.black.count_ones() as u8, fin.white.count_ones() as u8),
-                Err(e) => {
-                    log(&format!("match {} not learned: {e}", m.id));
-                    continue;
-                }
-            };
-            let mut entry = ggs::env::LearnEntry {
-                at: ggs::env::now_secs(),
-                kifu: kifu.clone(),
-                black,
-                white,
-                positions: kuroobi::learn::BackupJob::new(None, &kifu, play::LEARN_DEPTH as u8)
-                    .map_or(0, |j| j.remaining() as u32),
-                start: String::new(),
-                changes: Vec::new(),
-                opponent: r["opponent"]["name"].as_str().unwrap_or("").to_string(),
-                my_color: if leg["black"] == true { "b" } else { "w" }.into(),
-            };
             let id = m.id;
-            let task = play::LearnTask {
-                start: None,
+            let queued = ggs::env::learn_game(
+                self.engine_cfg.clone(),
+                None,
                 kifu,
-                done: Box::new(move |out| match out {
-                    Ok(out) => {
-                        entry.changes = out.changes.iter().map(ggs::env::LearnChange::of).collect();
-                        ggs::env::learn_log_append(&entry);
-                        log(&format!(
-                            "match {id} learned: {} values updated, {} positions added",
-                            out.updated, out.added
-                        ));
-                    }
+                r["opponent"]["name"].as_str().unwrap_or("").to_string(),
+                if leg["black"] == true { "b" } else { "w" },
+                move |r| match r {
+                    Ok(done) => log(&format!("match {id} learned: {done}")),
                     Err(e) => log(&format!("match {id} not learned: {e}")),
-                }),
-            };
-            if let Err(e) = play::learner().submit(self.engine_cfg.clone(), task) {
+                },
+            );
+            if let Err(e) = queued {
                 log(&format!("match {} not learned: {e}", m.id));
             }
         }
@@ -2421,7 +2354,8 @@ impl Bot {
             let keep = live.contains(&key.0);
             if !keep {
                 let slot = &mut self.slots[*k];
-                if slot.worker.busy || slot.pondering.take().is_some() {
+                slot.worker.stop_ponder();
+                if slot.worker.busy {
                     slot.worker.stop.stop();
                 }
                 slot.sent = None;

@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use kuroobi::engine::{Engine, EngineConfig};
+use kuroobi::engine::EngineConfig;
 use kuroobi::{Board, Position};
 
-use crate::env::{append_line, now_secs, resources};
+use crate::env::{append_line, engine_config, epoch_ms, now_secs, resources, roll_if_large};
 use crate::net::{Link, Waker};
 pub use crate::valid_log_channel;
 use crate::Host;
@@ -21,7 +21,7 @@ use crate::{
     base_id, coord, is_pass, move_text, my_stone_diff, parse_clock, parse_request, play_arg,
     search_log, Searched,
 };
-use play::{confidence_pct, report, Done, EngineWorker, Job, Pending, WORKER_GIVE_UP};
+use play::{confidence_pct, Done, EngineWorker, Job, Pending, WORKER_GIVE_UP};
 
 mod chat;
 mod demo;
@@ -731,8 +731,6 @@ fn mirror_hint(matches: &HashMap<String, MatchState>, mid: &str) -> Option<Posit
     Position::from_kifu(&you.moves.get(&n)?.to_ascii_lowercase()).ok()
 }
 
-pub use play::LEARN_DEPTH;
-
 fn boards_of(matches: &HashMap<String, MatchState>, id: &str) -> Vec<String> {
     matches
         .keys()
@@ -800,9 +798,7 @@ struct Ctx {
     /// A password changed in this session, used by the next reconnect.
     pw_changed: Option<String>,
     host: Arc<dyn Host>,
-    stop: Option<kuroobi::stop::StopHandle>,
     snap: Arc<Mutex<Snapshot>>,
-    engine: Option<Engine>,
     engine_cfg: EngineConfig,
     seq: u64,
     last_emit: Instant,
@@ -819,6 +815,7 @@ struct Ctx {
     local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
     pending_watch: HashMap<String, Instant>,
     workers: Vec<EngineWorker>,
+    watching: Option<Watching>,
     /// Wakes the session when a worker has its move.
     waker: Waker,
     /// A login asked for while a session was up; the session ends and this one starts.
@@ -839,6 +836,14 @@ struct Ctx {
 
 const MAX_WORKERS: usize = 2;
 
+/// A watched position being analysed on worker `worker`.
+struct Watching {
+    worker: usize,
+    mid: String,
+    hash: u64,
+    stopped: bool,
+}
+
 impl Ctx {
     fn worker_for(&mut self, mid: &str) -> Option<usize> {
         if let Some(i) = self
@@ -854,7 +859,7 @@ impl Ctx {
             return Some(i);
         }
         if self.workers.len() < MAX_WORKERS {
-            match spawn_worker(self.engine_cfg.clone(), &self.waker) {
+            match spawn_worker(&self.engine_cfg, &self.waker) {
                 Ok(mut w) => {
                     w.mid = Some(mid.to_string());
                     self.workers.push(w);
@@ -880,11 +885,8 @@ impl Ctx {
 
     /// Loading a worker takes seconds the server charges to our first move, so it happens at login.
     fn prepare_workers(&mut self) {
-        if let Err(e) = self.ensure_engine() {
-            self.log("info", &format!("engine init failed: {e}"));
-        }
         while self.workers.len() < MAX_WORKERS {
-            match spawn_worker(self.engine_cfg.clone(), &self.waker) {
+            match spawn_worker(&self.engine_cfg, &self.waker) {
                 Ok(w) => self.workers.push(w),
                 Err(e) => {
                     self.log("info", &format!("cannot spawn search worker: {e}"));
@@ -892,17 +894,12 @@ impl Ctx {
                 }
             }
         }
+        self.snap.lock().unwrap().engine.book_loaded = self.workers[0].has_book;
+        self.dirty = true;
     }
 
     fn total_threads(&self) -> usize {
         resolve_threads(self.engine_cfg.threads)
-    }
-
-    fn set_worker_threads(&mut self, i: usize, n: usize) {
-        if self.workers[i].threads != n {
-            self.workers[i].send(Job::SetThreads(n));
-            self.workers[i].threads = n;
-        }
     }
 
     fn thinking(&self) -> bool {
@@ -911,9 +908,6 @@ impl Ctx {
 
     fn set_use_book(&mut self, b: bool) {
         self.engine_cfg.use_book = b;
-        if let Some(e) = self.engine.as_mut() {
-            e.set_use_book(b);
-        }
         for w in &mut self.workers {
             w.send(Job::SetUseBook(b));
         }
@@ -922,9 +916,6 @@ impl Ctx {
 
     fn set_book_tolerance(&mut self, d: f32) {
         self.engine_cfg.book_tolerance = d;
-        if let Some(e) = self.engine.as_mut() {
-            e.set_book_tolerance(d);
-        }
         for w in &mut self.workers {
             w.send(Job::SetBookTolerance(d));
         }
@@ -942,10 +933,18 @@ impl Ctx {
                 w.sent_at = None;
                 w.stopped_at = None;
                 w.pending_hash = 0;
-                if w.pondering.take().is_some() {
-                    w.stop.stop();
-                }
+                w.stop_ponder();
             }
+        }
+    }
+
+    /// The session is ending, so nothing being searched will be played.
+    fn stop_searches(&mut self) {
+        for w in &mut self.workers {
+            if w.busy {
+                w.stop.stop();
+            }
+            w.stop_ponder();
         }
     }
 }
@@ -981,20 +980,6 @@ impl Ctx {
         self.host.publish(&s);
         self.last_emit = Instant::now();
         self.dirty = false;
-    }
-    fn ensure_engine(&mut self) -> Result<(), String> {
-        if self.engine.is_none() {
-            let engine = Engine::new(with_resources(self.engine_cfg.clone(), &resources()))?;
-            self.stop = Some(engine.stop_handle());
-            let loaded = engine.has_book();
-            self.engine = Some(engine);
-            {
-                let mut s = self.snap.lock().unwrap();
-                s.engine.book_loaded = loaded;
-            }
-            self.dirty = true;
-        }
-        Ok(())
     }
 }
 
@@ -1062,20 +1047,12 @@ fn new_ctx(
     snap: Arc<Mutex<Snapshot>>,
     local_stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
 ) -> Ctx {
-    let res = resources();
-    let engine_cfg = opts().engine.clone().unwrap_or_else(|| EngineConfig {
-        threads: res.threads.unwrap_or_else(crate::env::auto_threads),
-        midgame_hash_bits: res.hash_mid_bits(),
-        solver_hash_bits: res.hash_end_bits(),
-        ..Default::default()
-    });
+    let engine_cfg = opts().engine.clone().unwrap_or_else(engine_config);
     let ctx = Ctx {
         host,
-        stop: None,
         passw_wait: None,
         pw_changed: None,
         snap,
-        engine: None,
         engine_cfg,
         seq: 0,
         last_emit: Instant::now(),
@@ -1090,6 +1067,7 @@ fn new_ctx(
         pending_watch: HashMap::new(),
         reconnect: None,
         workers: Vec::new(),
+        watching: None,
         waker: Waker::default(),
         cancelled: std::collections::HashSet::new(),
         ask_refusals: 0,
@@ -1102,7 +1080,7 @@ fn new_ctx(
         threads: ctx.engine_cfg.threads,
         use_book: ctx.engine_cfg.use_book,
         book_tolerance: ctx.engine_cfg.book_tolerance,
-        book_loaded: res.book_path().exists(),
+        book_loaded: resources().book_path().exists(),
         ..Default::default()
     };
     ctx
@@ -1642,7 +1620,7 @@ fn dispatch_line(
                 ctx.snap.lock().unwrap().notice.clear();
             }
         }
-        handle_block(ctx, &w.block, login, &mut w.matches, &mut send);
+        handle_block(ctx, &w.block, login, &mut w.matches);
         ask_watchers(ctx, w, &mut send);
         return;
     }
@@ -1766,12 +1744,12 @@ fn service(ctx: &mut Ctx, w: &mut Wire, mut send: impl FnMut(String)) {
         .filter(|(_, m)| !m.over && m.my_color.is_some() && Some(m.turn) == m.my_color)
         .map(|(k, _)| k.clone())
         .collect();
-    let mut out: Vec<String> = Vec::new();
     for mid in stalled {
-        think_and_play(ctx, &mid, &mut w.matches, |s| out.push(s));
+        think_and_play(ctx, &mid, &w.matches);
     }
-    out.extend(collect_workers(ctx, &mut w.matches));
+    let out = collect_workers(ctx, &mut w.matches);
     ponder_idle(ctx, &w.matches);
+    watch_next(ctx, &mut w.matches);
     for line in out {
         say(ctx, &mut send, line);
     }
@@ -1836,17 +1814,13 @@ fn handle_cmd(
     let mut quit = false;
     match cmd {
         Cmd::Connect { login, pw, server } => {
-            if let Some(h) = &ctx.stop {
-                h.stop();
-            }
+            ctx.stop_searches();
             send("quit".to_string());
             ctx.reconnect = Some((login, pw, server));
             quit = true;
         }
         Cmd::Disconnect => {
-            if let Some(h) = &ctx.stop {
-                h.stop();
-            }
+            ctx.stop_searches();
             send("quit".to_string());
             quit = true;
         }
@@ -2438,9 +2412,7 @@ fn presence_line(ln: &str) -> Option<(bool, &str)> {
 const NOTICES_KEPT: usize = 200;
 
 fn push_notice(ctx: &mut Ctx, name: &str, kind: &str, opp: &str, id: &str, diff: Option<f64>) {
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+    let at = epoch_ms();
     let mut s = ctx.snap.lock().unwrap();
     let seq = s.notices.last().map_or(s.notices_seen, |n| n.seq) + 1;
     s.notices.push(Notice {
@@ -2491,30 +2463,24 @@ fn passw_outcome(waiting: bool, ln: &str) -> Option<bool> {
     }
 }
 
-fn spawn_worker(cfg: EngineConfig, waker: &Waker) -> Result<EngineWorker, String> {
-    let cfg = if opts().engine.is_some() {
-        cfg
-    } else {
-        let res = resources();
-        let mut cfg = with_resources(cfg, &res);
-        cfg.midgame_hash_bits = res.hash_mid_bits();
-        cfg.solver_hash_bits = res.hash_end_bits();
-        cfg
-    };
+fn spawn_worker(cfg: &EngineConfig, waker: &Waker) -> Result<EngineWorker, String> {
     let waker = waker.clone();
-    EngineWorker::spawn(cfg, opts().fixed_level, move || waker.wake())
+    EngineWorker::spawn(with_resources(cfg), opts().fixed_level, move || {
+        waker.wake()
+    })
 }
 
-/// The thread count resolved and the files the resource settings point at.
-fn with_resources(mut cfg: EngineConfig, res: &kuroobi::resources::Resources) -> EngineConfig {
+/// `cfg`'s threads and book settings on the resources set now; a config given at launch stays as it is.
+fn with_resources(cfg: &EngineConfig) -> EngineConfig {
     if opts().engine.is_some() {
-        return cfg;
+        return cfg.clone();
     }
-    cfg.threads = resolve_threads(cfg.threads);
-    cfg.endgame = res.endgame_path();
-    cfg.eval = res.eval_path();
-    cfg.book = res.book_path();
-    cfg
+    EngineConfig {
+        threads: cfg.threads,
+        use_book: cfg.use_book,
+        book_tolerance: cfg.book_tolerance,
+        ..engine_config()
+    }
 }
 
 fn resolve_threads(n: usize) -> usize {
@@ -2529,11 +2495,8 @@ fn apply_threads(ctx: &mut Ctx) {
     if opts().engine.is_some() {
         return;
     }
-    let n = resources().threads.unwrap_or_else(crate::env::auto_threads);
+    let n = crate::env::search_threads(&resources());
     ctx.engine_cfg.threads = n;
-    if let Some(e) = ctx.engine.as_mut() {
-        e.set_threads(n);
-    }
     ctx.snap.lock().unwrap().engine.threads = n;
     for w in &mut ctx.workers {
         w.threads = 0;
@@ -2545,7 +2508,6 @@ fn handle_block(
     block: &[String],
     login: &str,
     matches: &mut HashMap<String, MatchState>,
-    send: impl FnMut(String),
 ) {
     let mid = block[0].split_whitespace().nth(2).unwrap_or("").to_string();
     if mid.is_empty() {
@@ -2580,17 +2542,9 @@ fn handle_block(
     sync_matches(ctx, matches);
     ctx.emit(true);
 
-    let (auto, watch_an) = {
-        let s = ctx.snap.lock().unwrap();
-        (s.auto_play, s.watch_analysis)
-    };
+    let auto = ctx.snap.lock().unwrap().auto_play;
     let m = matches.get_mut(&mid).unwrap();
     if m.my_color.is_none() {
-        // The search runs on this thread, so it would stall an own match.
-        let playing = matches.values().any(|x| x.my_color.is_some() && !x.over);
-        if watch_an && rows_ok && turn.is_some() && !playing {
-            analyze_watch(ctx, &mid, matches);
-        }
         return;
     }
     let my_turn = turn == m.my_color;
@@ -2610,37 +2564,74 @@ fn handle_block(
     if !auto || !rows_ok || !my_turn {
         return;
     }
-    think_and_play(ctx, &mid, matches, send);
+    think_and_play(ctx, &mid, matches);
 }
 
-/// Watched games are analysed between server lines, so the search stays short.
-const WATCH_DEPTH: u32 = 14;
-const WATCH_SOLVE: u8 = 20;
+const WATCH_LEVEL: (u32, u8) = (14, 20);
 
-fn analyze_watch(ctx: &mut Ctx, mid: &str, matches: &mut HashMap<String, MatchState>) {
-    let m = matches.get_mut(mid).unwrap();
-    let Some(board) = board_of(m, m.turn) else {
+/// Analyses one watched position at a time on an idle worker; a game of ours stops it.
+fn watch_next(ctx: &mut Ctx, matches: &mut HashMap<String, MatchState>) {
+    let playing = matches.values().any(|m| m.my_color.is_some() && !m.over);
+    if let Some(of) = ctx.watching.as_mut() {
+        if playing {
+            of.stopped = true;
+            ctx.workers[of.worker].stop.stop();
+        }
+        return;
+    }
+    if playing || !ctx.snap.lock().unwrap().watch_analysis {
+        return;
+    }
+    let due = matches.iter_mut().find_map(|(mid, m)| {
+        let board = board_of(m, m.turn)?;
+        let hash = watch_hash(&board, m.turn);
+        (!m.over && hash != m.watch_hash).then_some((mid, m, board, hash))
+    });
+    let Some((mid, m, board, hash)) = due else {
         return;
     };
-    let bh = board.black.wrapping_mul(31).wrapping_add(board.white) ^ (m.turn as u64);
-    if bh == m.watch_hash {
+    let Some(worker) = ctx.workers.iter().position(|w| !w.busy) else {
         return;
-    }
-    m.watch_hash = bh;
-    let black_turn = m.turn == '*';
-    if ctx.ensure_engine().is_err() {
-        return;
-    }
-    let engine = ctx.engine.as_mut().unwrap();
-    engine.set_levels(WATCH_DEPTH, WATCH_SOLVE);
-    let mv = engine.choose(&board);
+    };
+    m.watch_hash = hash;
+    let threads = ctx.total_threads();
+    ctx.workers[worker].set_threads(threads);
+    ctx.workers[worker].send(Job::Analyze {
+        board,
+        level: WATCH_LEVEL,
+    });
+    ctx.watching = Some(Watching {
+        worker,
+        mid: mid.clone(),
+        hash,
+        stopped: false,
+    });
+}
 
-    let m = matches.get_mut(mid).unwrap();
-    let v = if mv.value.is_finite() { mv.value } else { 0.0 };
-    m.watch_eval = Some(if black_turn { v } else { -v }); // to Black's view
+fn watch_hash(board: &Board, turn: char) -> u64 {
+    board.black.wrapping_mul(31).wrapping_add(board.white) ^ (turn as u64)
+}
+
+/// Shows what the analysis found, unless it was stopped (it runs again later) or the game has moved on.
+fn watched(
+    ctx: &mut Ctx,
+    matches: &mut HashMap<String, MatchState>,
+    of: &Watching,
+    mv: &kuroobi::engine::MoveEval,
+) {
+    let Some(m) = matches.get_mut(&of.mid) else {
+        return;
+    };
+    if of.stopped {
+        m.watch_hash = 0;
+        return;
+    }
+    if board_of(m, m.turn).map(|b| watch_hash(&b, m.turn)) != Some(of.hash) {
+        return;
+    }
+    m.watch_eval = Some(if m.turn == '*' { mv.value } else { -mv.value }); // to Black's view
     m.watch_best = mv.pos.map(coord);
-    sync_matches(ctx, matches);
-    ctx.emit(true);
+    ctx.dirty = true;
 }
 
 fn legal_squares(m: &MatchState) -> Vec<u32> {
@@ -2652,12 +2643,6 @@ fn legal_squares(m: &MatchState) -> Vec<u32> {
     };
     let bits = board.movable();
     (0..64u32).filter(|&i| bits >> i & 1 == 1).collect()
-}
-
-fn epoch_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// `cells` (`file * 8 + rank`) as a board string runs them: a1, b1 … h8.
@@ -2919,13 +2904,8 @@ fn record_played(m: &mut MatchState, mv: &kuroobi::engine::MoveEval, hash: u64) 
     m.last_played_hash = hash;
 }
 
-fn think_and_play(
-    ctx: &mut Ctx,
-    mid: &str,
-    matches: &mut HashMap<String, MatchState>,
-    mut send: impl FnMut(String),
-) {
-    let m = matches.get_mut(mid).unwrap();
+fn think_and_play(ctx: &mut Ctx, mid: &str, matches: &HashMap<String, MatchState>) {
+    let m = &matches[mid];
     let Some(board) = board_of(m, m.my_color.unwrap_or(' ')) else {
         ctx.log("info", "failed to parse the board");
         return;
@@ -2945,92 +2925,21 @@ fn think_and_play(
     }) {
         return;
     }
-    if let Err(e) = ctx.ensure_engine() {
-        ctx.log("info", &format!("engine init failed: {e}"));
-        return;
-    }
     let clock = Duration::from_secs(my_clock_secs(m));
-    let black = m.my_color == Some('*');
-    {
-        let mut s = ctx.snap.lock().unwrap();
-        s.thinking = Some(mid.to_string());
-    }
-    ctx.emit(true);
-
-    if let Some(i) = ctx.worker_for(mid) {
-        ctx.workers[i].pending = Some(Pending {
-            board,
-            clock,
-            hash: bh,
-            hint: mirror_hint(matches, mid),
-            queued: Instant::now(),
-        });
-        pump_next(ctx);
+    // With no worker free, or none that starts, `service` asks again.
+    let Some(i) = ctx.worker_for(mid) else {
         return;
-    }
-    let engine = ctx.engine.as_mut().unwrap();
-    let n0 = engine.nodes();
-    let began = std::time::Instant::now();
-    let mv = if opts().fixed_level {
-        engine.choose_within(&board, None)
-    } else {
-        engine.play_clock(&board, clock)
     };
-    let took = began.elapsed();
-    let r = report(engine, &board, &mv, engine.nodes() - n0);
-
-    let mstr = move_text(mv.pos);
-    let arg = play_arg(&mstr, mv.value, Some(took));
-    send(format!("tell /os play {mid} {arg}"));
-    ctx.log("out", &format!("tell /os play {mid} {arg}"));
-    let (chan, login) = {
-        let mut s = ctx.snap.lock().unwrap();
-        s.last_search = Some(SearchStat {
-            nodes: r.nodes,
-            secs: took.as_secs_f64(),
-        });
-        (s.log_channel.clone(), s.login.clone())
-    };
-    if !chan.is_empty() {
-        for line in search_log(
-            &chan,
-            &login,
-            mid,
-            &mv,
-            &Searched {
-                empties: board.empty_count(),
-                threads: ctx.total_threads(),
-                nodes: r.nodes,
-                took,
-                pv: r.pv,
-                black,
-            },
-        ) {
-            send(line);
-        }
-    }
-    ctx.log(
-        "info",
-        &format!(
-            "{mid} {mstr}: {} {:+.2}{}{}",
-            move_source(&mv),
-            mv.value,
-            if mv.exact { " (solved)" } else { "" },
-            if mv.depth > 0 {
-                format!(" depth {}", mv.depth)
-            } else {
-                String::new()
-            }
-        ),
-    );
-
-    record_played(matches.get_mut(mid).unwrap(), &mv, bh);
-    {
-        let mut s = ctx.snap.lock().unwrap();
-        s.thinking = None;
-    }
-    sync_matches(ctx, matches);
+    ctx.snap.lock().unwrap().thinking = Some(mid.to_string());
     ctx.emit(true);
+    ctx.workers[i].pending = Some(Pending {
+        board,
+        clock,
+        hash: bh,
+        hint: mirror_hint(matches, mid),
+        queued: Instant::now(),
+    });
+    pump_next(ctx);
 }
 
 /// One board is searched at a time on every thread, so while the opponent is to move on every
@@ -3088,11 +2997,10 @@ fn ponder_idle(ctx: &mut Ctx, matches: &HashMap<String, MatchState>) {
             .iter()
             .any(|(mid, _, hash, _)| *hash == h && w.mid.as_deref() == Some(mid.as_str()));
         if !keep || !current {
-            w.stop.stop();
-            w.pondering = None;
+            w.stop_ponder();
         }
     }
-    if !keep || theirs.is_empty() || ctx.ensure_engine().is_err() {
+    if !keep || theirs.is_empty() {
         return;
     }
     let share = (ctx.total_threads() / theirs.len()).max(1);
@@ -3103,9 +3011,7 @@ fn ponder_idle(ctx: &mut Ctx, matches: &HashMap<String, MatchState>) {
         if ctx.workers[i].pondering == Some(hash) || ctx.workers[i].busy {
             continue;
         }
-        ctx.set_worker_threads(i, share);
-        ctx.workers[i].send(Job::Ponder { board, span });
-        ctx.workers[i].pondering = Some(hash);
+        ctx.workers[i].start_ponder(board, span, hash, share);
         ctx.log(
             "info",
             &format!(
@@ -3127,26 +3033,12 @@ fn pump_next(ctx: &mut Ctx) {
     else {
         return;
     };
-    let mut ponders = false;
-    for w in &mut ctx.workers {
-        if w.busy {
-            w.stop.stop();
-            ponders = true;
-        }
-    }
-    if ponders {
-        return;
-    }
-    // A ponder clears the stop once it has ended; cleared here, it would run on ahead of the move.
-    let mut pondered = false;
     for (j, w) in ctx.workers.iter_mut().enumerate() {
-        if w.pondering.take().is_some() {
-            w.stop.stop();
-            pondered |= j == i;
+        if j != i {
+            w.stop_ponder();
         }
     }
     let total = ctx.total_threads();
-    ctx.set_worker_threads(i, total);
     let Some(p) = ctx.workers[i].pending.take() else {
         return;
     };
@@ -3155,9 +3047,6 @@ fn pump_next(ctx: &mut Ctx) {
     ctx.workers[i].sent_at = Some((Instant::now(), p.clock));
     ctx.workers[i].sent_ms = epoch_ms();
     ctx.workers[i].sent_empties = p.board.empty_count();
-    if !pondered {
-        ctx.workers[i].stop.reset();
-    }
     let empties = p.board.empty_count();
     let movable = p.board.movable_count();
     ctx.log(
@@ -3167,11 +3056,7 @@ fn pump_next(ctx: &mut Ctx) {
             p.clock.as_secs_f32()
         ),
     );
-    ctx.workers[i].send(Job::Think {
-        board: p.board,
-        clock: p.clock,
-        hint: p.hint,
-    });
+    ctx.workers[i].start_think(p.board, p.clock, p.hint, total);
 }
 
 fn collect_workers(ctx: &mut Ctx, matches: &mut HashMap<String, MatchState>) -> Vec<String> {
@@ -3208,8 +3093,7 @@ fn collect_workers(ctx: &mut Ctx, matches: &mut HashMap<String, MatchState>) -> 
         if since.elapsed() < WORKER_GIVE_UP {
             continue;
         }
-        let cfg = ctx.engine_cfg.clone();
-        match spawn_worker(cfg, &ctx.waker) {
+        match spawn_worker(&ctx.engine_cfg, &ctx.waker) {
             Ok(w) => {
                 ctx.workers[i] = w;
                 ctx.log(
@@ -3227,6 +3111,11 @@ fn collect_workers(ctx: &mut Ctx, matches: &mut HashMap<String, MatchState>) -> 
         let took = ctx.workers[i].sent_at.map(|(t, _)| t.elapsed());
         ctx.workers[i].sent_at = None;
         let Done(mv, r) = done;
+        if let Some(of) = ctx.watching.take_if(|x| x.worker == i) {
+            ctx.workers[i].stop.reset();
+            watched(ctx, matches, &of, &mv);
+            continue;
+        }
         if let Some(t) = took {
             ctx.log(
                 "info",
@@ -3608,56 +3497,22 @@ fn handle_match_end(
         if kifu.is_empty() {
             continue;
         }
-        let start = lm.start_string();
-        let start_opt = (!start.is_empty()).then(|| start.clone());
-        let (black, white) = match kuroobi::learn::replay(start_opt.as_deref(), &kifu) {
-            Ok((_, fin)) => (fin.black.count_ones() as u8, fin.white.count_ones() as u8),
-            Err(_) => (0, 0),
-        };
-        let positions =
-            kuroobi::learn::BackupJob::new(start_opt.as_deref(), &kifu, LEARN_DEPTH as u8)
-                .map_or(0, |j| j.remaining() as u32);
-        let mut entry = crate::env::LearnEntry {
-            at: now_secs(),
-            kifu: kifu.clone(),
-            black,
-            white,
-            positions,
-            start,
-            changes: Vec::new(),
-            opponent: lm.opp_name.clone(),
-            my_color: match lm.my_color {
-                Some('*') => "b".into(),
-                Some('O') => "w".into(),
-                _ => String::new(),
-            },
-        };
         let (snap, game) = (ctx.snap.clone(), id.clone());
-        let cfg = with_resources(ctx.engine_cfg.clone(), &resources());
-        let task = play::LearnTask {
-            start: start_opt,
+        let queued = crate::env::learn_game(
+            with_resources(&ctx.engine_cfg),
+            Some(lm.start_string()).filter(|s| !s.is_empty()),
             kifu,
-            done: Box::new(move |r| match r {
-                Ok(out) => {
-                    entry.changes = out
-                        .changes
-                        .iter()
-                        .map(crate::env::LearnChange::of)
-                        .collect();
-                    crate::env::learn_log_append(&entry);
-                    log_to(
-                        &snap,
-                        "info",
-                        &format!(
-                            "learn: imported {game} ({} values updated, {} positions added)",
-                            out.updated, out.added
-                        ),
-                    );
-                }
-                Err(e) => log_to(&snap, "info", &format!("learn failed ({game}): {e}")),
-            }),
-        };
-        match play::learner().submit(cfg, task) {
+            lm.opp_name.clone(),
+            if lm.my_color == Some('*') { "b" } else { "w" },
+            move |r| {
+                let text = match r {
+                    Ok(done) => format!("learn: imported {game} ({done})"),
+                    Err(e) => format!("learn failed ({game}): {e}"),
+                };
+                log_to(&snap, "info", &text);
+            },
+        );
+        match queued {
             Ok(n) => ctx.log("info", &format!("learn: queued {id} ({n} positions)")),
             Err(e) => ctx.log("info", &format!("learn setup failed ({id}): {e}")),
         }
@@ -3670,7 +3525,7 @@ fn log_to(snap: &Arc<Mutex<Snapshot>>, dir: &'static str, text: &str) {
     let p = std::env::var("KUROOBI_GGS_WIRE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| wire_path());
-    roll_if_large(&p);
+    roll_if_large(&p, 8 << 20);
     append_line(&p, &format!("{dir} {text}"));
     let mut s = snap.lock().unwrap();
     let seq = s.log.back().map_or(0, |l| l.seq + 1);
@@ -3821,6 +3676,58 @@ fn watch_notice(ln: &str) -> Option<(bool, &str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires weights/"]
+    fn a_game_of_ours_stops_the_analysis_of_a_watched_one_which_runs_again_after() {
+        use super::*;
+        struct Quiet;
+        impl Host for Quiet {
+            fn publish(&self, _: &Snapshot) {}
+            fn notify(&self, _: &str, _: &str) {}
+            fn local_search_running(&self) -> bool {
+                false
+            }
+        }
+        let wire = std::env::temp_dir().join(format!("kuroobi-watch-{}", std::process::id()));
+        std::env::set_var("KUROOBI_GGS_WIRE", &wire);
+        let mut ctx = new_ctx(Arc::new(Quiet), Default::default(), Default::default());
+        ctx.engine_cfg.use_book = false;
+        ctx.snap.lock().unwrap().watch_analysis = true;
+        let mut watched = MatchState::new();
+        for (i, c) in [(27, 2), (28, 1), (35, 1), (36, 2)] {
+            watched.cells[i] = c;
+        }
+        watched.turn = '*';
+        let mut ours = watched.snapshot();
+        (ours.my_color, ours.my_clock_secs) = (Some('*'), Some(1));
+        let mut matches = HashMap::from([(".1".to_string(), watched)]);
+
+        ctx.prepare_workers();
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut sent = Vec::new();
+        watch_next(&mut ctx, &mut matches);
+        assert!(ctx.watching.is_some());
+        matches.insert(".2".to_string(), ours);
+        while sent.is_empty() && Instant::now() < until {
+            think_and_play(&mut ctx, ".2", &matches);
+            sent = collect_workers(&mut ctx, &mut matches);
+            watch_next(&mut ctx, &mut matches);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sent[0].starts_with("tell /os play .2 "), "{sent:?}");
+        assert_eq!(matches[".1"].watch_eval, None);
+
+        matches.remove(".2");
+        ctx.release_worker(".2");
+        while matches[".1"].watch_eval.is_none() && Instant::now() < until {
+            watch_next(&mut ctx, &mut matches);
+            assert!(collect_workers(&mut ctx, &mut matches).is_empty());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches[".1"].watch_best.is_some());
+        let _ = std::fs::remove_file(wire);
+    }
+
     #[test]
     fn presence_line_reads_only_log_in_and_out() {
         use super::presence_line;

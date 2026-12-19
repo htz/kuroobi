@@ -194,9 +194,7 @@ fn credentials(args: &Args) -> Result<(String, String), String> {
     }
     let s = std::fs::read_to_string(&args.credentials)
         .map_err(|e| format!("need --login/--pw or {} ({e})", args.credentials.display()))?;
-    let line = s.lines().next().unwrap_or("");
-    line.split_once(':')
-        .map(|(l, p)| (l.trim().to_string(), p.trim().to_string()))
+    ggs::env::login_line(&s)
         .ok_or_else(|| format!("bad credentials file {}", args.credentials.display()))
 }
 

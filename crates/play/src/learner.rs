@@ -14,7 +14,8 @@ pub const LEARN_DEPTH: u32 = 18;
 /// After a hold lifts, learning waits this long before it takes the CPU back.
 const YIELD_HOLD: Duration = Duration::from_millis(1500);
 
-pub type LearnDone = Box<dyn FnOnce(Result<BackupOutcome, String>) + Send>;
+/// Given the positions the game had to search, and what came of it.
+pub type LearnDone = Box<dyn FnOnce(u32, Result<BackupOutcome, String>) + Send>;
 
 pub struct LearnTask {
     /// The position the moves start from (`Board::from_string`), or the standard start.
@@ -121,7 +122,7 @@ impl Learner {
                 match Engine::new(cfg) {
                     Ok(e) => engine = Some(e),
                     Err(e) => {
-                        (task.done)(Err(e));
+                        (task.done)(0, Err(e));
                         continue;
                     }
                 }
@@ -132,7 +133,7 @@ impl Learner {
             let mut job = match eng.learn_start(task.start.as_deref(), &task.kifu, LEARN_DEPTH) {
                 Ok(j) => j,
                 Err(e) => {
-                    (task.done)(Err(e));
+                    (task.done)(0, Err(e));
                     continue;
                 }
             };
@@ -162,7 +163,7 @@ impl Learner {
                     Err(e) => break Err(e),
                 }
             };
-            (task.done)(result);
+            (task.done)(total, result);
         }
     }
 }

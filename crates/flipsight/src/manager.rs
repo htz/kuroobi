@@ -176,11 +176,8 @@ pub struct Snapshot {
 pub struct Tables {
     /// The app's midgame and endgame bits.
     pub app: [u32; 2],
-    pub min: u32,
-    /// The midgame and the endgame table's.
-    pub max: [u32; 2],
-    /// Bytes an entry of the search's and the solver's table takes.
-    pub entry: [usize; 2],
+    #[serde(flatten)]
+    pub range: ggs::env::TableRange,
     /// This machine's memory, in bytes.
     pub memory: u64,
 }
@@ -189,12 +186,7 @@ fn tables() -> Tables {
     let res = ggs::env::resources();
     Tables {
         app: [res.hash_mid_bits(), res.hash_end_bits()],
-        min: kuroobi::resources::HASH_BITS_MIN,
-        max: ggs::env::hash_bits_max(),
-        entry: [
-            kuroobi::clock::table_bytes(10) >> 10,
-            kuroobi::solver::table_bytes(10) >> 10,
-        ],
+        range: ggs::env::table_range(),
         memory: ggs::env::total_memory(),
     }
 }

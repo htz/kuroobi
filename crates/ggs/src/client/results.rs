@@ -292,13 +292,6 @@ fn backfill_from_wire(r: &mut GameResult, wire: &HashMap<String, WireBoard>, log
     }
 }
 
-fn board_of_cells(cells: &[u8]) -> Option<Board> {
-    if cells.len() != 64 {
-        return None;
-    }
-    Board::from_string(&format!("{} x", cells_text(cells))).ok()
-}
-
 /// The disc difference from black's side, the empty squares going to the side ahead as the game's
 /// score (and GGS) counts them.
 fn scored(black: i32, white: i32) -> i32 {
@@ -394,7 +387,7 @@ pub(super) fn match_ending(
         let full = m.result.trim_start_matches('+').trim_start_matches('-');
         full.starts_with("64")
             && m.out_of_time_by.is_empty()
-            && board_of_cells(&m.cells).is_some_and(|b| !b.is_game_over())
+            && board_of(m, '*').is_some_and(|b| !b.is_game_over())
     });
     match (resigned, my_diff) {
         (true, Some(d)) if d < 0 => ("resign".into(), login.to_string()),
