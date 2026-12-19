@@ -12,7 +12,6 @@
   const { IconButton } = KuroobiUI;
   render(Stack(
     h(Case, { label: 'Standard (size 17)' }, Row(
-      h(IconButton, { name: 'back', label: '一覧へ戻る', onClick: noop }),
       h(IconButton, { name: 'panel', label: 'パネルを開閉', onClick: noop }),
       h(IconButton, { name: 'prefs', label: '設定', onClick: noop }),
       h(IconButton, { name: 'close', label: '閉じる', onClick: noop }))),

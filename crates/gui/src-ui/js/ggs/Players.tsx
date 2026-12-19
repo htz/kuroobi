@@ -4,12 +4,12 @@ import type { GgsSnapshot, Notice, UserRow } from '../types';
 import { discDiff, fingerGroups, fingerKey, fingerValue, gtypeLabel, onlineRows, parseCond, presence } from '../ggs';
 import { t } from '../i18n';
 import { Caption, Drawer, Section, Toolbar } from '../components/layout';
-import { Badge, Button, Dot, Segmented, Select, TextField, Toggle } from '../components/primitives';
+import { Badge, Button, Dot, Segmented, TextField, Toggle } from '../components/primitives';
 import { FormulaView, Tag, type NavId } from '../components/ggs';
 import { RateChart, ResultHead, ResultRow } from '../components/data';
 import { askSheet } from '../AskSheet';
 import { openChat } from './Chat';
-import { act, Blank, Cell, HeadRow, Line, ListHead, ListNote, Page, RankRates, rateLabel, Rows, Sections, Table } from '../ggsui';
+import { act, Blank, Cell, HeadRow, Line, ListHead, ListNote, Page, Pager, RankRates, rateLabel, Rows, Sections, Table } from '../ggsui';
 import { secsOfText, whenFull, whenShort } from '../when';
 import { unreadNotices } from '../adapt';
 
@@ -58,16 +58,8 @@ export function Players({ snap, onNav, onKifu }: {
 
   return (
     <>
-      <Toolbar end={mode !== 'notices' && <>
-                 <Button disabled={cur === 0} onClick={() => setPage(cur - 1)}>{t('ggs.prev')}</Button>
-                 <span style={{ fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>
-                   {rows.length ? `${cur + 1} / ${pages}` : '0 / 0'}
-                 </span>
-                 <Button disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>{t('ggs.next')}</Button>
-                 <Select size="ctrl" value={String(perPage)} title={t('ggs.users.per_page')}
-                         options={[['25', t('players.per', { n: 25 })], ['50', t('players.per', { n: 50 })], ['100', t('players.per', { n: 100 })]]}
-                         onChange={(v) => { setPerPage(+v); setPage(0); }} />
-               </>}>
+      <Toolbar end={mode !== 'notices' &&
+                 <Pager count={rows.length} page={cur} perPage={perPage} sizes={[25, 50, 100]} onPage={setPage} onPerPage={setPerPage} />}>
         <TextField value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder={t('players.search')} width={180} />
         <Segmented value={mode} onChange={(m) => {
           setMode(m); setPage(0);

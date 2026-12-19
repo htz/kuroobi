@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ggsApi, type ActivityView, type SavedServer } from './api';
-import type { FsSnapshot, GgsSnapshot } from './types';
-import type { Account } from './components/accounts';
+import type { Account, FsSnapshot, GgsSnapshot } from './types';
 import { t } from './i18n';
 import { Caption, popoverStyle, StatusBar, useDismiss } from './components/layout';
 import { Dot } from './components/primitives';
 import { askSheet } from './AskSheet';
-import { serverName } from './SettingsScreen';
+import { byServer, serverName } from './SettingsScreen';
 import { useNow } from './ggsui';
 import { openNewLogin } from './ggs/Login';
 
@@ -118,9 +117,7 @@ function GgsConn({ snap, servers }: { snap: GgsSnapshot | null; servers: SavedSe
   const state = online ? t('app.ggs.connected')
     : conn === 'disconnected' ? t('app.ggs.offline') : wasOnline ? t('status.reconnecting') : t('status.connecting');
   const who = online ? ` (${snap!.login} · ${serverName(servers, snap!.server)})` : '';
-  const groups = servers
-    .map((s) => ({ s, list: saved.filter((a) => a.server === s.addr) }))
-    .filter((g) => g.list.length);
+  const groups = byServer(servers, saved);
   return (
     <span ref={box} style={{ position: 'relative', display: 'flex' }}>
       <button type="button" className="k-press" aria-expanded={open} disabled={!online}

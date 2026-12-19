@@ -5,12 +5,12 @@ import { t, tErr } from '../i18n';
 import { Caption, Confirm, Field, ListRow, Toolbar } from '../components/layout';
 import { Button, Select, TextField } from '../components/primitives';
 import { Tag } from '../components/ggs';
-import { PUBLIC_SERVER } from '../components/accounts';
-import { ServerDialog, useServers, serverName } from '../SettingsScreen';
+import { byServer, ServerDialog, useServers, serverName } from '../SettingsScreen';
 import { ListHead, ListPane, Page, TitleBit, act } from '../ggsui';
 import { day, whenFull } from '../when';
 import { useFs } from '../fs';
 
+const PUBLIC_SERVER = 'skatgame.net:5000';
 const ADD = '__add';
 
 let wantNew: string | null = null;
@@ -43,7 +43,7 @@ export function Login({ conn, server: linkingTo }: { conn: GgsSnapshot['conn']; 
   const picked = accounts.find((a) => `${a.server}|${a.login}` === sel);
   const first = !accounts.length;
   const showForm = first || sel === '' || !picked;
-  const groups = servers.map((s) => ({ s, list: accounts.filter((a) => a.server === s.addr) })).filter((g) => g.list.length);
+  const groups = byServer(servers, accounts);
   const pub = (addr: string) => servers.find((s) => s.addr === addr)?.public ?? addr === PUBLIC_SERVER;
   // The command returns at once; the connection itself shows up in the snapshot until it is online or gives up.
   const linking = conn === 'connecting' || conn === 'logging_in';

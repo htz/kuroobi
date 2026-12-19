@@ -1,13 +1,14 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { api, ggsApi, type KifuFrame } from './api';
 import { Board } from './components/board';
-import { MoveScrub, StoneDot } from './components/data';
+import { MoveScrub, StepButtons, StoneDot } from './components/data';
 import { Caption, FlashNote, Modal, Overlay, useFlash } from './components/layout';
 import { Button, Segmented } from './components/primitives';
 import { sqName } from './adapt';
 import { t, tErr } from './i18n';
-import { gtypeLabel } from './ggs';
-import { clockLabel, signed, useWindowHeight } from './ggsui';
+import { signed } from './evalfmt';
+import { ggfTag, gtypeLabel } from './ggs';
+import { clockLabel, useWindowHeight } from './ggsui';
 
 interface KifuViewerProps {
   title: string;
@@ -25,8 +26,8 @@ export function KifuViewer({ title, kifu, onClose, onStudy, onRefetch, parts }: 
   const face = pick.key === key ? pick.face : 0;
   const setFace = (i: number) => setPick({ key, face: i });
   const shown = parts && parts.length > 1 ? (parts[face] ?? kifu) : kifu;
-  const pb = tagOf(shown, 'PB');
-  const pw = tagOf(shown, 'PW');
+  const pb = ggfTag(shown, 'PB');
+  const pw = ggfTag(shown, 'PW');
   const [got, setGot] = useState<{ kifu: string; frames?: KifuFrame[]; err?: string } | null>(null);
   const [at, setAt] = useState<number | null>(null);
   const [note, say] = useFlash();
@@ -75,11 +76,11 @@ export function KifuViewer({ title, kifu, onClose, onStudy, onRefetch, parts }: 
   // The line under the title: format, clock and the result from the first-named player's side.
   const faces = parts && parts.length > 1 ? parts : [shown];
   const res = faces.map((g, i) => {
-    const v = parseFloat(tagOf(g, 'RE'));
+    const v = parseFloat(ggfTag(g, 'RE'));
     return isFinite(v) ? (i === 0 ? v : -v) : null;
   });
   const total = res.every((v) => v != null) ? res.reduce((x, v) => x + (v ?? 0), 0) : null;
-  const [type, clock, black, white] = (['TY', 'TI', 'PB', 'PW'] as const).map((tag) => tagOf(faces[0], tag));
+  const [type, clock, black, white] = (['TY', 'TI', 'PB', 'PW'] as const).map((tag) => ggfTag(faces[0], tag));
   const sub = [
     // A synchro game's boards say "8r14" on some servers and "s8r14" on others.
     type ? gtypeLabel((faces.length > 1 && !type.startsWith('s') ? 's' : '') + type) : '',
@@ -134,7 +135,7 @@ export function KifuViewer({ title, kifu, onClose, onStudy, onRefetch, parts }: 
               </div>
               <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                  {([['b', pb, tagOf(shown, 'RB'), f.black], ['w', pw, tagOf(shown, 'RW'), f.white]] as const).map(([c, n, r, cnt]) => (
+                  {([['b', pb, ggfTag(shown, 'RB'), f.black], ['w', pw, ggfTag(shown, 'RW'), f.white]] as const).map(([c, n, r, cnt]) => (
                     <div key={c} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', height: 'var(--h-field)', whiteSpace: 'nowrap' }}>
                       <StoneDot color={c} />
                       <span className="k-sel" style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{n || '?'}</span>
@@ -169,10 +170,7 @@ export function KifuViewer({ title, kifu, onClose, onStudy, onRefetch, parts }: 
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', whiteSpace: 'nowrap' }}>
-                <Button size="field" square title={t('data.scrub.first')} disabled={cur === 0} onClick={() => seek(0)}>|◀</Button>
-                <Button size="field" square title={t('data.scrub.prev')} disabled={cur === 0} onClick={() => seek(cur - 1)}>◀</Button>
-                <Button size="field" square title={t('data.scrub.next')} disabled={cur >= last} onClick={() => seek(cur + 1)}>▶</Button>
-                <Button size="field" square title={t('data.scrub.last')} disabled={cur >= last} onClick={() => seek(last)}>▶|</Button>
+                <StepButtons size="field" plies={last} cursor={cur} onSeek={seek} />
                 <Button size="field" square title={running ? t('kifu.nav.stop') : t('kifu.nav.autoplay')}
                         disabled={last === 0}
                         onClick={() => { if (running) { setPlaying(false); return; } if (cur >= last) setAt(0); setPlaying(true); }}>
@@ -192,6 +190,5 @@ export function KifuViewer({ title, kifu, onClose, onStudy, onRefetch, parts }: 
   );
 }
 
-const tagOf = (ggf: string, tag: string): string => new RegExp(tag + '\\[([^\\]]*)\\]').exec(ggf)?.[1] ?? '';
 
 const moveName = (sq: number | null): string => (sq == null ? t('kifu.pass') : sqName(sq));

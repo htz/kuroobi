@@ -17,7 +17,6 @@
   ];
   // The right Dock. In windows wider than 1120px it is always shown; at 1120px or less it overlays the right edge of Body only when open
   // (toggled by the button at the right end of the Toolbar). Its position is relative to Body (position:relative), so the sample also places it in Body next to Main.
-  // Every screen has one tab, so no tab strip is shown
   function Scene({ height, scroll, body }) {
     const [open, setOpen] = React.useState(true);
     return h('div', { style: { height, display: 'flex', flexDirection: 'column',
@@ -27,7 +26,7 @@
           h(Toolbar, { dock: { open, onToggle: () => setOpen((o) => !o) } },
             h(Button, { variant: 'primary' }, '対局開始')),
           h('div', { style: { flex: 1 } })),
-        h(Dock, { tabs: [{ id: 'main', label: '' }], active: 'main', open, scroll }, body())));
+        h(Dock, { open, scroll }, body())));
   }
   // The play/study Dock (PlayDock): scroll=false keeps the strength on top fixed and scrolls only the game record below
   function Play() {

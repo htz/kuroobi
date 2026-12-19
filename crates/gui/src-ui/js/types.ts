@@ -228,14 +228,6 @@ export interface StandbyCfg {
   interval_secs: number;
 }
 
-interface StandbyStats {
-  games: number;
-  wins: number;
-  losses: number;
-  draws: number;
-  diff_sum: number;
-}
-
 interface EngineCfgView {
   threads: number;
   use_book: boolean;
@@ -282,7 +274,6 @@ export interface GgsSnapshot {
   /** Moves whenever the recorded games change; the games themselves come from `ggsApi.results()`. */
   results_rev: number;
   standby: StandbyCfg;
-  standby_stats: StandbyStats;
   engine: EngineCfgView;
   auto_play: boolean;
   open: boolean;
@@ -368,7 +359,6 @@ export interface LearnChange {
   before: number | null;
   after: number;
   best: number;
-  new_entry: boolean;
 }
 
 export interface ClockView {
@@ -409,7 +399,7 @@ export interface FsMatch {
   started?: string | null;
 }
 
-export interface FsOtherBot {
+interface FsOtherBot {
   id: number;
   name: string;
   rating: number | null;
@@ -423,7 +413,7 @@ export interface FsOtherBot {
   photo: string | null;
 }
 
-export interface FsBotView {
+interface FsBotView {
   id: number;
   name: string;
   photo: string | null;
@@ -462,7 +452,7 @@ export interface FsBotRow {
   view: FsBotView | null;
 }
 
-export interface FsPending { busy: boolean; error: string; done: number | null }
+interface FsPending { busy: boolean; error: string; done: number | null }
 
 export interface FsSnapshot {
   cores: number;
@@ -535,3 +525,5 @@ export interface FsResultsView {
   rows: FsResult[];
   opps: { key: string; name: string | null; human: boolean; id: number; count: number }[];
 }
+
+export interface Account { server: string; login: string; last?: number }

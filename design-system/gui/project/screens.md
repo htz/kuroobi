@@ -52,7 +52,7 @@ Assembled by `App` in `js/App.tsx`. `AppFrame` → `WindowBar` → `Body` (`Nav`
 - When the controls do not fit, `useToolbarCompact()` becomes true and each screen shrinks itself (the Play screen's side picker and the Results format filter change from Segmented to Select, `RolePicker` in `App.tsx`, `PoolPicker` in `ggs/Results.tsx`). Measured rather than a px threshold (the ResizeObserver inside `Toolbar`).
 
 ### Dock (`Dock` in `js/components/layout.tsx`)
-- Width `--w-dock`, background `--panel`. Every screen has a single tab, so no tab strip is shown. Used by Play and Study (`PlayDock`: strength on top, game record below) and the book tab (`BookDock`).
+- Width `--w-dock`, background `--panel`. No tab strip. Used by Play and Study (`PlayDock`: strength on top, game record below) and the book tab (`BookDock`).
 
 ### Drawer (`Drawer` in `js/components/layout.tsx`)
 - Shows the details of the row selected in a list, laid over the screen from the right (Players, Results). Shown only while something is selected; a click outside, × or Esc closes it and clears the selection. Width `--w-drawer` (480px; on a narrow window it leaves 120px on the left, 120 hard-coded), top edge below the WindowBar, bottom edge above the StatusBar, z 26. The outside is not dimmed. The header (`--h-bar`) has who / which game on the left and the tabs and × on the right.
@@ -186,7 +186,7 @@ Purpose: walk through the book file's contents and check the results of learning
 ### Book tab
 - **Toolbar**: tabs, `Divider`, "Back" "Start", "Move {n}" / "Initial position".
 - **Body** (`App`): on the left `BookTree` (`js/BookScreen.tsx`, width `--w-book-tree`; `TableHead` "Line" "Value" "Games" has the same widths as the rows' value 44 and games 58 (hard-coded), so it sits right above the numbers. Rows expand with ▸/▾; clicking makes that move the new root (no selection mark); only learned moves get a gold "Learned". "Open in Study" at the bottom edge) + on the right `BookPane` (`Board` with evals on the book moves, best move in gold, only book moves among the legal moves can be pressed, `ScoreRow` below).
-- **Dock** (one tab, so no strip) `BookDock` (`js/BookScreen.tsx`): `Section` "This position" (aside "{n} moves", the line or "Initial position", the eval in `--fs-1` + "Disc difference · {n}-ply search" / "Disc difference", "Source" + "book.txt" / "Learned from play" (gold)) and `Section` "Next move" (count; row = move, value, games. Column widths match the tree).
+- **Dock** `BookDock` (`js/BookScreen.tsx`): `Section` "This position" (aside "{n} moves", the line or "Initial position", the eval in `--fs-1` + "Disc difference · {n}-ply search" / "Disc difference", "Source" + "book.txt" / "Learned from play" (gold)) and `Section` "Next move" (count; row = move, value, games. Column widths match the tree).
 - **States**: no book → `EmptyState` "No book" + body "The book file could not be loaded. You can set its location in settings." + "Open Settings" (primary, goes to Settings' engine section. The tree and Dock disappear too; `BookPane`, `App`). Line end → `ScoreRow` shows "The book ends at this position". While fetching, the board keeps the previous position and moves cannot be pressed.
 
 ### Learning log tab (`LearnLog` in `js/LearnLog.tsx`)

@@ -124,7 +124,7 @@ export function Board({ cells, legal = [], evals, last, turn = 'b', coords, grai
              onClick={disabled ? undefined : () => onPlay?.(sq)}>
             <circle cx={x} cy={y} r={46} fill="transparent" />
             {ev
-              ? <g className="k-eval"><EvalCell x={x} y={y} info={ev} side={turn} /></g>
+              ? <EvalCell x={x} y={y} info={ev} side={turn} />
               : <circle className="k-legal" cx={x} cy={y} r={9} fill={`var(--mark-${turn}-dot)`}
                         stroke={`var(--mark-${turn}-dot-edge)`} strokeWidth={1.5} opacity={.85} />}
           </g>

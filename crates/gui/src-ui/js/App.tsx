@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { PlayDock } from './PlayDock';
-import { useGame, type EngineSide } from './state';
+import { levelLabel, useGame, type EngineSide } from './state';
 import { fmtSecs, secsText, useGgs } from './ggs';
 import { flipped, usePrefs } from './prefs';
-import type { FetchedGgf } from './types';
+import type { FetchedGgf, FsSnapshot } from './types';
 import { api, emitApp, ggsApi, jsLog, onApp, serveControl, type ControlRequest } from './api';
 import { useActivity, useEngineSettings, useEngineTurn, useGraph, useHints, useLearnLog, useStartGame, type AskArgs } from './engine';
 import { connOf, evalsOf, ggsPlaying, movesOf, navBadges, sqName } from './adapt';
@@ -11,7 +11,6 @@ import { AppFrame, BoardFit, Body, Busy, Confirm, Divider, Dock, Main, Toolbar, 
 import { GgsScreen } from './GgsScreens';
 import { FsScreen } from './fs/FsScreens';
 import { useFs } from './fs';
-import type { FsSnapshot } from './types';
 import { ExportKifu, LoadKifu } from './Dialogs';
 import { EditBoard, EditDock, EditTools, boardText, useBoardEdit, useEditKeys } from './BoardEdit';
 import { Board, type Cell } from './components/board';
@@ -66,6 +65,9 @@ const sides = () => [
   { value: 'off' as const, label: t('app.side.off') },
 ];
 
+/** What the autoplay pictures of the study screen and the record viewer show. */
+const SAMPLE_KIFU = 'e6f4c3d6f6e7f5g5e3g4c7d3f3c4c6c5b4b6d7b5c2a3f8e8d8c8b8d2g3e2';
+
 function reachable(raw: NavId, conn: ReturnType<typeof connOf>, fs: FsSnapshot | null): NavId {
   if (raw.startsWith('fs-')) return fs?.bots.length || raw === 'fs-mine' ? raw : 'fs-mine';
   if (conn === 'online') return raw === 'ggs-login' ? 'ggs-play' : raw;
@@ -94,7 +96,7 @@ export function App() {
   const ggs = useGgs();
   const fs = useFs();
   const [navRaw, setNavRaw] = useState<NavId>('play');
-  const conn = connOf(ggs.snap?.conn);
+  const conn = connOf(ggs?.conn);
   const nav = reachable(navRaw, conn, fs);
   const isFs = nav.startsWith('fs-');
   const study = nav === 'study';
@@ -126,13 +128,13 @@ export function App() {
     }))) return;
     await g.newGame();
   }, [g, confirm]);
-  const ggsMatch = ggsPlaying(ggs.snap);
+  const ggsMatch = ggsPlaying(ggs);
   const graph = useGraph(g, ggsMatch, confirm);
   useHints(g, graph.busy);
   const startGame = useStartGame(g, ggsMatch, graph, confirm);
 
-  const chatMsgs = ggs.snap?.chat ?? [];
-  const chatSeen = ggs.snap?.chat_seen ?? 0;
+  const chatMsgs = ggs?.chat ?? [];
+  const chatSeen = ggs?.chat_seen ?? 0;
   const chatLatest = chatMsgs.length ? Math.max(...chatMsgs.map((m) => m.at)) : 0;
   const chatOpen = nav === 'ggs-chat';
   const chatUnread = chatOpen ? 0 : chatMsgs.filter((m) => m.at > chatSeen).length;
@@ -216,7 +218,7 @@ export function App() {
   const asking = useAskSheet();
   // The sheet only shows while connected; a sheet left open across a disconnect would stay
   // invisible and still hold the keyboard shortcuts, so a lost connection closes it.
-  const askOnline = ggs.snap?.conn === 'online';
+  const askOnline = ggs?.conn === 'online';
   useEffect(() => { if (!askOnline) askSheet.close(); }, [askOnline]);
   const { servers } = useServers();
 
@@ -251,7 +253,7 @@ export function App() {
         }
         if (lv === 'viewer') {
           setViewer({ title: t('app.autoplay.viewer_title'),
-                      kifu: 'e6f4c3d6f6e7f5g5e3g4c7d3f3c4c6c5b4b6d7b5c2a3f8e8d8c8b8d2g3e2' });
+                      kifu: SAMPLE_KIFU });
           return;
         }
         return;
@@ -287,8 +289,7 @@ export function App() {
         await new Promise((r) => setTimeout(r, 500));
         setNavRaw('study');
         g.setMode('study');
-        g.setView(await api.loadKifuText(
-          'e6f4c3d6f6e7f5g5e3g4c7d3f3c4c6c5b4b6d7b5c2a3f8e8d8c8b8d2g3e2'));
+        await g.load(await api.loadKifuText(SAMPLE_KIFU));
         if (lv === 'hint') {
           // Study shows the evals from the start; the call here would set play's switch.
           g.setView(await api.goto(8));
@@ -404,8 +405,8 @@ export function App() {
   // A GGS action a person asked for that failed (the screens report it through ggsui).
   const sayFailure = g.say;
   useEffect(() => onGgsFailure((e) => sayFailure(tErr(e))), [sayFailure]);
-  const notice = ggs.snap?.notice ?? '';
-  const fetched = ggs.snap?.fetched_ggf ?? null;
+  const notice = ggs?.notice ?? '';
+  const fetched = ggs?.fetched_ggf ?? null;
   useEffect(() => {
     if (!notice) return;
     void (async () => {
@@ -554,7 +555,7 @@ export function App() {
 
   const nodes = g.stat && g.stat.nodes > 0 ? g.stat.nodes : 0;
   const nps = nodes && g.stat && g.stat.secs > 0 ? nodes / g.stat.secs : 0;
-  const lv = g.level === 'custom' ? t('app.level.custom') : t('app.level.preset', { n: g.level + 1 });
+  const lv = levelLabel(g.level);
   // Playing to a clock, KUROOBI's strength is the clock.
   const playLv = prefs.clockSecs > 0 ? secsText(prefs.clockSecs) : lv;
   const screenTitle = isSettings ? t('settings.title')
@@ -580,7 +581,7 @@ export function App() {
 
       <Body>
 
-      <Nav items={navLocal()} ggsItems={ggsNav(conn, navBadges(ggs.snap, chatUnread))} conn={conn}
+      <Nav items={navLocal()} ggsItems={ggsNav(conn, navBadges(ggs, chatUnread))} conn={conn}
            sections={[fsNav(fs)]} active={nav} onSelect={setNav}
            footer={<NavRow item={{ id: 'settings', label: t('ggs.nav.settings'), icon: 'prefs', hint: keys('⌘,') }}
                            active={isSettings} onSelect={setNav} />} />
@@ -661,14 +662,14 @@ export function App() {
       </Toolbar>}
 
         {isSettings ? <SettingsScreen cat={settingsCat} onCat={setSettingsCat} prefs={prefs}
-                                       setPref={(k, v) => { setPref(k, v); markApplied(); }} snap={ggs.snap}
+                                       setPref={(k, v) => { setPref(k, v); markApplied(); }} snap={ggs}
                                        onLogin={() => setNav('ggs-login')}
                                        learn={{ on: g.learnOn, set: (on) => { setPref('learnLocal', on); markApplied(); },
                                                 stored: book.node?.size, learned: book.node?.learned_size,
                                                 onLog: () => { setBookTab('log'); setNav('book'); } }} />
-         : isFs ? <FsScreen nav={nav} fs={fs} ggs={ggs.snap} onNav={setNav} prefs={prefs} confirm={confirm} say={g.say}
+         : isFs ? <FsScreen nav={nav} fs={fs} ggs={ggs} onNav={setNav} prefs={prefs} confirm={confirm} say={g.say}
                            onKifu={(title, kifu, parts) => setViewer({ title, kifu, parts })} />
-         : isGgs ? <GgsScreen nav={nav} snap={ggs.snap} onNav={setNav} prefs={prefs}
+         : isGgs ? <GgsScreen nav={nav} snap={ggs} onNav={setNav} prefs={prefs}
                        onKifu={(title, kifu, archive) => {
                          if (archive) {
                            setViewer({ title, kifu: '', pending: archive, archive });
@@ -756,7 +757,7 @@ export function App() {
       </Main>
 
       {bookDock && (
-        <Dock tabs={[{ id: 'book', label: t('app.book.tab_book') }]} active="book" open={dockOpen}>
+        <Dock open={dockOpen}>
           <BookDock b={book} />
         </Dock>
       )}
@@ -774,7 +775,7 @@ export function App() {
 
       </Body>
 
-        <GlobalStatus snap={ggs.snap} fs={fs} cpu={cpu} analyzing={graph.busy ? graph.prog : null} thinking={g.thinking}
+        <GlobalStatus snap={ggs} fs={fs} cpu={cpu} analyzing={graph.busy ? graph.prog : null} thinking={g.thinking}
                       thinkSecs={g.thinkSecs} nodes={nodes} nps={nps} servers={servers} />
 
       {viewer && (
@@ -800,7 +801,7 @@ export function App() {
                     names={ggfNames(g.side)} onClose={() => setExporting(false)} />
       )}
 
-      {asking && ggs.snap?.conn === 'online' && <AskSheet snap={ggs.snap} init={asking} />}
+      {asking && ggs?.conn === 'online' && <AskSheet snap={ggs} init={asking} />}
 
       {/* Last, so a question asked over the viewer or the paste dialog sits on top of it. */}
       {ask && (

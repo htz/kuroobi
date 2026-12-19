@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
 import { ggsApi } from '../api';
 import type { BoardRecord, GameResult, GgsSnapshot } from '../types';
-import { discDiff, fmtSecs, gtypeLabel } from '../ggs';
+import { signed } from '../evalfmt';
+import { discDiff, fmtSecs, ggfTag, gtypeLabel } from '../ggs';
 import { t } from '../i18n';
 import { captionStyle, Combobox, Divider, Drawer, KeyValue, Section, Toolbar, useToolbarCompact } from '../components/layout';
 import { Button, Segmented, Select } from '../components/primitives';
 import { EvalTrend, LinkedRateChart, ResultHead, ResultRow, StoneDot, useHoverLink, type ResultBoard, type ResultEnding } from '../components/data';
 import { askSheet } from '../AskSheet';
-import { Blank, clockLabel, Page, RankRates, rateLabel, Rows, Sections, signed, sumBoards, Table, type TrendPoint, useKept, useWidth, useWindowHeight } from '../ggsui';
-import { whenFull, whenShort } from '../when';
+import { Blank, clockLabel, Page, RankRates, rateLabel, Pager, type Period, PeriodSelect, Rows, Sections, sinceOf, StatBand, sumBoards, Table, type TrendPoint, useKept, useWidth, useWindowHeight } from '../ggsui';
+import { secsOfText, whenFull, whenShort } from '../when';
 
 type Pool = '8r' | '8' | 'all';
-type Period = 'all' | '7' | '30' | '90';
 
 // GGS reuses match numbers and seq restarts with the app; the finish time tells them apart.
 const rowKey = (r: GameResult) => `${r.id}#${r.seq}#${r.at ?? 0}`;
@@ -56,7 +56,7 @@ const clockLeft = (c: { main: number | null; ext: number | null }) =>
 
 /** One board's reported values from a GGF that carries them (`B[F5/1.50/2.00]`), from `me`'s side. */
 function ggfTrend(ggf: string, me: string): TrendPoint[] {
-  const black = (/PB\[([^\]]*)\]/.exec(ggf)?.[1] ?? '') === me;
+  const black = ggfTag(ggf, 'PB') === me;
   const out: TrendPoint[] = [];
   const re = /([BW])\[([A-Ha-h][1-8]|PA|pa)(?:\/([-\d.]+))?(?:\/([\d.]+))?\]/g;
   let m: RegExpExecArray | null;
@@ -113,7 +113,7 @@ export function Results({ snap, onKifu }: {
         id: h.id, seq: 0, base: h.gtype, raw: h.gtype, opp: iAmBlack ? h.white : h.black,
         my_diff: discDiff(h.score, iAmBlack),
         my_rating: parseFloat(iAmBlack ? h.black_rating : h.white_rating) || null,
-        at: Date.parse(h.at) / 1000 || 0,
+        at: secsOfText(h.at),
         kifu: '', ggf: '', archive: h.id,
       } as GameResult;
     });
@@ -160,10 +160,10 @@ export function Results({ snap, onKifu }: {
     : rates.length >= 2 ? rates[rates.length - 1] - rates[0] : null;
   const stats: [string, string][] = [
     [t('results.rating'), rates.length ? rates[rates.length - 1].toFixed(1) : '—'],
-    [t('results.change'), delta != null ? (delta > 0 ? '+' : '') + delta.toFixed(1) : '—'],
+    [t('results.change'), delta != null ? signed(delta, 1) : '—'],
     [t('results.wld'), `${w} / ${l} / ${d}`],
     [t('results.win_rate'), decided.length ? `${Math.round((w / decided.length) * 100)}%` : '—'],
-    [t('results.avg_diff'), avg != null ? (avg > 0 ? '+' : '') + avg.toFixed(1) : '—'],
+    [t('results.avg_diff'), avg != null ? signed(avg, 1) : '—'],
     [t('results.best'), rates.length ? Math.max(...rates).toFixed(1) : '—'],
   ];
 
@@ -171,13 +171,13 @@ export function Results({ snap, onKifu }: {
     ? sumBoards((sel.boards?.length ? sel.boards.map((b) => b.ggf) : [sel.ggf]).filter(Boolean).map((g) => ggfTrend(g, login)))
     : [];
   const kind = sel ? baseType(sel.base, sel.raw) : '';
-  const ggfTag = (tag: string) => (sel?.ggf ? new RegExp(tag + '\\[([^\\]]*)\\]').exec(sel.ggf)?.[1] ?? '' : '');
-  const clock = ggfTag('TI') ? clockLabel(ggfTag('TI')) : sel?.raw ? /(\d+:\d\d)(?:\/\/|\s)/.exec(sel.raw)?.[1] : undefined;
+  const tag = (name: string) => ggfTag(sel?.ggf ?? '', name);
+  const clock = tag('TI') ? clockLabel(tag('TI')) : sel?.raw ? /(\d+:\d\d)(?:\/\/|\s)/.exec(sel.raw)?.[1] : undefined;
   // From the record: the opponent's rating, which colour the player had, and how much the rating moved.
-  const meBlack = ggfTag('PB') === login ? true : ggfTag('PW') === login ? false : null;
+  const meBlack = tag('PB') === login ? true : tag('PW') === login ? false : null;
   // A synchro game is two boards with the colours swapped, so the player had both.
   const synchro = (sel?.boards?.length ?? 0) > 1 || /(^|\s)s8/.test(sel?.raw ?? '');
-  const oppRate = meBlack == null ? '' : ggfTag(meBlack ? 'RW' : 'RB');
+  const oppRate = meBlack == null ? '' : tag(meBlack ? 'RW' : 'RB');
   const at = sel ? rated.findIndex((r) => rowKey(r) === rowKey(sel)) : -1;
   const before = at > 0 ? rated[at - 1].my_rating : null;
   const after = sel?.my_rating ?? null;
@@ -189,22 +189,10 @@ export function Results({ snap, onKifu }: {
 
   return (
     <>
-      <Toolbar end={<>
-                 <Button disabled={cur === 0} onClick={() => setPage(cur - 1)}>{t('ggs.prev')}</Button>
-                 <span style={{ fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>
-                   {rows.length ? `${cur + 1} / ${pages}` : '0 / 0'}
-                 </span>
-                 <Button disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>{t('ggs.next')}</Button>
-                 <Select size="ctrl" value={String(perPage)} title={t('ggs.users.per_page')}
-                         options={[50, 100, 200].map((n): [string, string] => [String(n), t('players.per', { n })])}
-                         onChange={(v) => { setPerPage(+v); setPage(0); }} />
-               </>}>
+      <Toolbar end={<Pager count={rows.length} page={cur} perPage={perPage} onPage={setPage} onPerPage={setPerPage} />}>
         <PoolPicker value={pool} onChange={(p) => { setPool(p); setHover(null); setPage(0); }} />
         <Divider />
-        <Select value={period} width={128}
-                onChange={(v) => { setPeriod(v as Period); setSince(v === 'all' ? 0 : Date.now() / 1000 - Number(v) * 86400); setPage(0); }}
-                options={[['all', t('results.period_all')], ['7', t('results.period_days', { n: 7 })],
-                          ['30', t('results.period_days', { n: 30 })], ['90', t('results.period_days', { n: 90 })]]} />
+        <PeriodSelect value={period} onChange={(p) => { setPeriod(p); setSince(sinceOf(p) / 1000); setPage(0); }} />
         <Combobox value={opp} options={oppOptions} width={160} title={t('results.opp')}
                   onChange={(v) => { setOpp(v); setPage(0); setHover(null); }} />
       </Toolbar>
@@ -224,16 +212,7 @@ export function Results({ snap, onKifu }: {
                   <LinkedRateChart link={link} points={rates} width={chartW} height={short ? 96 : 168} dates={(i) => whenShort(rated[i].at ?? 0)}
                                    labels={(i) => rateLabel(whenFull(rated[i].at ?? 0), rated[i].opp, rated[i].my_diff ?? null, rated[i].my_rating as number)} />
                 </div>
-                {/* Six numbers in a row; on a narrow window they wrap to a second row instead of being cut. */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 'var(--sp-2)', borderTop: '1px solid var(--border-weak)' }}>
-                  {stats.map(([label, value]) => (
-                    <div key={label} style={{ flex: '1 0 auto', minWidth: 150, height: 'var(--h-field)', display: 'flex', alignItems: 'center',
-                                              padding: '0 var(--sp-3)', borderRight: '1px solid var(--border-weak)',
-                                              borderBottom: '1px solid var(--border-weak)', whiteSpace: 'nowrap' }}>
-                      <span style={{ flex: 1, minWidth: 0 }}><KeyValue label={label} value={value} /></span>
-                    </div>
-                  ))}
-                </div>
+                <StatBand stats={stats} style={{ marginTop: 'var(--sp-2)' }} />
               </Section>
             )}
             <Section title={t('ggs.results.finished')} aside={t('ggs.lobby.game_count', { n: rows.length })} grow>
@@ -277,7 +256,7 @@ export function Results({ snap, onKifu }: {
                 <KeyValue label={t('results.when')} value={whenFull(sel.at ?? 0)} />
                 {after != null && (
                   <KeyValue label={t('results.rating')}
-                            value={after.toFixed(1) + (before != null ? ` (${after - before >= 0 ? '+' : ''}${(after - before).toFixed(1)})` : '')} />
+                            value={after.toFixed(1) + (before != null ? ` (${signed(after - before, 1)})` : '')} />
                 )}
               </div>
               {selBoards.length > 0 && <BoardTable boards={selBoards} />}

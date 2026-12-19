@@ -8,16 +8,16 @@ import { BotMatchRow, Tag } from '../components/ggs';
 import { Board } from '../components/board';
 import { Icon } from '../components/Icons';
 import { Button, Dot, Segmented, Select, TextField, Toggle } from '../components/primitives';
-import { Combobox, Divider, Drawer, EmptyBoard, Field, KeyValue, Modal, Overlay, Section, Toolbar } from '../components/layout';
+import { Combobox, Divider, Drawer, EmptyBoard, Field, KeyValue, ListRow, Modal, Overlay, Section, TableHead, Toolbar } from '../components/layout';
 import { BotPhoto, EvalTrend, PlayerRow, LinkedRateChart, ResultHead, ResultRow, useHoverLink } from '../components/data';
-import { Band, Blank, lastEval, openingOf, ListHead, ListPane, Page, Rows, Sections, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
+import { alignedOf, Band, Blank, lastEval, openingOf, ListHead, ListPane, Page, Pager, type Period, PeriodSelect, rateLabel, Rows, Sections, sinceOf, splitOf, StatBand, Table, TitleBit, useKept, useNow, useWidth, useWindowHeight } from '../ggsui';
 import { secsOfDt, whenFull, whenShort } from '../when';
-import { alignedOf, boardCells, boardIndex, clockText, endBytes, legDiff, liveConn, matchesOf, midBytes, myRating, pliesOf, sizeText, splitOf, tablesOf, threadsOf, trendOf } from '../fs';
+import { boardCells, boardIndex, clockText, endBytes, legDiff, liveConn, matchesOf, midBytes, movesOf, pliesOf, sizeText, tablesOf, threadsOf, trendOf } from '../fs';
 import { flipped } from '../prefs';
-import { Strength, presetOf } from '../components/strength';
-import { LEVELS } from '../state';
+import { Strength } from '../components/strength';
+import { LEVELS, levelLabel, presetOf } from '../state';
 import { bookTolOptions } from '../bookTol';
-import { sentEval, wholeEval } from '../evalfmt';
+import { sentEval, signed, wholeEval } from '../evalfmt';
 
 type Ask = (a: { title: string; body: string; ok: string; danger?: boolean }) => Promise<boolean>;
 
@@ -54,6 +54,8 @@ const photosOf = (fs: FsSnapshot): Map<number, string> => {
 };
 
 const act = (say: (s: string) => void) => (p: Promise<unknown>) => { p.catch((e) => say(tErr(e))); };
+
+const signedOr = (d: number | null): string => (d == null ? '—' : signed(d));
 
 const pausedOf = (b: FsBotRow): boolean => !!b.view?.bots.find((o) => o.id === b.id)?.paused;
 
@@ -117,8 +119,6 @@ function useResultsView(id: number | undefined, rev: string, q: FsResultsQuery):
 /** Points the rating chart is sent at most; it draws one a pixel. */
 const CHART_POINTS = 1200;
 
-const sinceOf = (p: Period): number => (p === 'all' ? 0 : Date.now() - Number(p) * 86400e3);
-
 /** One finished match whole, read when it is picked. */
 function useResult(id: number | undefined, m: number | null): FsResult | null {
   const [got, setGot] = useState<FsResult | null>(null);
@@ -133,15 +133,18 @@ function useResult(id: number | undefined, m: number | null): FsResult | null {
 
 // ---------------------------------------------------------------- My bots
 
+const BAR_COLORS = ['var(--accent)', 'var(--ok)', 'var(--gold)', 'var(--sub)'];
+
+/** The `i`th bot's colour in the bars; faint while it is not connected. */
+const barColor = (b: FsBotRow, i: number): string => {
+  const c = BAR_COLORS[i % BAR_COLORS.length];
+  return liveConn(b.conn) ? c : `color-mix(in srgb, ${c} 35%, var(--track))`;
+};
+
 function ThreadBar({ fs }: { fs: FsSnapshot }) {
-  const colors = ['var(--accent)', 'var(--ok)', 'var(--gold)', 'var(--sub)'];
   const cells: string[] = [];
   fs.bots.forEach((b, i) => {
-    const c = colors[i % colors.length];
-    const faint = !liveConn(b.conn);
-    for (let k = 0; k < threadsOf(b); k++) {
-      cells.push(faint ? `color-mix(in srgb, ${c} 35%, var(--track))` : c);
-    }
+    for (let k = 0; k < threadsOf(b); k++) cells.push(barColor(b, i));
   });
   const used = cells.length;
   while (cells.length < fs.cores) cells.push('var(--track)');
@@ -158,15 +161,12 @@ function ThreadBar({ fs }: { fs: FsSnapshot }) {
 
 /** Every bot's tables (one game's × 2 games × matches at once) against this machine's memory; shown, never refused. */
 function TableBar({ fs }: { fs: FsSnapshot }) {
-  const colors = ['var(--accent)', 'var(--ok)', 'var(--gold)', 'var(--sub)'];
   const tb = fs.tables;
   const total = tb.memory || 1;
   const bytesOf = (b: FsBotRow) => tablesOf(tb, b) * 2 * matchesOf(b);
   const used = fs.bots.reduce((n, b) => n + bytesOf(b), 0);
   const parts = fs.bots.map((b, i) => {
-    const bytes = bytesOf(b);
-    const c = colors[i % colors.length];
-    return { w: Math.min(160, (160 * bytes) / total), c: liveConn(b.conn) ? c : `color-mix(in srgb, ${c} 35%, var(--track))` };
+    return { w: Math.min(160, (160 * bytesOf(b)) / total), c: barColor(b, i) };
   });
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', fontSize: 'var(--fs-6)', color: 'var(--sub)', whiteSpace: 'nowrap' }}>
@@ -202,8 +202,7 @@ type Level = [number, number] | null;
 const LEVEL0: [number, number] = [LEVELS[6].depth, LEVELS[6].solve];
 
 const levelName = (l: [number, number]): string => {
-  const i = presetOf({ depth: l[0], solve: l[1] });
-  return i === 'custom' ? t('app.level.custom') : t('app.level.preset', { n: i + 1 });
+  return levelLabel(presetOf({ depth: l[0], solve: l[1] }));
 };
 
 /** Main time (the search set by the clock) or a level, as in Play. */
@@ -401,22 +400,12 @@ function FsMine({ fs, ggs, confirm, say }: { fs: FsSnapshot; ggs: GgsSnapshot | 
       <Page row>
         {fs.bots.length > 0 && (
           <ListPane head={<ListHead aside={t('fs.mine.count', { n: fs.bots.length })}>{t('fs.mine.title')}</ListHead>}
-                    footRow foot={<button type="button" className="k-row" onClick={() => setPick('new')}
-                                     style={{ flex: 1, height: 'var(--h-field)', padding: '0 var(--sp-3)', border: 0, textAlign: 'left',
-                                              color: 'var(--text)', font: 'inherit', fontSize: 'var(--fs-5)',
-                                              background: adding ? 'var(--card)' : 'transparent',
-                                              boxShadow: adding ? 'inset 2px 0 0 var(--accent)' : 'none' }}>
-                               ＋ {t('fs.mine.add_row')}</button>}>
+                    footRow foot={<ListRow on={adding} rule={false} onClick={() => setPick('new')}>＋ {t('fs.mine.add_row')}</ListRow>}>
             {fs.bots.map((b) => {
               const st = stateOf(b);
               const on = sel?.id === b.id;
               return (
-                <button key={b.id} type="button" className="k-row" onClick={() => setPick(b.id)}
-                        style={{ flex: 'none', width: '100%', height: 'var(--h-row2)', padding: '0 var(--sp-3)', border: 0,
-                                 borderBottom: '1px solid var(--border-weak)', display: 'flex', alignItems: 'center',
-                                 gap: 'var(--sp-2)', lineHeight: 1.3, textAlign: 'left', color: 'var(--text)',
-                                 font: 'inherit', background: on ? 'var(--card)' : 'transparent',
-                                 boxShadow: on ? 'inset 2px 0 0 var(--accent)' : 'none', whiteSpace: 'nowrap' }}>
+                <ListRow key={b.id} on={on} height="row2" onClick={() => setPick(b.id)} style={{ fontSize: 'inherit' }}>
                   <BotPhoto src={b.photo} name={nm(b)} size={32} />
                   <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 2 }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', overflow: 'hidden' }}>
@@ -427,7 +416,7 @@ function FsMine({ fs, ggs, confirm, say }: { fs: FsSnapshot; ggs: GgsSnapshot | 
                   </span>
                   <span style={{ fontSize: 'var(--fs-7)', color: 'var(--sub)' }}>{t('fs.mine.use', { t: b.threads, m: matchesOf(b) })}{b.level && ` · ${levelName(b.level)}`}</span>
                   </span>
-                </button>
+                </ListRow>
               );
             })}
           </ListPane>
@@ -481,7 +470,7 @@ const resultWord = (r: FsResult, bot: string, opp: string): string => {
 
 /** Each leg's difference, or nothing for a single game: its difference is the match's. */
 const legsText = (r: FsResult): string =>
-  r.legs.length > 1 ? r.legs.map((l, i) => `${t('fs.leg_n', { n: i + 1 })} ${signed(legDiff(l))}`).join(' · ') : '';
+  r.legs.length > 1 ? r.legs.map((l, i) => `${t('fs.leg_n', { n: i + 1 })} ${signedOr(legDiff(l))}`).join(' · ') : '';
 
 const oppName = (r: FsResult): string => r.opponent_name || (humanResult(r) ? t('fs.opponent') : t('fs.bot_n', { n: r.opponent }));
 
@@ -610,21 +599,19 @@ function OverStrip({ x, themPhoto, prefs }: { x: Over; themPhoto?: string; prefs
         <b style={{ fontWeight: 600 }}>{resultWord(r, nm(x.bot), oppName(r))}</b>
         <span style={{ color: 'var(--sub)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {legsText(r)}
-          {myRating(r) != null && `${legsText(r) ? ' · ' : ''}${t('fs.rating')} ${r.my_rating_before?.toFixed(1) ?? '?'} → ${myRating(r)!.toFixed(1)}`}
+          {r.my_rating != null && `${legsText(r) ? ' · ' : ''}${t('fs.rating')} ${r.my_rating_before?.toFixed(1) ?? '?'} → ${r.my_rating.toFixed(1)}`}
         </span>
       </div>
-      {legs && <Boards legs={legs} bot={x.bot} them={oppName(r)} themPhoto={themPhoto} themRate={r.opponent_rating} meRate={myRating(r)} prefs={prefs} />}
+      {legs && <Boards legs={legs} bot={x.bot} them={oppName(r)} themPhoto={themPhoto} themRate={r.opponent_rating} meRate={r.my_rating} prefs={prefs} />}
       {!legs && pts.length > 0 && (
         <div style={{ padding: 'var(--sp-2) var(--sp-4)' }}>
-          <EvalTrend points={pts} plies={pliesOf(r.legs)} height={180} title={t('play.trend_title', { name: nm(x.bot) })} split={splitOf(r.legs)}
+          <EvalTrend points={pts} plies={pliesOf(r.legs)} height={180} title={t('play.trend_title', { name: nm(x.bot) })} split={splitOf(r.legs.map(movesOf))}
                      opening={openingOf(pts)} names={{ mine: nm(x.bot), opp: oppName(r) }} />
         </div>
       )}
     </>
   );
 }
-
-const signed = (d: number | null) => (d == null ? '—' : d > 0 ? `+${d}` : d < 0 ? `−${-d}` : '0');
 
 type Sides = { bot: FsBotRow; them: string; themPhoto?: string | null; themRate?: number | null; meRate?: number | null };
 
@@ -635,8 +622,6 @@ function Boards({ legs, prefs, ...who }: Sides & { legs: FsLeg[]; prefs: Prefs }
   const per = legs.length > 1 ? (width - 1) / 2 - 24 : width - 24;
   const side = Math.max(160, Math.floor(Math.min(per, winH - 396)));
   const now = useNow(true, 250);
-  const [seen] = useState(() => ({ at: Date.now() }));
-  void seen;
   return (
     <div ref={ref} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       <div style={{ flex: 'none', display: 'flex', justifyContent: 'center' }}>
@@ -650,8 +635,8 @@ function Boards({ legs, prefs, ...who }: Sides & { legs: FsLeg[]; prefs: Prefs }
         ))}
       </div>
       <div style={{ flex: 1, minHeight: 0, padding: 'var(--sp-2) var(--sp-4)', borderTop: '1px solid var(--border)' }}>
-        <EvalTrend points={livePts} plies={pliesOf(legs)} height={132} title={t('play.trend_title', { name: nm(who.bot) })} split={splitOf(legs)}
-                   aligned={alignedOf(legs)} opening={openingOf(livePts)}
+        <EvalTrend points={livePts} plies={pliesOf(legs)} height={132} title={t('play.trend_title', { name: nm(who.bot) })} split={splitOf(legs.map(movesOf))}
+                   aligned={alignedOf(legs.map(movesOf), legs.map((l) => !l.active))} opening={openingOf(livePts)}
                    names={{ mine: nm(who.bot), opp: who.them }} />
       </div>
     </div>
@@ -752,30 +737,17 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
         {!sel.accept && <Band>{t('fs.bots.not_accepting')}</Band>}
         <Sections>
           <Section title={t('fs.bots.rating_of', { name: nm(sel) })}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', borderTop: '1px solid var(--border-weak)' }}>
-              {([
+            <StatBand stats={[
                 [t('fs.rating'), v?.rating != null ? v.rating.toFixed(1) : '—'],
                 [t('fs.bots.rank'), rank >= 0 ? `#${rank + 1}` : '—'],
                 [t('results.wld'), tally ? `${tally.win} / ${tally.loss} / ${tally.draw}` : '…'],
-                [t('fs.bots.recent'), !tally ? '…' : recent != null ? (recent > 0 ? '+' : '') + recent.toFixed(1) : '—'],
-              ] as [string, string][]).map(([label, value]) => (
-                <div key={label} style={{ flex: '1 0 auto', minWidth: 150, height: 'var(--h-field)', display: 'flex', alignItems: 'center',
-                                          padding: '0 var(--sp-3)', borderRight: '1px solid var(--border-weak)', borderBottom: '1px solid var(--border-weak)' }}>
-                  <span style={{ flex: 1, minWidth: 0 }}><KeyValue label={label} value={value} /></span>
-                </div>
-              ))}
-            </div>
+                [t('fs.bots.recent'), !tally ? '…' : recent != null ? signed(recent, 1) : '—'],
+            ]} />
           </Section>
           <Section title={t('fs.bots.title')} aside={t('fs.bots.count', { n: shown.length })} grow>
             <Table>
-              <div style={{ flex: 'none', height: 'var(--h-head)', display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', padding: '0 var(--sp-3)',
-                            borderBottom: '1px solid var(--border)', fontSize: 'var(--fs-7)', fontWeight: 600, letterSpacing: '.08em', color: 'var(--sub)' }}>
-                <span style={{ width: 36, flex: 'none' }}>{t('fs.bots.head_rank')}</span>
-                <span style={{ flex: 1, minWidth: 0 }}>{t('fs.bots.head_name')}</span>
-                <span style={{ width: 72, flex: 'none', textAlign: 'right' }}>{t('fs.rating')}</span>
-                <span style={{ width: 96, flex: 'none' }}>{t('fs.bots.head_state')}</span>
-                <span style={{ width: 120, flex: 'none' }} />
-              </div>
+              <TableHead cols={[{ head: t('fs.bots.head_rank'), w: 36 }, { head: t('fs.bots.head_name') }, { head: t('fs.rating'), w: 72, right: true },
+                                { head: t('fs.bots.head_state'), w: 96 }, { w: 120 }]} />
               <Rows>
                 {shown.map(({ b, i }) => {
                   const me = b.id === sel.id;
@@ -820,8 +792,6 @@ function FsBots({ fs, say }: { fs: FsSnapshot; say: (s: string) => void }) {
 
 // ---------------------------------------------------------------- Results
 
-type Period = 'all' | '7' | '30' | '90';
-
 function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kifu: string, parts?: string[]) => void }) {
   const [sel, setPick, opts] = useBotPick(fs);
   const rev = sel ? `${sel.id}:${sel.view?.finished ?? 0}` : '';
@@ -842,8 +812,7 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
   const points = v?.points ?? [];
   const rates = points.map((p) => p.rating);
   const count = v?.count ?? 0;
-  const pages = Math.max(1, Math.ceil(count / perPage));
-  const cur = Math.min(page, pages - 1);
+  const cur = Math.min(page, Math.max(1, Math.ceil(count / perPage)) - 1);
   const shown = v?.rows ?? [];
   const delta = v && v.rated >= 2 && v.first != null && v.last != null ? v.last - v.first : null;
   // The chart's point for a row: the last one kept at or before its place among the rated matches.
@@ -868,28 +837,18 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
   };
   const stats: [string, string][] = [
     [t('fs.rating'), v?.last != null ? v.last.toFixed(1) : '—'],
-    [t('results.change'), delta != null ? (delta > 0 ? '+' : '') + delta.toFixed(1) : '—'],
+    [t('results.change'), delta != null ? signed(delta, 1) : '—'],
     [t('results.wld'), `${v?.win ?? 0} / ${v?.loss ?? 0} / ${v?.draw ?? 0}`],
     [t('results.win_rate'), count ? `${Math.round(((v?.win ?? 0) / count) * 100)}%` : '—'],
-    [t('results.avg_diff'), v?.avg != null ? (v.avg > 0 ? '+' : '') + v.avg.toFixed(1) : '—'],
+    [t('results.avg_diff'), v?.avg != null ? signed(v.avg, 1) : '—'],
     [t('results.best'), v?.best != null ? v.best.toFixed(1) : '—'],
   ];
   return (
     <>
-      <Toolbar end={<>
-        <Button disabled={cur === 0} onClick={() => setPage(cur - 1)}>{t('ggs.prev')}</Button>
-        <span style={{ fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>{count ? `${cur + 1} / ${pages}` : '0 / 0'}</span>
-        <Button disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>{t('ggs.next')}</Button>
-        <Select size="ctrl" value={String(perPage)} title={t('ggs.users.per_page')}
-                options={[50, 100, 200].map((n): [string, string] => [String(n), t('players.per', { n })])}
-                onChange={(v) => { setPerPage(+v); setPage(0); }} />
-      </>}>
+      <Toolbar end={<Pager count={count} page={cur} perPage={perPage} onPage={setPage} onPerPage={setPerPage} />}>
         <Select value={String(sel.id)} options={opts} width={132} title={t('fs.bots.mine')} onChange={(x) => { setPick(Number(x)); setPage(0); setOpp(''); }} />
         <Divider />
-        <Select value={period} width={128}
-                onChange={(x) => { setPeriod(x as Period); setSince(sinceOf(x as Period)); setPage(0); }}
-                options={[['all', t('results.period_all')], ['7', t('results.period_days', { n: 7 })],
-                          ['30', t('results.period_days', { n: 30 })], ['90', t('results.period_days', { n: 90 })]]} />
+        <PeriodSelect value={period} onChange={(p) => { setPeriod(p); setSince(sinceOf(p)); setPage(0); }} />
         <Combobox value={opp} options={[['', t('results.opp_all')], ...opps]} width={160} title={t('results.opp')}
                   onChange={(v) => { setOpp(v); setPage(0); }} />
       </Toolbar>
@@ -901,16 +860,9 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                      fold={{ open: chart, onToggle: () => setChart(!chart), summary: stats.slice(0, 3) }}>
               <div ref={chartRef} style={{ padding: '0 var(--sp-3)' }}>
                 <LinkedRateChart link={link} points={rates} width={chartW} height={168} dates={(i) => whenShort(points[i].r.t / 1000)}
-                                 labels={(i) => `${whenFull(points[i].r.t / 1000)} · ${oppName(points[i].r)} · ${signed(points[i].r.diff)} · ${points[i].rating.toFixed(1)}`} />
+                                 labels={(i) => rateLabel(whenFull(points[i].r.t / 1000), oppName(points[i].r), points[i].r.diff, points[i].rating)} />
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 'var(--sp-2)', borderTop: '1px solid var(--border-weak)' }}>
-                {stats.map(([label, value]) => (
-                  <div key={label} style={{ flex: '1 0 auto', minWidth: 150, height: 'var(--h-field)', display: 'flex', alignItems: 'center',
-                                            padding: '0 var(--sp-3)', borderRight: '1px solid var(--border-weak)', borderBottom: '1px solid var(--border-weak)' }}>
-                    <span style={{ flex: 1, minWidth: 0 }}><KeyValue label={label} value={value} /></span>
-                  </div>
-                ))}
-              </div>
+              <StatBand stats={stats} style={{ marginTop: 'var(--sp-2)' }} />
             </Section>
             <Section title={t('ggs.results.finished')} aside={t('fs.count', { n: count })} grow>
               <Table>
@@ -922,7 +874,7 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                                onHover={(on) => setHover(on && r.rated_i != null && points.length ? pointOf(r.rated_i) : null)}
                                win={outcomeOf(r) === 'win'} draw={outcomeOf(r) === 'draw'} discs={r.diff} when={whenFull(r.t / 1000)}
                                ending={ending(r)} boards={r.legs.map((x) => ({ diff: legDiff(x) }))}
-                               rating={myRating(r)} delta={myRating(r) != null && r.my_rating_before != null ? myRating(r)! - r.my_rating_before : null}
+                               rating={r.my_rating ?? null} delta={r.my_rating != null && r.my_rating_before != null ? r.my_rating - r.my_rating_before : null}
                                onClick={() => setPickRow(r.match)} dim={!r.legs.some((x) => x.moves || x.kept)} />
                   ))}
                 </Rows>
@@ -943,13 +895,13 @@ function FsResults({ fs, onKifu }: { fs: FsSnapshot; onKifu: (title: string, kif
                   <KeyValue label={t('data.result.head_discs')} value={signed(picked.diff) + (legsText(picked) ? ` (${legsText(picked)})` : '')} />
                   <KeyValue label={t('results.my_color')} value={picked.legs.map((x, i) => (picked.legs.length > 1 ? `${t('fs.leg_n', { n: i + 1 })} ` : '')
                     + t(x.black ? 'data.color.black' : 'data.color.white')).join(' · ')} />
-                  {myRating(picked) != null && (
-                    <KeyValue label={t('fs.rating')} value={myRating(picked)!.toFixed(1)
-                      + (picked.my_rating_before != null ? ` (${signed(Math.round((myRating(picked)! - picked.my_rating_before) * 10) / 10)})` : '')} />
+                  {picked.my_rating != null && (
+                    <KeyValue label={t('fs.rating')} value={picked.my_rating.toFixed(1)
+                      + (picked.my_rating_before != null ? ` (${signed(Math.round((picked.my_rating - picked.my_rating_before) * 10) / 10)})` : '')} />
                   )}
                 </div>
                 {trendOf(picked.legs).length > 0 && (
-                  <EvalTrend points={pickedPts} plies={pliesOf(picked.legs)} height={180} title={t('play.trend_title', { name: nm(sel) })} split={splitOf(picked.legs)}
+                  <EvalTrend points={pickedPts} plies={pliesOf(picked.legs)} height={180} title={t('play.trend_title', { name: nm(sel) })} split={splitOf(picked.legs.map(movesOf))}
                              opening={openingOf(pickedPts)} names={{ mine: nm(sel), opp: oppName(picked) }} />
                 )}
                 <div style={{ display: 'flex', gap: 'var(--sp-2)' }}>

@@ -1,5 +1,4 @@
-import type { Account } from './components/accounts';
-import type { BookNode, ClockView, EvalPoint, FsResult, FsResultsView, FsSnapshot, FsTally, GameResult, GameView, GgsSnapshot, HintView, LearnEntry, StandbyCfg, ThinkView } from './types';
+import type { Account, BookNode, ClockView, EvalPoint, FsResult, FsResultsView, FsSnapshot, FsTally, GameResult, GameView, GgsSnapshot, HintView, LearnEntry, StandbyCfg, ThinkView } from './types';
 
 const core = () => window.__TAURI__?.core;
 
@@ -170,11 +169,13 @@ export const fsApi = {
 
 export interface FsResultsQuery { since: number; opp: string | null; page: number; per_page: number; points: number }
 
-export async function onFsSnapshot(fn: (s: FsSnapshot) => void): Promise<() => void> {
+async function onSnapshot<T>(event: string, fn: (s: T) => void): Promise<() => void> {
   const ev = window.__TAURI__?.event;
   if (!ev) throw new Error('Tauri events unavailable');
-  return ev.listen<FsSnapshot>('fs', (e) => fn(e.payload));
+  return ev.listen<T>(event, (e) => fn(e.payload));
 }
+
+export const onFsSnapshot = (fn: (s: FsSnapshot) => void) => onSnapshot('fs', fn);
 
 export const ggsApi = {
   connect: (login: string, pw: string, server: string) => call<void>('ggs_connect', { login, pw, server }),
@@ -281,8 +282,4 @@ export async function serveControl(
   return () => offs.forEach((f) => f());
 }
 
-export async function onGgsSnapshot(fn: (s: GgsSnapshot) => void): Promise<() => void> {
-  const ev = window.__TAURI__?.event;
-  if (!ev) throw new Error('Tauri events unavailable');
-  return ev.listen<GgsSnapshot>('ggs', (e) => fn(e.payload));
-}
+export const onGgsSnapshot = (fn: (s: GgsSnapshot) => void) => onSnapshot('ggs', fn);

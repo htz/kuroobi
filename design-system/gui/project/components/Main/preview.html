@@ -27,7 +27,7 @@
         // Open the Dock only with inset. Below 1120px wide the Dock overlaps, so
         // Main's second and later children (the board column) leave w-dock of space on the right so they are not hidden (the Toolbar stays as is).
         // The study Dock is a single pane without tabs: "Analysis settings" on top, the game record below
-        h(Dock, { tabs: [{ id: 'main', label: '' }], active: 'main', open: inset, scroll: false },
+        h(Dock, { open: inset, scroll: false },
           h('div', { style: { flex: 'none', paddingTop: 'var(--sp-3)', borderBottom: '1px solid var(--border)' } },
             h(Section, { title: '解析の設定' },
               h(Strength, { value: { depth: 12, solve: 16 }, onChange: noop }),

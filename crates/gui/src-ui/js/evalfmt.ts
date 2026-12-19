@@ -13,3 +13,9 @@ export const sentEval = (v: number, minus = '-'): string => {
   const a = String(Math.abs(r));
   return r > 0 ? `+${a}` : r < 0 ? `${minus}${a}` : '0';
 };
+
+/** A disc or rating difference with its sign (a true minus), no sign on zero; `digits` fixes the decimals. */
+export const signed = (v: number, digits?: number): string => {
+  const a = digits == null ? String(Math.abs(v)) : Math.abs(v).toFixed(digits);
+  return v > 0 ? `+${a}` : v < 0 ? `\u2212${a}` : a;
+};

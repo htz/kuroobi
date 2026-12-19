@@ -7,7 +7,7 @@ import { BotPhoto } from './data';
 import { t } from '../i18n';
 import { whenFull } from '../when';
 import logo from '../../assets/kuroobi.svg?raw';
-import { wholeEval } from '../evalfmt';
+import { signed, wholeEval } from '../evalfmt';
 import {
   colorChoices, boolOps, FORMULA_OPS, formulaVars, varOf, condToSrc, condLabel, groupChoices, groupLabel,
   numOk, poolChoices, isGroup, condValid, type Atom, type Cond, type FormulaOp, type Who,
@@ -79,16 +79,7 @@ export function Nav({ items, ggsItems, conn, active, onSelect, footer, sections 
         {items.map(i => <NavRow key={i.id} item={i} active={active === i.id} onSelect={onSelect} />)}
       </div>
       <div className="k-nav-rule" />
-      <div className="k-nav-section" style={{
-        margin: 'var(--sp-4) 0 6px', padding: '0 18px', alignItems: 'center', gap: 'var(--sp-2)',
-        fontSize: 'var(--fs-7)', fontWeight: 600, letterSpacing: '.1em', color: 'var(--sub)',
-      }}>
-        <Dot tone={CONN_TONE[conn]} />GGS
-      </div>
-      <div style={{ padding: '0 var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 1 }}>
-        {ggsItems.map(i => <NavRow key={i.id} item={i} active={active === i.id} onSelect={onSelect} />)}
-      </div>
-      {sections.map(sec => (
+      {[{ key: 'ggs', title: 'GGS', conn, items: ggsItems }, ...sections].map(sec => (
         <React.Fragment key={sec.key}>
           <div className="k-nav-section" style={{
             margin: 'var(--sp-4) 0 6px', padding: '0 18px', alignItems: 'center', gap: 'var(--sp-2)',
@@ -197,6 +188,30 @@ function LiveEval({ v }: { v: number }) {
 }
 
 /** A GGS game in the list: one player per line, the format and the result at the right. */
+/** A match in a list: the row is one button, with the × over its corner once the match can be closed. */
+function ClosableRow({ active, onSelect, onClose, children }: {
+  active: boolean; onSelect: () => void; onClose?: () => void; children: React.ReactNode;
+}) {
+  return (
+    // Only the button is the row: a k-row on the wrapper too laid the hover over twice.
+    <div style={{ position: 'relative', borderBottom: '1px solid var(--border-weak)', ...picked(active) }}>
+      <button type="button" onClick={onSelect} className={'k-row' + (active ? ' k-on' : '')}
+              aria-current={active || undefined} style={{
+        width: '100%', minWidth: 0, border: 0, background: 'transparent', textAlign: 'left',
+        padding: 'var(--sp-2) var(--sp-3)', paddingRight: onClose ? 32 : undefined,
+        display: 'flex', alignItems: 'center', gap: 'var(--sp-2)',
+      }}>
+        {children}
+      </button>
+      {onClose && (
+        <span style={{ position: 'absolute', right: 4, top: 4 }}>
+          <IconButton name="close" label={t('ggs.match.close')} onClick={onClose} size={14} />
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function MatchRow({ m, active, onSelect, onClose }: {
   m: Match; active: boolean; onSelect: () => void; onClose: () => void;
 }) {
@@ -216,14 +231,7 @@ export function MatchRow({ m, active, onSelect, onClose }: {
     );
   };
   return (
-    // Only the button is the row: a k-row on the wrapper too laid the hover over twice.
-    <div style={{ position: 'relative', borderBottom: '1px solid var(--border-weak)', ...picked(active) }}>
-      <button type="button" onClick={onSelect} className={'k-row' + (active ? ' k-on' : '')}
-              aria-current={active || undefined} style={{
-        width: '100%', minWidth: 0, border: 0, background: 'transparent', textAlign: 'left',
-        padding: 'var(--sp-2) var(--sp-3)', paddingRight: over ? 32 : undefined,
-        display: 'flex', alignItems: 'center', gap: 'var(--sp-2)',
-      }}>
+    <ClosableRow active={active} onSelect={onSelect} onClose={over ? onClose : undefined}>
         <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.3 }}>
           {line(m.black, true)}{line(m.white, false)}
           {!!m.when && <span style={{ ...whenLine, paddingLeft: 'calc(3px + var(--sp-0))' }}>{whenFull(m.when)}</span>}
@@ -238,20 +246,14 @@ export function MatchRow({ m, active, onSelect, onClose }: {
           </span>
           {d != null && (
             <span style={{ fontSize: 'var(--fs-5)', fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: tone(true) }}>
-              {d > 0 ? '+' + d : d < 0 ? '\u2212' + -d : '0'}
+              {signed(d)}
             </span>
           )}
           {m.live && m.ev != null && <LiveEval v={m.ev} />}
           {m.ended === 'adjourned' && <Tag tone="bad">{t('ggs.state.adjourned')}</Tag>}
           {m.ended === 'aborted' && <Tag tone="sub">{t('ggs.state.aborted')}</Tag>}
         </span>
-      </button>
-      {over && (
-        <span style={{ position: 'absolute', right: 4, top: 4 }}>
-          <IconButton name="close" label={t('ggs.match.close')} onClick={onClose} size={14} />
-        </span>
-      )}
-    </div>
+    </ClosableRow>
   );
 }
 
@@ -273,13 +275,7 @@ export function BotMatchRow({ name, photo, own, ownPhoto, kind, diff, outcome, e
   const over = diff !== undefined;
   const one: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
   return (
-    <div style={{ position: 'relative', borderBottom: '1px solid var(--border-weak)', ...picked(active) }}>
-      <button type="button" onClick={onSelect} className={'k-row' + (active ? ' k-on' : '')}
-              aria-current={active || undefined} style={{
-        width: '100%', minWidth: 0, border: 0, background: 'transparent', textAlign: 'left',
-        padding: 'var(--sp-2) var(--sp-3)', paddingRight: onClose ? 32 : undefined,
-        display: 'flex', alignItems: 'center', gap: 'var(--sp-2)',
-      }}>
+    <ClosableRow active={active} onSelect={onSelect} onClose={onClose}>
         <BotPhoto src={photo} name={name} size={28} />
         <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.3 }}>
           <span className="k-sel" style={{ ...one, fontSize: 'var(--fs-5)', color: over ? 'var(--sub)' : 'var(--text)' }}>{name}</span>
@@ -295,17 +291,11 @@ export function BotMatchRow({ name, photo, own, ownPhoto, kind, diff, outcome, e
             <span style={{ fontSize: 'var(--fs-5)', fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
                            color: diff == null || (outcome ?? (diff > 0 ? 'win' : diff < 0 ? 'loss' : 'draw')) === 'draw' ? 'var(--sub)'
                              : (outcome ?? (diff > 0 ? 'win' : 'loss')) === 'win' ? 'var(--ok)' : 'var(--bad)' }}>
-              {diff == null ? '\u2014' : diff > 0 ? '+' + diff : diff < 0 ? '\u2212' + -diff : '0'}
+              {diff == null ? '\u2014' : signed(diff)}
             </span>
           )}
         </span>
-      </button>
-      {onClose && (
-        <span style={{ position: 'absolute', right: 4, top: 4 }}>
-          <IconButton name="close" label={t('ggs.match.close')} onClick={onClose} size={14} />
-        </span>
-      )}
-    </div>
+    </ClosableRow>
   );
 }
 

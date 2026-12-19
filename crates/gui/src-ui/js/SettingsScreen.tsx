@@ -1,9 +1,8 @@
 import { isWindows } from './platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer } from './api';
-import type { GgsSnapshot } from './types';
+import type { Account, GgsSnapshot } from './types';
 import type { Prefs } from './prefs';
-import type { Account } from './components/accounts';
 import { DEFAULT_DECLINE, fingerKey, gtypeLabel } from './ggs';
 import { t, tErr, useLang } from './i18n';
 import { Confirm, Field, ListRow, marked, Modal, Overlay } from './components/layout';
@@ -235,6 +234,10 @@ export function useServers() {
   }, [reload]);
   return { servers, accounts, auto };
 }
+
+/** Saved accounts under their servers, in the servers' order; a server with none is left out. */
+export const byServer = (servers: SavedServer[], accounts: Account[]): { s: SavedServer; list: Account[] }[] =>
+  servers.map((s) => ({ s, list: accounts.filter((a) => a.server === s.addr) })).filter((g) => g.list.length);
 
 export const serverName = (servers: SavedServer[], addr: string): string =>
   servers.find((s) => s.addr === addr)?.name ?? addr;

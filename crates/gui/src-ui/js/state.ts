@@ -50,6 +50,14 @@ export const LEVELS = [
 
 export interface Levels { depth: number; solve: number }
 
+export const presetOf = (v: Levels): number | 'custom' => {
+  const i = LEVELS.findIndex((l) => l.depth === v.depth && l.solve === v.solve);
+  return i >= 0 ? i : 'custom';
+};
+
+export const levelLabel = (level: number | 'custom'): string =>
+  level === 'custom' ? t('app.level.custom') : t('app.level.preset', { n: level + 1 });
+
 export const SOLVE_MAX = 36;
 
 export function clampLevels(v: Levels): Levels {
@@ -287,8 +295,8 @@ export function useGame(clockSecs: number, learnOn: boolean) {
   }, [thinking, seek, say]);
 
   const setLevels = useCallback((depth: number, solve: number) => {
-    const i = LEVELS.findIndex((l) => l.depth === depth && l.solve === solve);
-    setOwn(i >= 0 ? { level: i } : { level: 'custom', custom: clampLevels({ depth, solve }) });
+    const level = presetOf({ depth, solve });
+    setOwn(level === 'custom' ? { level, custom: clampLevels({ depth, solve }) } : { level });
   }, [setOwn]);
 
   /** Runs `run` with the engine free: the live evals hold it until stopped, and start again after. */
@@ -354,7 +362,7 @@ export function useGame(clockSecs: number, learnOn: boolean) {
     view, setView: apply,
     setMode,
     side, setSide,
-    level, setLevel, setCustom, levels,
+    level, setLevel, setCustom, setLevels, levels,
     useBook, setUseBook, hasBook, setHasBook,
     learnOn, maybeLearn,
     autoHint, setAutoHint,

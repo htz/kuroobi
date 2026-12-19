@@ -1,9 +1,12 @@
 import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { DEFAULT_EXT, gtypeLabel, parseClockSpec, secsText } from './ggs';
+import { ggsApi } from './api';
+import { signed } from './evalfmt';
 import { t } from './i18n';
 import type { GgsSnapshot } from './types';
 import { RateRow } from './components/ggs';
-import { captionStyle, ListRow, marked, picked as pickedStyle, TableHead } from './components/layout';
+import { captionStyle, KeyValue, ListRow, marked, picked as pickedStyle, TableHead } from './components/layout';
+import { Button, Select } from './components/primitives';
 
 /** "5 min" for "00:05:00", "4 min 30 s (extension 1 min)" for "00:04:30//00:01:00"; anything unusual as GGS wrote it. */
 export function clockLabel(time: string): string {
@@ -166,16 +169,7 @@ export function TitleBit({ title, sub }: { title: React.ReactNode; sub?: React.R
   );
 }
 
-/** Right side of a toolbar. */
-export function Right({ children }: { children: React.ReactNode }) {
-  return (
-    <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', whiteSpace: 'nowrap' }}>
-      {children}
-    </span>
-  );
-}
-
-export const signed = (v: number): string => (v > 0 ? '+' : '') + v;
+export const td = (cmd: string) => act(ggsApi.raw(`tell /td ${cmd}`));
 
 /** What a rating chart shows for the game under the pointer: when, who, the disc result, the rating after it. */
 export const rateLabel = (day: string, opp: string, discs: number | null, rating: number): string =>
@@ -300,6 +294,23 @@ function summed(parts: TrendPoint[][]): TrendPoint[] {
   }));
 }
 
+/** Where two boards played from one position split: the first move that differs, counted in placed discs like the graph. */
+export function splitOf(lines: string[][]): number | undefined {
+  if (lines.length !== 2) return undefined;
+  const [a, b] = lines;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i + 1;
+  return undefined;
+}
+
+/** While the two boards stand at different moves, the slower one's: the sum past it still holds that board's last value. */
+export function alignedOf(lines: string[][], over: boolean[]): number | undefined {
+  if (lines.length !== 2) return undefined;
+  const [a, b] = lines.map((l) => l.length);
+  // A slower board that has already ended holds its final value, which is settled.
+  return a === b || over[a < b ? 0 : 1] ? undefined : Math.min(a, b);
+}
+
 // A rating whose deviation is still this wide is provisional (GGS starts everyone at 350).
 const PROVISIONAL_DEV = 100;
 
@@ -311,6 +322,51 @@ export function RankRates({ ranks }: { ranks: GgsSnapshot['my_ranks'] }) {
         <RateRow key={r.gtype} label={r.gtype === '8r' ? t('ggs.gtype.rand_opening') : t('ggs.pool.normal')}
                  rate={{ value: r.rating, dev: r.dev, rank: r.rank, w: r.wins, l: r.losses, d: r.draws,
                          provisional: r.dev > PROVISIONAL_DEV }} />
+      ))}
+    </div>
+  );
+}
+
+export type Period = 'all' | '7' | '30' | '90';
+
+/** When a period begins, in epoch milliseconds. */
+export const sinceOf = (p: Period): number => (p === 'all' ? 0 : Date.now() - Number(p) * 86400e3);
+
+export function PeriodSelect({ value, onChange }: { value: Period; onChange: (p: Period) => void }) {
+  return (
+    <Select value={value} width={128} onChange={(v) => onChange(v as Period)}
+            options={[['all', t('results.period_all')], ...['7', '30', '90'].map((n): [string, string] => [n, t('results.period_days', { n })])]} />
+  );
+}
+
+/** The page buttons and the rows-a-page choice at a toolbar's end. */
+export function Pager({ count, page, perPage, sizes = [50, 100, 200], onPage, onPerPage }: {
+  count: number; page: number; perPage: number; sizes?: number[];
+  onPage: (page: number) => void; onPerPage: (n: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(count / perPage));
+  return (
+    <>
+      <Button disabled={page === 0} onClick={() => onPage(page - 1)}>{t('ggs.prev')}</Button>
+      <span style={{ fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums' }}>{count ? `${page + 1} / ${pages}` : '0 / 0'}</span>
+      <Button disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>{t('ggs.next')}</Button>
+      <Select size="ctrl" value={String(perPage)} title={t('ggs.users.per_page')}
+              options={sizes.map((n): [string, string] => [String(n), t('players.per', { n })])}
+              onChange={(v) => { onPerPage(+v); onPage(0); }} />
+    </>
+  );
+}
+
+/** Numbers in a row; on a narrow window they wrap to a second row instead of being cut. */
+export function StatBand({ stats, style }: { stats: [string, string][]; style?: React.CSSProperties }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', borderTop: '1px solid var(--border-weak)', ...style }}>
+      {stats.map(([label, value]) => (
+        <div key={label} style={{ flex: '1 0 auto', minWidth: 150, height: 'var(--h-field)', display: 'flex', alignItems: 'center',
+                                  padding: '0 var(--sp-3)', borderRight: '1px solid var(--border-weak)',
+                                  borderBottom: '1px solid var(--border-weak)', whiteSpace: 'nowrap' }}>
+          <span style={{ flex: 1, minWidth: 0 }}><KeyValue label={label} value={value} /></span>
+        </div>
       ))}
     </div>
   );

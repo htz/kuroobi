@@ -8,6 +8,7 @@ import { BoardFit, Col, Empty, EmptyState, List, Section, TableHead } from './co
 import { Button } from './components/primitives';
 import { t, tErr } from './i18n';
 import { wholeEval } from './evalfmt';
+import { ggsMoveToIndex } from './ggs';
 
 const keyOf = (line: number[]) => line.map(sqName).join('');
 
@@ -300,13 +301,5 @@ function BookRow({ r, open, onToggle, onGo }: {
   );
 }
 
-function parseLine(kifu: string): number[] {
-  const out: number[] = [];
-  const s = kifu.toLowerCase();
-  for (let i = 0; i + 1 < s.length; i += 2) {
-    const f = 'abcdefgh'.indexOf(s[i]);
-    const r = +s[i + 1] - 1;
-    if (f >= 0 && r >= 0 && r < 8) out.push(f * 8 + r);
-  }
-  return out;
-}
+const parseLine = (kifu: string): number[] =>
+  (kifu.match(/../g) ?? []).map(ggsMoveToIndex).filter((x) => x !== null);

@@ -1,7 +1,7 @@
 export type IconName =
   | 'play' | 'study' | 'ggs-play' | 'ggs-lobby' | 'ggs-users' | 'ggs-chat'
-  | 'ggs-tourney' | 'ggs-console' | 'login' | 'cpu' | 'memory'
-  | 'check' | 'alert' | 'back' | 'close' | 'panel'
+  | 'ggs-tourney' | 'ggs-console' | 'login' | 'cpu'
+  | 'check' | 'alert' | 'close' | 'panel'
   | 'book' | 'results' | 'prefs' | 'watch' | 'chevron';
 
 const PATHS: Record<IconName, React.ReactNode> = {
@@ -54,19 +54,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <rect x="9.5" y="9.5" width="5" height="5" rx="0.5" />
     <path d="M9 5.5V2.5M15 5.5V2.5M9 21.5v-3M15 21.5v-3M5.5 9H2.5M5.5 15H2.5M21.5 9h-3M21.5 15h-3" />
   </>,
-  memory: <>
-    <path d="M12 3.2 21 8l-9 4.8L3 8z" />
-    <path d="M3 12.6 12 17.4l9-4.8M3 17.2 12 22l9-4.8" />
-  </>,
   check: <>
     <path d="M4.5 12.5 9.5 17.5 19.5 6.5" />
   </>,
   alert: <>
     <path d="M12 3.5 22 20.5H2z" />
     <path d="M12 10v4.5M12 17.6v.1" />
-  </>,
-  back: <>
-    <path d="M14.5 5.5 8 12l6.5 6.5" />
   </>,
   close: <>
     <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" />

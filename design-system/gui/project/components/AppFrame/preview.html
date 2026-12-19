@@ -46,7 +46,7 @@
                 h(Board, { cells, legal, last: 38, coords: true, grain: true })),
               h(ScoreRow, { black: 6, white: 8, turn: 'b' }))),
           // The play Dock is a single page without tabs (PlayDock): strength on top, game record below
-          h(Dock, { tabs: [{ id: 'main', label: '' }], active: 'main', open: dock, scroll: false },
+          h(Dock, { open: dock, scroll: false },
             h('div', { style: { flex: 'none', paddingTop: 'var(--sp-3)', borderBottom: '1px solid var(--border)' } },
               h(Section, { title: '強さ' },
                 h(KeyValue, { label: '深さ', value: 12 }),

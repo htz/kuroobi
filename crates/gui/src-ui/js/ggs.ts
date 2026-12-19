@@ -1,33 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ggsApi, jsLog, onGgsSnapshot } from './api';
+import { ggsApi, onGgsSnapshot } from './api';
+import { useSnapshot } from './snapshot';
 import { t, dateLocale } from './i18n';
 import type { GgsSnapshot, MatchView, PlayerView, UserRow } from './types';
 
-export function useGgs() {
-  const [snap, setSnap] = useState<GgsSnapshot | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    let unlisten: (() => void) | undefined;
-    void (async () => {
-      try {
-        unlisten = await onGgsSnapshot((s) => {
-          if (alive) setSnap(s);
-        });
-        const s = await ggsApi.snapshot();
-        if (alive) setSnap((prev) => prev ?? s);
-      } catch (e) {
-        jsLog('failed to subscribe to GGS: ' + e);
-      }
-    })();
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-  }, []);
-
-  return { snap };
-}
+export const useGgs = () => useSnapshot('GGS', onGgsSnapshot, ggsApi.snapshot);
 
 interface ClockBase {
   match: MatchView;
@@ -186,13 +163,17 @@ export const discDiff = (score: string, black: boolean): number | null => {
   return Number.isFinite(d) ? (black ? d : -d) : null;
 };
 
+/** Whole seconds as m:ss, with no hours ("75:00"). */
+export const minSec = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
 export function fmtSecs(s: number): string {
   s = Math.max(0, Math.floor(s));
   const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+  return h > 0 ? `${h}:${minSec(s % 3600).padStart(5, '0')}` : minSec(s);
 }
+
+/** A GGF tag's value ("PB", "RE"); '' when the record has none. */
+export const ggfTag = (ggf: string, tag: string): string => new RegExp(tag + '\\[([^\\]]*)\\]').exec(ggf)?.[1] ?? '';
 
 const gtypeNames = (): Record<string, string> => ({
   s8r16: t('ggs.gtype.synchro_rand16'),

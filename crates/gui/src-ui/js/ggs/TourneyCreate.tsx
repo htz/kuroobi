@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ggsApi } from '../api';
 import type { GgsSnapshot } from '../types';
-import { askClockChoices, clockSpec, gtypeChoices, MIN_CLOCK, parseClockSpec } from '../ggs';
+import { askClockChoices, clockSpec, gtypeChoices, parseClockSpec } from '../ggs';
 import { t } from '../i18n';
 import { Field, Modal, Overlay } from '../components/layout';
-import { Button, ClockField, Segmented, Select, TextField, Toggle } from '../components/primitives';
+import { Button, Segmented, Select, TextField, Toggle } from '../components/primitives';
 import { registered } from '../AskSheet';
-import { act } from '../ggsui';
+import { AskClockPick } from '../ClockPick';
+import { td } from '../ggsui';
 
-const td = (cmd: string) => act(ggsApi.raw(`tell /td ${cmd}`));
 
 // The director's own bounds (Service/TD: HandleCmdNew).
 const MAX_ROUNDS = 10000;
@@ -24,14 +23,10 @@ export function TourneyCreate({ snap, onClose, onCreated }: {
   snap: GgsSnapshot; onClose: () => void; onCreated: (id: number) => void;
 }) {
   const reg = registered(snap);
-  const clocks = askClockChoices();
   const [style, setStyle] = useState<'r' | 's'>('r');
   const [gtype, setGtype] = useState('s8r14');
-  const init = parseClockSpec(clocks[2]?.[0] ?? '00:05:00') ?? { main: 300, ext: 120 };
-  const [mainSecs, setMainSecs] = useState(init.main);
-  const [extSecs, setExtSecs] = useState(init.ext);
-  const time = clockSpec(mainSecs, extSecs);
-  const [customClock, setCustomClock] = useState(false);
+  const [clock, setClock] = useState(() => parseClockSpec(askClockChoices()[2]?.[0] ?? '00:05:00') ?? { main: 300, ext: 120 });
+  const time = clockSpec(clock.main, clock.ext);
   const [rounds, setRounds] = useState('10');
   const [start, setStart] = useState('10');
   const [join, setJoin] = useState(reg);
@@ -80,25 +75,7 @@ export function TourneyCreate({ snap, onClose, onCreated }: {
           <Select value={gtype} onChange={setGtype} options={gtypeChoices()} />
         </Field>
         <Field label={t('ggs.field.time_control')}>
-          <Select value={customClock ? 'custom' : time}
-                  onChange={(v) => {
-                    setCustomClock(v === 'custom');
-                    const c = v === 'custom' ? null : parseClockSpec(v);
-                    if (c) { setMainSecs(c.main); setExtSecs(c.ext); }
-                  }}
-                  options={[...clocks, ['custom', t('ggs.clock_choice.custom')]]} />
-          {customClock && (
-            <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2) var(--sp-4)', whiteSpace: 'nowrap' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
-                {t('ggs.field.time_control')}
-                <ClockField value={mainSecs} onChange={setMainSecs} min={MIN_CLOCK} label={t('ggs.field.time_control')} />
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
-                {t('ggs.field.extension')}
-                <ClockField value={extSecs} onChange={setExtSecs} label={t('ggs.field.extension')} />
-              </span>
-            </span>
-          )}
+          <AskClockPick value={clock} onChange={setClock} />
         </Field>
         <Field label={t('tourney.create.rounds')} help={style === 'r' ? t('tourney.create.rounds_help') : undefined}
                error={nRounds == null ? t('tourney.create.range', { lo: 1, hi: MAX_ROUNDS }) : undefined}>

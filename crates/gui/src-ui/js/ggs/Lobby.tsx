@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { ggsApi } from '../api';
 import type { GgsSnapshot } from '../types';
-import { gtypeLabel, onlineRows, ratingOf } from '../ggs';
+import { gtypeLabel, minSec, onlineRows, ratingOf } from '../ggs';
 import { t } from '../i18n';
 import { Divider, Section, Toolbar } from '../components/layout';
 import { Button, Toggle } from '../components/primitives';
@@ -51,7 +51,7 @@ export function Lobby({ snap, onNav }: { snap: GgsSnapshot; onNav: (id: NavId) =
     return Math.max(0, Math.floor((now - since) / 1000));
   };
   const ago = (id: string) => { const m = Math.floor(age(id) / 60); return m < 1 ? t('lobby.just_now') : t('lobby.minutes_ago', { n: m }); };
-  const waited = (id: string) => { const s = age(id); return t('lobby.waiting_for', { t: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }); };
+  const waited = (id: string) => t('lobby.waiting_for', { t: minSec(age(id)) });
 
   return (
     <>

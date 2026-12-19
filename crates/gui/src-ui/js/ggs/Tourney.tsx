@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { ggsApi } from '../api';
 import type { GgsSnapshot, TourneyView } from '../types';
-import { gtypeLabel, onlineRows } from '../ggs';
+import { signed } from '../evalfmt';
+import { gtypeLabel, minSec, onlineRows } from '../ggs';
 import { t } from '../i18n';
 import { captionStyle, Combobox, Field, ListRow, Modal, Overlay, Toolbar, TwoLines } from '../components/layout';
 import { Button, Dot, Progress, Segmented, TextField } from '../components/primitives';
@@ -9,20 +10,12 @@ import { Tag, type NavId } from '../components/ggs';
 import { askSheet } from '../AskSheet';
 import { focusGame } from './Lobby';
 import { TourneyCreate } from './TourneyCreate';
-import { act, Band, Blank, Cell, HeadRow, Line, ListHead, ListNote, ListPane, Page, Rows, TitleBit, useNow } from '../ggsui';
+import { act, Band, Blank, Cell, HeadRow, Line, ListHead, ListNote, ListPane, Page, Rows, td, TitleBit, useNow } from '../ggsui';
 
-const td = (cmd: string) => act(ggsApi.raw(`tell /td ${cmd}`));
-
-const mmss = (secs: number): string => {
-  const s = Math.max(0, Math.round(secs));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
-
-const num = (v: string | number): string => {
-  const n = typeof v === 'number' ? v : parseFloat(v);
-  if (!isFinite(n)) return String(v);
-  const s = Number.isInteger(n) ? String(n) : n.toFixed(1);
-  return n > 0 ? '+' + s : s;
+/** A disc sum as the director sends it: whole, or a mean to one decimal. */
+const signedPts = (v: string | number): string => {
+  const n = Number.parseFloat(String(v));
+  return Number.isFinite(n) ? signed(n, Number.isInteger(n) ? undefined : 1) : String(v);
 };
 
 const tdErrors: [RegExp, string][] = [
@@ -79,7 +72,7 @@ function parseSchedule(text: string): SchedRow[] {
 const resultOf = (r: SchedRow, synchro: boolean): string => {
   const v = parseFloat(r.raw);
   if (!isFinite(v)) return r.bye ? t('ggs.tourney.bye') : r.result;
-  return num(v * (synchro ? 2 : 1));
+  return signedPts(v * (synchro ? 2 : 1));
 };
 
 export function Tourney({ snap, onNav }: { snap: GgsSnapshot; onNav: (id: NavId) => void }) {
@@ -102,7 +95,7 @@ export function Tourney({ snap, onNav }: { snap: GgsSnapshot; onNav: (id: NavId)
 
   const row = (y: TourneyView) => {
     const on = y.id === x?.id;
-    const left = y.next_at != null ? mmss(y.next_at - now) : '';
+    const left = y.next_at != null ? minSec(Math.max(0, Math.round(y.next_at - now))) : '';
     const sub = beforeStart(y) ? [left ? t('ggs.tourney.starts_in', { left }) : '', y.n_players ? t('ggs.tourney.players', { n: y.n_players }) : '']
       : finished(y) ? [y.winner ? t('ggs.tourney.winner', { name: y.winner }) : '', y.n_players ? t('ggs.tourney.players', { n: y.n_players }) : '']
       : [y.rounds ? t('ggs.tourney.rounds', { done: y.state === 'running' ? y.rounds_played + 1 : y.rounds_played, all: y.rounds }) : '',
@@ -243,7 +236,7 @@ function TourneyDetail({ snap, x, now, errText }: {
     [t('tourney.entrants'), t('ggs.tourney.players', { n: x.n_players || x.players.length })],
     ...(director ? [[t('tourney.director'), director] as [string, string]] : []),
   ];
-  const left = x.next_at != null ? mmss(x.next_at - now) : '';
+  const left = x.next_at != null ? minSec(Math.max(0, Math.round(x.next_at - now))) : '';
   const done = (r: SchedRow) => isFinite(parseFloat(r.raw));
   const thisRound = sched.filter((r) => r.round === cur && !r.bye);
   const doneThis = thisRound.filter(done).length;
@@ -404,7 +397,7 @@ function TourneyDetail({ snap, x, now, errText }: {
                         {/* Only a finished pairing is a result; the rest is a state, written quietly. */}
                         <Cell w={72} align="right" sub={!done(r)}>
                           <b style={{ fontWeight: done(r) ? 600 : 400, color: tone }}>
-                            {r.round > cur && !done(r) ? '' : done(r) ? num(v) : resultOf(r, synchro)}
+                            {r.round > cur && !done(r) ? '' : done(r) ? signedPts(v) : resultOf(r, synchro)}
                           </b>
                         </Cell>
                       </Line>
@@ -492,7 +485,7 @@ function CrossTable({ players, ranks, cross, me, onPick }: {
                 <span style={{ width: 60, textAlign: 'right' }}>
                   {r && <><span style={{ color: 'var(--ok)' }}>{r.w}</span>-{r.d}-<span style={{ color: 'var(--bad)' }}>{r.l}</span></>}
                 </span>
-                <span style={{ width: 48, textAlign: 'right', color: disc > 0 ? 'var(--ok)' : disc < 0 ? 'var(--bad)' : 'var(--sub)' }}>{r ? num(r.disc) : ''}</span>
+                <span style={{ width: 48, textAlign: 'right', color: disc > 0 ? 'var(--ok)' : disc < 0 ? 'var(--bad)' : 'var(--sub)' }}>{r ? signedPts(r.disc) : ''}</span>
               </span>
               <span style={{ alignSelf: 'stretch', display: 'flex', gap: 2, padding: '3px 0 3px var(--sp-3)' }}>
                 {players.map((b) => {

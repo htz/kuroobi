@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ggsApi } from './api';
 import type { GgsSnapshot, MatchView } from './types';
 import {
-  condToSrc, countDiscs, discDiff, ggsMoveToIndex, gtypeLabel, parseCond, useClocks,
+  condToSrc, countDiscs, discDiff, ggfTag, ggsMoveToIndex, gtypeLabel, parseCond, useClocks,
   type ClockSide, type ClockText, type Cond,
 } from './ggs';
 import { t, useLang } from './i18n';
@@ -23,8 +23,8 @@ import { Chat } from './ggs/Chat';
 import { Tourney } from './ggs/Tourney';
 import { Console } from './ggs/Console';
 import { Login } from './ggs/Login';
-import { act, condLine, lastEval, ListHead, ListPane, Page, signed as signedNum, sumBoards, TitleBit, type TrendPoint } from './ggsui';
-import { wholeEval } from './evalfmt';
+import { act, alignedOf, condLine, lastEval, ListHead, ListPane, Page, splitOf, sumBoards, TitleBit, type TrendPoint } from './ggsui';
+import { signed, wholeEval } from './evalfmt';
 
 export function GgsScreen({ nav, snap, onNav, prefs, onKifu }: {
   nav: NavId; snap: GgsSnapshot | null; onNav: (id: NavId) => void; prefs: Prefs;
@@ -250,8 +250,8 @@ function GgsPlay({ snap, onNav, prefs, onKifu }: {
               graph={(h) => (
                 <EvalTrend points={trendOf(pair, names[0])} plies={Math.max(...pair.map(pliesOf))} height={h}
                            title={t('play.trend_title', { name: names[0] })}
-                           split={pair.length === 2 ? splitAt(pair[0], pair[1]) : undefined}
-                           aligned={pair.length === 2 ? alignedAt(pair[0], pair[1]) : undefined}
+                           split={splitOf(pair.map(placedMoves))}
+                           aligned={alignedOf(pair.map(placedMoves), pair.map((m) => m.over))}
                            names={{ mine: names[0], opp: names[1] }} />
               )} />
           )}
@@ -284,7 +284,7 @@ const isBlack = (m: MatchView, name: string): boolean =>
 function boardDiff(m: MatchView, name: string): string {
   const d = discDiff(m.result, isBlack(m, name));
   if (d == null) return m.result || '—';
-  return d === 0 ? '±0' : signedNum(d);
+  return d === 0 ? '±0' : signed(d);
 }
 
 /** A finished match told in words: who won it and by how much, or a draw. */
@@ -321,7 +321,7 @@ function matchRowOf(g: MatchView[], login: string): Match {
     diff: sum,
     ended: g.map((x) => x.ended).find(Boolean) || undefined,
     // A record carries its date only once it ends; until then, when this app first saw the match.
-    when: secsOfDt(/DT\[([^\]]*)\]/.exec(m.ggf)?.[1] ?? '') || Math.floor(m.started_ms / 1000) || undefined,
+    when: secsOfDt(ggfTag(m.ggf, 'DT')) || Math.floor(m.started_ms / 1000) || undefined,
   };
 }
 
@@ -408,24 +408,6 @@ const column: React.CSSProperties = {
 // GGS numbers a pass like a move; only placed discs count as moves here.
 const placedMoves = (m: MatchView) => m.moves.filter((mv) => !/^(pa|pass)$/i.test(mv)).map((mv) => mv.toLowerCase());
 const placed = (m: MatchView) => placedMoves(m).length;
-// Both boards of a synchro pair start from one position; the first move that differs is where the
-// two games split (counted in placed discs, like the graph).
-function splitAt(a: MatchView, b: MatchView): number | undefined {
-  const pa = placedMoves(a);
-  const pb = placedMoves(b);
-  const n = Math.min(pa.length, pb.length);
-  for (let i = 0; i < n; i++) if (pa[i] !== pb[i]) return i + 1;
-  return undefined;
-}
-
-// While the two boards stand at different moves, the slower one's: the sum past it still holds that board's last value.
-function alignedAt(a: MatchView, b: MatchView): number | undefined {
-  const [na, nb] = [placed(a), placed(b)];
-  // A slower board that has already ended holds its final value, which is settled.
-  const slow = na < nb ? a : b;
-  return na === nb || slow.over ? undefined : Math.min(na, nb);
-}
-
 const pliesOf = (m: MatchView) => m.cells.filter((c) => c === 0).length + placed(m);
 
 // Each side's reported evals, turned to `name`'s side: an own game reports "mine" for the login,

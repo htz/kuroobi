@@ -4,7 +4,7 @@ import { Button, Segmented, Select, Toggle } from './components/primitives';
 import { bookTolOptions } from './bookTol';
 import { Dock, KeyValue, Note, Section } from './components/layout';
 import { KifuTable } from './components/data';
-import { Strength, presetOf } from './components/strength';
+import { Strength } from './components/strength';
 import { clockChoices, fmtSecs, MIN_CLOCK } from './ggs';
 import { ClockPick } from './ClockPick';
 import type { Prefs } from './prefs';
@@ -32,7 +32,7 @@ export function PlayDock({
   moves: Move[];
 }) {
   return (
-    <Dock tabs={[{ id: 'main', label: '' }]} active="main" open={open} scroll={false}>
+    <Dock open={open} scroll={false}>
       <div style={{ flex: 'none', paddingTop: 'var(--sp-3)', borderBottom: '1px solid var(--border)' }}>
         <Section title={study ? t('dock.strength.analysis_title') : t('dock.strength.title')}>
           {study ? <LevelOnly g={g} /> : <LevelOrClock g={g} prefs={prefs} setClockSecs={setClockSecs} />}
@@ -67,12 +67,7 @@ export function PlayDock({
 
 function LevelOnly({ g }: { g: Game }) {
   return (
-    <Strength value={g.levels} onChange={(v) => {
-      const i = presetOf(v);
-      if (i !== 'custom') { g.setLevel(i); return; }
-      g.setCustom(v);
-      g.setLevel('custom');
-    }} />
+    <Strength value={g.levels} onChange={(v) => g.setLevels(v.depth, v.solve)} />
   );
 }
 

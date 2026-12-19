@@ -63,5 +63,5 @@ KUROOBI is an Othello engine and the desktop app that runs it (macOS, Tauri + Re
 
 ## Icons and logos
 
-- Icons are line-drawing SVGs from the `Icon` component (24 grid, `currentColor`). There are 21: `play` `study` `book` `results` `prefs`, those for GGS (`ggs-play` `ggs-lobby` `ggs-users` `ggs-chat` `ggs-tourney` `ggs-console` `watch`), actions (`login` `back` `close` `panel` `check` `alert` `chevron`), and gauges (`cpu` `memory`). New ones are drawn with the same stroke width and grid.
+- Icons are line-drawing SVGs from the `Icon` component (24 grid, `currentColor`). There are 19: `play` `study` `book` `results` `prefs`, those for GGS (`ggs-play` `ggs-lobby` `ggs-users` `ggs-chat` `ggs-tourney` `ggs-console` `watch`), actions (`login` `close` `panel` `check` `alert` `chevron`), and a gauge (`cpu`). New ones are drawn with the same stroke width and grid.
 - The logos are the two in "Logos": the wordmark `kuroobi.svg` (strokes and fills are `currentColor`, so it is drawn in the surrounding text color `text`) and the app icon `icon.svg` (a board-green square, fixed colors). Never redraw a logo or change its colors.

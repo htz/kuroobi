@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from './primitives';
 import { Col, Divider, Empty, TableHead, TableRow, picked as pickedStyle } from './layout';
 import { t } from '../i18n';
-import { wholeEval, wholeValue } from '../evalfmt';
+import { signed, wholeEval, wholeValue } from '../evalfmt';
 
 export type StoneColor = 'b' | 'w';
 
@@ -106,6 +106,20 @@ export function StoneDot({ color, size = 9 }: { color: StoneColor; size?: number
 /** `selective`: a selective endgame solve's confidence in %, drawn as a ring between a solve and a search. */
 export type GraphPoint = { value: number; exact?: boolean; book?: boolean; selective?: number };
 
+/** A ref that tells the element's box whenever it changes size. */
+function useSized<E extends Element>(onSize: (r: DOMRect) => void): (el: E | null) => void {
+  const told = React.useRef(onSize);
+  React.useLayoutEffect(() => { told.current = onSize; });
+  const [el, setEl] = React.useState<E | null>(null);
+  React.useEffect(() => {
+    if (!el) return;
+    const o = new ResizeObserver(() => told.current(el.getBoundingClientRect()));
+    o.observe(el);
+    return () => o.disconnect();
+  }, [el]);
+  return setEl;
+}
+
 export function EvalGraph({ points: sent, plies, cursor, blunder, busy, extra, onJump, moveName, open }: {
   points: (GraphPoint | undefined)[];
   plies?: number;
@@ -120,19 +134,8 @@ export function EvalGraph({ points: sent, plies, cursor, blunder, busy, extra, o
   const points = useMemo(() => sent.map(p => p && { ...p, value: wholeValue(p.value) }), [sent]);
   const [hover, setHover] = React.useState<number | null>(null);
   const [box, setBox] = React.useState({ w: 0, h: 0 });
-  const obs = React.useRef<ResizeObserver | null>(null);
-  const attach = React.useCallback((el: HTMLDivElement | null) => {
-    obs.current?.disconnect();
-    obs.current = null;
-    if (!el) return;
-    const o = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      setBox((b) => (Math.abs(b.w - r.width) < 0.5 && Math.abs(b.h - r.height) < 0.5
-        ? b : { w: r.width, h: r.height }));
-    });
-    o.observe(el);
-    obs.current = o;
-  }, []);
+  const attach = useSized<HTMLDivElement>((r) => setBox((b) => (
+    Math.abs(b.w - r.width) < 0.5 && Math.abs(b.h - r.height) < 0.5 ? b : { w: r.width, h: r.height })));
 
   const title = t('data.graph.title_black_view');
   const upLabel = t('data.graph.black_ahead');
@@ -240,7 +243,7 @@ export function EvalGraph({ points: sent, plies, cursor, blunder, busy, extra, o
                     stroke={v === 0 ? 'var(--border)' : 'var(--border-weak)'} strokeWidth={1}
                     strokeDasharray={v === 0 ? undefined : '2 3'} />
               <text x={L - 6} y={y(v) + 4} textAnchor="end" fill="var(--sub)" fontSize={11}>
-                {v > 0 ? '+' + v : v === 0 ? '0' : '−' + -v}
+                {signed(v)}
               </text>
             </g>
           ))}
@@ -441,7 +444,7 @@ function thinned(points: number[], cols: number): number[] {
 
 /** The point under the pointer, shared by a chart and the rows linked to it without re-rendering
  * the screen around them (a screen of many games recomputes everything on a render). */
-export type HoverLink = { get: () => number | null; set: (i: number | null) => void; on: (fn: (i: number | null) => void) => () => void };
+type HoverLink = { get: () => number | null; set: (i: number | null) => void; on: (fn: (i: number | null) => void) => () => void };
 
 export function useHoverLink(): HoverLink {
   const [link] = useState<HoverLink>(() => {
@@ -596,18 +599,17 @@ export function ResultHead({ note, rating, delta, boards, boardLabel, ratingLabe
   );
 }
 
-export function ResultBoardCell({ b }: { b?: ResultBoard | null }) {
+function ResultBoardCell({ b }: { b?: ResultBoard | null }) {
   return (
     <span style={{ ...BOARD_COL, display: 'flex', alignItems: 'baseline', gap: 6, ...ONE_LINE }}>
       {b && b.diff != null && <>
-        <span style={{ width: 28, flex: 'none', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{signedDiff(b.diff)}</span>
+        <span style={{ width: 28, flex: 'none', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{signed(b.diff)}</span>
         {b.tag && <span style={{ color: `var(--${b.tone})`, fontSize: 'var(--fs-6)' }}>{b.tag}</span>}
       </>}
     </span>
   );
 }
 
-const signedDiff = (d: number) => (d > 0 ? '+' + d : d < 0 ? '\u2212' + -d : '0');
 
 export function ResultRow({ win, draw, adjourned, opponent, discs, when, note, rating, dim, picked, onHover, onClick, ending, boards, noOutcome, photo, delta }: {
   /** What the game did to the rating: undefined = the table has no such column; null = not known. */
@@ -652,7 +654,7 @@ export function ResultRow({ win, draw, adjourned, opponent, discs, when, note, r
     )}
     <span style={{ width: W_DISCS, flex: 'none', textAlign: 'right', color: noOutcome ? tone : 'var(--sub)',
                    fontWeight: noOutcome ? 600 : undefined, fontVariantNumeric: 'tabular-nums', ...ONE_LINE }}>
-      {adjourned ? '\u2014' : noOutcome ? signedDiff(discs) : discs > 0 ? '+' + discs : discs}
+      {adjourned ? '\u2014' : signed(discs)}
     </span>
     {boards && <>
       <span style={{ width: W_ENDING, flex: 'none', fontSize: 'var(--fs-6)', color: ending ? `var(--${ending.tone})` : undefined, ...ONE_LINE }}>
@@ -670,7 +672,7 @@ export function ResultRow({ win, draw, adjourned, opponent, discs, when, note, r
     {delta !== undefined && (
       <span style={{ width: W_DELTA, flex: 'none', textAlign: 'right', fontSize: 'var(--fs-6)', fontVariantNumeric: 'tabular-nums', ...ONE_LINE,
                      color: !delta ? 'var(--sub)' : delta > 0 ? 'var(--ok)' : 'var(--bad)' }}>
-        {delta == null ? '' : delta > 0 ? '+' + delta.toFixed(1) : delta < 0 ? '\u2212' + (-delta).toFixed(1) : '0.0'}
+        {delta == null ? '' : signed(delta, 1)}
       </span>
     )}
     <span style={{ width: W_WHEN, flex: 'none', textAlign: 'right', color: 'var(--sub)',
@@ -690,6 +692,21 @@ export function ResultRow({ win, draw, adjourned, opponent, discs, when, note, r
     ? <button type="button" className="k-row" onClick={onClick} {...hov}
               style={{ background: 'transparent', ...style, border: 0, cursor: 'pointer', opacity: dim ? 0.5 : 1 }}>{body}</button>
     : <div style={{ ...style, opacity: dim ? 0.5 : 1 }} {...hov}>{body}</div>;
+}
+
+/** First, back, on and last, through a record's moves. */
+export function StepButtons({ plies, cursor, onSeek, size }: {
+  plies: number; cursor: number; onSeek: (n: number) => void; size: 'row' | 'field';
+}) {
+  const first = cursor === 0, last = cursor >= plies;
+  return (
+    <>
+      <Button square size={size} title={t('data.scrub.first')} disabled={first} onClick={() => onSeek(0)}>|◀</Button>
+      <Button square size={size} title={t('data.scrub.prev')} disabled={first} onClick={() => onSeek(cursor - 1)}>◀</Button>
+      <Button square size={size} title={t('data.scrub.next')} disabled={last} onClick={() => onSeek(cursor + 1)}>▶</Button>
+      <Button square size={size} title={t('data.scrub.last')} disabled={last} onClick={() => onSeek(plies)}>▶|</Button>
+    </>
+  );
 }
 
 export function MoveScrub({ plies, cursor, blunder, onSeek, nav = true }: {
@@ -712,8 +729,6 @@ export function MoveScrub({ plies, cursor, blunder, onSeek, nav = true }: {
 
   const ticks = Array.from({ length: plies + 1 }, (_, i) => i);
 
-  const step = (n: number) => onSeek(Math.max(0, Math.min(plies, n)));
-
   return (
     <div style={{
       padding: '0 var(--sp-4)', flex: 'none',
@@ -721,10 +736,7 @@ export function MoveScrub({ plies, cursor, blunder, onSeek, nav = true }: {
     }}>
       {nav && (
         <span style={{ display: 'flex', gap: 4, flex: 'none' }}>
-          <Button square size="row" title={t('data.scrub.first')} disabled={cursor === 0} onClick={() => step(0)}>|◀</Button>
-          <Button square size="row" title={t('data.scrub.prev')} disabled={cursor === 0} onClick={() => step(cursor - 1)}>◀</Button>
-          <Button square size="row" title={t('data.scrub.next')} disabled={cursor >= plies} onClick={() => step(cursor + 1)}>▶</Button>
-          <Button square size="row" title={t('data.scrub.last')} disabled={cursor >= plies} onClick={() => step(plies)}>▶|</Button>
+          <StepButtons size="row" plies={plies} cursor={cursor} onSeek={onSeek} />
         </span>
       )}
       <div ref={box} role="slider" aria-label={t('data.scrub.aria')} aria-valuemin={0}
@@ -811,18 +823,9 @@ export function EvalTrend({ points: sent, plies, height = 96, title, split, alig
   const [hovered, setAt] = React.useState<number | null>(null);
   const at = hovered != null && hovered < points.length ? hovered : null;
   const [w, setW] = React.useState(300);
-  const obs = React.useRef<ResizeObserver | null>(null);
-  const attach = React.useCallback((el: SVGSVGElement | null) => {
-    obs.current?.disconnect();
-    obs.current = null;
-    if (!el) return;
-    const o = new ResizeObserver(() => {
-      const cw = el.getBoundingClientRect().width;
-      if (cw > 0) setW((v) => (Math.abs(v - cw) < 0.5 ? v : cw));
-    });
-    o.observe(el);
-    obs.current = o;
-  }, []);
+  const attach = useSized<SVGSVGElement>(({ width }) => {
+    if (width > 0) setW((v) => (Math.abs(v - width) < 0.5 ? v : width));
+  });
   const pad = 10, padL = 26, padB = 14, padR = 30;
   const vals = points.flatMap((p) => [p.mine, p.opp]).filter((v): v is number => v != null);
   const lim = Math.max(8, ...vals.map((v) => Math.abs(v)));
@@ -904,7 +907,7 @@ export function EvalTrend({ points: sent, plies, height = 96, title, split, alig
                   stroke={tick === 0 ? 'var(--border)' : 'var(--border-weak)'} strokeWidth={1} />
             {(tick / step) % every === 0 && (
               <text x={padL - 4} y={y(tick) + 3} textAnchor="end"
-                    fontSize={9} fill="var(--sub)">{tick > 0 ? `+${tick}` : tick}</text>
+                    fontSize={9} fill="var(--sub)">{signed(tick)}</text>
             )}
           </g>
         ))}

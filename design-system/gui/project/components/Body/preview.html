@@ -29,7 +29,7 @@
         h(Main, { inset: open },
           h(Toolbar, { dock: { open, onToggle: () => setOpen((o) => !o) } }, h(Button, null, '戻る'), h(Button, null, '最初へ')),
           h('div', { style: { flex: 1 } })),
-        h(Dock, { tabs: [{ id: 'book', label: '定石' }], active: 'book', open },
+        h(Dock, { open },
           h(Section, { title: 'この局面' }, h(KeyValue, { label: '出所', value: 'book.txt' })))),
       resources());
   }

@@ -189,7 +189,7 @@ export function EditDock({ ed, open, onCancel, onStudy, onPlay }: {
     </button>
   );
   return (
-    <Dock tabs={[{ id: 'edit', label: '' }]} active="edit" open={open} scroll={false}>
+    <Dock open={open} scroll={false}>
       <div className="k-scroll" style={{ flex: 1, minHeight: 0, paddingTop: 'var(--sp-3)' }}>
         <Section title={t('edit.tool')}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--sp-2)' }}>

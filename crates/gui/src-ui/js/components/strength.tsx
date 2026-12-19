@@ -1,16 +1,10 @@
 import { useState } from 'react';
-import { LEVELS, SOLVE_MAX, clampLevels, type Levels } from '../state';
+import { LEVELS, SOLVE_MAX, clampLevels, levelLabel, presetOf, type Levels } from '../state';
 import { t } from '../i18n';
 import { Select } from './primitives';
 
 const label = (l: typeof LEVELS[number], i: number) => {
-  const name = t('app.level.preset', { n: i + 1 });
-  return t('ui.strength.preset', { name, depth: l.depth, solve: l.solve });
-};
-
-export const presetOf = (v: Levels): number | 'custom' => {
-  const i = LEVELS.findIndex((l) => l.depth === v.depth && l.solve === v.solve);
-  return i >= 0 ? i : 'custom';
+  return t('ui.strength.preset', { name: levelLabel(i), depth: l.depth, solve: l.solve });
 };
 
 export function Strength({ value, onChange }: { value: Levels; onChange: (v: Levels) => void }) {
@@ -41,16 +35,12 @@ export function Strength({ value, onChange }: { value: Levels; onChange: (v: Lev
   );
 }
 
-function Pick({ label, value, min, max, zero, plus, onChange }: {
+function Pick({ label, value, min, max, onChange }: {
   label: string; value: number; min: number; max: number;
-  zero?: string;
-  plus?: boolean;
   onChange: (n: number) => void;
 }) {
   const options: [string, string][] = [];
-  for (let n = min; n <= max; n++) {
-    options.push([String(n), zero && n === 0 ? zero : (plus ? '+' : '') + n]);
-  }
+  for (let n = min; n <= max; n++) options.push([String(n), String(n)]);
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
       <span style={{ fontSize: 'var(--fs-7)', color: 'var(--sub)' }}>{label}</span>

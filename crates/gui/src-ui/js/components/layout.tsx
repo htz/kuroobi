@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Board, BoardDefs, START_CELLS } from './board';
-import { Button, Dot, Segmented, selectBox, TextField } from './primitives';
+import { Button, Dot, selectBox, TextField } from './primitives';
 import { Icon, IconButton } from './Icons';
 import { t, useLang } from '../i18n';
 import icon from '../../assets/icon.svg?raw';
@@ -134,8 +134,7 @@ export function Toolbar({ children, aux, end, dock, graph }: {
   );
 }
 
-export function Dock({ tabs, active, onTab, children, open, scroll = true }: {
-  tabs: { id: string; label: string }[]; active: string; onTab?: (id: string) => void;
+export function Dock({ children, open, scroll = true }: {
   children: React.ReactNode;
   open?: boolean;
   scroll?: boolean;
@@ -145,13 +144,6 @@ export function Dock({ tabs, active, onTab, children, open, scroll = true }: {
       flex: 'none', background: 'var(--panel)',
       borderLeft: '1px solid var(--border)', flexDirection: 'column', minHeight: 0,
     }}>
-      {/* A lone tab has nothing to switch to; its sections carry their own titles. */}
-      {tabs.length > 1 && (
-        <div style={{ padding: 'var(--sp-2)', flex: 'none' }}>
-          <Segmented fill value={active} onChange={onTab}
-                     options={tabs.map(tab => ({ value: tab.id, label: tab.label }))} />
-        </div>
-      )}
       <div className={scroll ? 'k-scroll' : undefined} style={{
         flex: 1, minHeight: 0, display: scroll ? undefined : 'flex', flexDirection: 'column',
       }}>{children}</div>
@@ -160,7 +152,7 @@ export function Dock({ tabs, active, onTab, children, open, scroll = true }: {
 }
 
 /** A folding section: `summary` is what the folded bar keeps in sight, as label and value pairs. */
-export type SectionFold = { open: boolean; onToggle: () => void; summary?: [string, string][] };
+type SectionFold = { open: boolean; onToggle: () => void; summary?: [string, string][] };
 
 export function Section({ title, aside, grow, head, fold, children }: {
   title: string; aside?: React.ReactNode; children?: React.ReactNode;
@@ -470,7 +462,7 @@ export function Field({ label, help, error, children }: {
 
 /** How long a short word after an action ("Copied", "Applied") stays. */
 export const FLASH_MS = 2500;
-export type Flash = { text: string; bad: boolean } | null;
+type Flash = { text: string; bad: boolean } | null;
 
 /** A short word after an action, shown for a moment: done in a quiet colour, failed in bad. */
 export function useFlash(): [Flash, (text: string, bad?: boolean) => void] {
@@ -759,33 +751,38 @@ export function Confirm({ title, body, ok, danger, onOk, onCancel }: {
   );
 }
 
-/** A dropdown whose options are searched by typing: for name lists that keep growing. Closed it looks like `Select`. */
-export function Combobox({ value, options, onChange, size = 'field', width, title, placeholder }: {
-  value: string;
-  /** [value, label, aside]; the aside is a short note at the row's right end. A `''` value stays on top while searching. */
-  options: [string, string, string?][];
-  onChange: (v: string) => void;
-  size?: 'ctrl' | 'field';
-  width?: number;
+/** One option of a `SearchList`. A `''` key is a choice of its own ("All"), not a match. */
+export type SearchRow = { key: string; on: boolean; cells: React.ReactNode };
+
+/**
+ * A field that opens a list searched by typing, dropped below it (above it when there is no room).
+ * `rows` are already narrowed to `query`; `start` is the one the keys point at before they move.
+ */
+export function SearchList({ face, faceStyle, title, minWidth = 0, query, onQuery, placeholder, rows, start, onPick, note }: {
+  face: React.ReactNode;
+  faceStyle: React.CSSProperties;
   title?: string;
-  placeholder?: string;
+  minWidth?: number;
+  query: string;
+  onQuery: (q: string) => void;
+  placeholder: string;
+  rows: SearchRow[];
+  start: number;
+  onPick: (key: string) => void;
+  /** Said under the rows, when nothing matched. */
+  note?: string;
 }) {
   const [box, setBox] = useState<{ left: number; width: number; top?: number; bottom?: number } | null>(null);
-  const [query, setQuery] = useState('');
   const [moved, setMoved] = useState<{ query: string; at: number } | null>(null);
-  const q = query.toLowerCase();
-  const rows = options.filter(([v, l]) => v === '' || !q || l.toLowerCase().includes(q));
-  // On open the keys point at the chosen value; while searching, at the first match (none when nothing matched).
-  const start = q ? rows.findIndex(([v]) => v !== '') : Math.max(0, rows.findIndex(([v]) => v === value));
   const act = moved && moved.query === query ? Math.min(moved.at, rows.length - 1) : start;
   const field = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
-  const shut = () => { setBox(null); setMoved(null); setQuery(''); };
-  const choose = (v: string | undefined) => { if (v === undefined) return; onChange(v); shut(); field.current?.focus(); };
+  const shut = () => { setBox(null); setMoved(null); onQuery(''); };
+  const choose = (row: SearchRow | undefined) => { if (!row) return; onPick(row.key); shut(); field.current?.focus(); };
   const open = () => {
     const r = field.current?.getBoundingClientRect();
     if (!r) return;
-    const w = Math.max(r.width, 240);
+    const w = Math.max(r.width, minWidth);
     const below = window.innerHeight - r.bottom;
     setBox(below >= 300 || below >= r.top
       ? { left: r.left, width: w, top: r.bottom + 4 }
@@ -801,7 +798,7 @@ export function Combobox({ value, options, onChange, size = 'field', width, titl
       if (n) setMoved({ query, at: (from + (down ? 1 : -1) + n) % n });
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      choose(rows[act]?.[0]);
+      choose(rows[act]);
     }
   };
   // Placed on the window, so it also closes when anything around it scrolls or the window is resized.
@@ -817,32 +814,29 @@ export function Combobox({ value, options, onChange, size = 'field', width, titl
       window.removeEventListener('resize', shut);
     };
   });
-  const label = options.find(([v]) => v === value)?.[1] ?? value;
   return (
     <>
       <button ref={field} type="button" className="k-press k-input" title={title} aria-label={title}
               aria-haspopup="listbox" aria-expanded={!!box}
               onClick={() => (box ? shut() : open())}
               onKeyDown={(e) => { if (!box && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); open(); } }}
-              style={{ ...selectBox(size, width), font: 'inherit', fontSize: selectBox(size).fontSize, textAlign: 'left',
-                       ...(box ? { borderColor: 'var(--accent)' } : {}) }}>
-        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-        <span style={{ marginLeft: 'auto', color: 'var(--sub)', flex: 'none' }}>▾</span>
+              style={{ ...faceStyle, textAlign: 'left', border: `1px solid var(--${box ? 'accent' : 'border'})` }}>
+        {face}
       </button>
       {box && (
         <div ref={pop} role="listbox" aria-label={title} onKeyDown={keys} style={{
           position: 'fixed', zIndex: 60, left: box.left, width: box.width, top: box.top, bottom: box.bottom, ...popoverStyle,
         }}>
           <div style={{ padding: 'var(--sp-1)', borderBottom: '1px solid var(--border-weak)', display: 'flex' }}>
-            <TextField value={query} onChange={setQuery} placeholder={placeholder ?? t('combobox.search')} />
+            <TextField value={query} onChange={onQuery} placeholder={placeholder} />
           </div>
           <div className="k-scroll" style={{ maxHeight: 'calc(var(--h-field) * 6)', display: 'flex', flexDirection: 'column' }}>
-            {rows.map(([v, l, aside], i) => (
-              <ComboRow key={v || '*'} label={l} aside={aside} on={v === value} act={i === act}
-                        onPick={() => choose(v)} onHover={() => i !== act && setMoved({ query, at: i })} />
+            {rows.map((r, i) => (
+              <SearchListRow key={r.key || '*'} row={r} act={i === act}
+                             onPick={() => choose(r)} onHover={() => i !== act && setMoved({ query, at: i })} />
             ))}
-            {!rows.some(([v]) => v !== '') && (
-              <span style={{ padding: 'var(--sp-2) var(--sp-3)', fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>{t('combobox.none')}</span>
+            {note && (
+              <span style={{ padding: 'var(--sp-2) var(--sp-3)', fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>{note}</span>
             )}
           </div>
         </div>
@@ -851,21 +845,54 @@ export function Combobox({ value, options, onChange, size = 'field', width, titl
   );
 }
 
-function ComboRow({ label, aside, on, act, onPick, onHover }: {
-  label: string; aside?: string; on: boolean; act: boolean; onPick: () => void; onHover: () => void;
+function SearchListRow({ row, act, onPick, onHover }: {
+  row: SearchRow; act: boolean; onPick: () => void; onHover: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (act) ref.current?.scrollIntoView({ block: 'nearest' }); }, [act]);
   return (
-    <button ref={ref} type="button" tabIndex={-1} onClick={onPick} onMouseMove={onHover} role="option" aria-selected={on}
-            className="k-row"
+    <button ref={ref} type="button" tabIndex={-1} onClick={onPick} onMouseMove={onHover} role="option" aria-selected={row.on}
+            className={'k-row' + (row.on ? ' k-on' : '')}
             style={{
               width: '100%', height: 'var(--h-field)', display: 'flex', alignItems: 'center', gap: 'var(--sp-2)',
               padding: '0 var(--sp-3)', border: 0, textAlign: 'left', fontSize: 'var(--fs-5)', whiteSpace: 'nowrap',
-              background: act ? 'var(--card)' : 'transparent', color: 'var(--text)', ...marked(on), fontWeight: on ? 600 : 400,
+              background: act ? 'var(--card)' : 'transparent', color: 'var(--text)', ...marked(row.on), fontWeight: row.on ? 600 : 400,
             }}>
-      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
-      {aside && <span style={{ fontSize: 'var(--fs-6)', color: 'var(--sub)', fontWeight: 400, fontVariantNumeric: 'tabular-nums' }}>{aside}</span>}
+      {row.cells}
     </button>
+  );
+}
+
+/** A dropdown whose options are searched by typing: for name lists that keep growing. Closed it looks like `Select`. */
+export function Combobox({ value, options, onChange, size = 'field', width, title, placeholder }: {
+  value: string;
+  /** [value, label, aside]; the aside is a short note at the row's right end. A `''` value stays on top while searching. */
+  options: [string, string, string?][];
+  onChange: (v: string) => void;
+  size?: 'ctrl' | 'field';
+  width?: number;
+  title?: string;
+  placeholder?: string;
+}) {
+  const [query, setQuery] = useState('');
+  const q = query.toLowerCase();
+  const rows = options.filter(([v, l]) => v === '' || !q || l.toLowerCase().includes(q));
+  return (
+    <SearchList title={title} minWidth={240} query={query} onQuery={setQuery} placeholder={placeholder ?? t('combobox.search')}
+                // On open the keys point at the chosen value; while searching, at the first match (none when nothing matched).
+                start={q ? rows.findIndex(([v]) => v !== '') : Math.max(0, rows.findIndex(([v]) => v === value))}
+                rows={rows.map(([v, l, aside]) => ({ key: v, on: v === value, cells: <>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{l}</span>
+                  {aside && <span style={{ fontSize: 'var(--fs-6)', color: 'var(--sub)', fontWeight: 400, fontVariantNumeric: 'tabular-nums' }}>{aside}</span>}
+                </> }))}
+                onPick={onChange}
+                note={rows.some(([v]) => v !== '') ? undefined : t('combobox.none')}
+                faceStyle={selectBox(size, width)}
+                face={<>
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {options.find(([v]) => v === value)?.[1] ?? value}
+                  </span>
+                  <span style={{ marginLeft: 'auto', color: 'var(--sub)', flex: 'none' }}>▾</span>
+                </>} />
   );
 }
