@@ -71,6 +71,15 @@ impl Board {
         }
     }
 
+    pub fn from_discs(black: u64, white: u64, player: Color) -> Board {
+        Board {
+            black,
+            white,
+            player,
+            empty_count: (!(black | white)).count_ones() as u8,
+        }
+    }
+
     pub fn from_string(s: &str) -> Result<Board, ParseError> {
         let mut b = Board {
             black: 0,

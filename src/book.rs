@@ -60,12 +60,7 @@ fn unmap_square(sq: u8, i: u8) -> u8 {
 }
 
 pub fn board_from_key(key: (u64, u64)) -> Board {
-    let mut b = Board::new();
-    b.black = key.0;
-    b.white = key.1;
-    b.player = crate::Color::Black;
-    b.empty_count = (!(key.0 | key.1)).count_ones() as u8;
-    b
+    Board::from_discs(key.0, key.1, crate::Color::Black)
 }
 
 #[derive(Clone, Default)]

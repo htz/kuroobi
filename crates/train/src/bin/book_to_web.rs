@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::process::ExitCode;
 
-use kuroobi::book::{after, Book, WEB_MAGIC, WEB_NO_MOVE, WEB_SEEN, WEB_VALUE_ONLY};
-use kuroobi::color::Color;
+use kuroobi::book::{
+    after, board_from_key, Book, WEB_MAGIC, WEB_NO_MOVE, WEB_SEEN, WEB_VALUE_ONLY,
+};
 use kuroobi::{Board, Position};
 
 #[derive(Clone, Copy)]
@@ -47,18 +48,9 @@ fn read(path: &str) -> std::io::Result<HashMap<(u64, u64), Rec>> {
             leaf_value: d[22] as i8,
             leaf_move: d[23] as i8,
         };
-        out.insert(Book::key(&board(p, o)).0, rec);
+        out.insert(Book::key(&board_from_key((p, o))).0, rec);
     }
     Ok(out)
-}
-
-fn board(player: u64, opponent: u64) -> Board {
-    Board {
-        black: player,
-        white: opponent,
-        player: Color::Black,
-        empty_count: 64 - (player | opponent).count_ones() as u8,
-    }
 }
 
 fn lines(out: &mut Vec<u8>, mut v: u32) {
@@ -76,7 +68,7 @@ fn lines(out: &mut Vec<u8>, mut v: u32) {
 /// The best move outside the book as a move on `b`, which may be the file's position turned or mirrored.
 fn leaf_here(b: &Board, r: &Rec) -> Option<Position> {
     let filed = Position::from_index(u32::try_from(r.leaf_move).ok()?)?;
-    let canonical = Book::map_move(filed, Book::key(&board(r.player, r.opponent)).1);
+    let canonical = Book::map_move(filed, Book::key(&board_from_key((r.player, r.opponent))).1);
     let sym = Book::key(b).1;
     b.movable_iter()
         .find(|&m| Book::map_move(m, sym) == canonical)

@@ -153,16 +153,12 @@ pub extern "C" fn new_game() {
 #[no_mangle]
 pub extern "C" fn set_position(black: u64, white: u64, black_to_move: u32) {
     with_ai((), |ai| {
-        ai.board = Board {
-            black,
-            white,
-            player: if black_to_move != 0 {
-                Color::Black
-            } else {
-                Color::White
-            },
-            empty_count: 64 - (black | white).count_ones() as u8,
+        let player = if black_to_move != 0 {
+            Color::Black
+        } else {
+            Color::White
         };
+        ai.board = Board::from_discs(black, white, player);
     });
 }
 
