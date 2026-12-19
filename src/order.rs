@@ -16,6 +16,7 @@ mod end_order {
     use std::sync::Arc;
 
     /// The endgame network, with the NNUE above the empties it reads.
+    #[derive(Clone)]
     pub struct OrderEval {
         net: Arc<EndNet>,
         nnue: Option<Arc<Nnue>>,
@@ -76,6 +77,7 @@ mod nnue_order {
     pub const ORDER_NNUE_MAX_EMPTIES: u8 = 20;
 
     /// The NNUE standing in for the endgame network, for builds that ship one model.
+    #[derive(Clone)]
     pub struct OrderEval {
         nn: Arc<Nnue>,
         #[cfg(feature = "order-nnue")]

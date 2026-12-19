@@ -4,13 +4,13 @@
 //! siblings shared among threads, and a time rule from the clock alone.
 
 use crate::time::Instant;
-use std::sync::atomic::Ordering::{Relaxed, SeqCst};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::bitboard;
-use crate::fan::{AbortChain, FanList, HasKids, Kids};
+use crate::fan::{AbortChain, Fan, Kids, Pool};
 use crate::nnue::{MpcTable, Nnue};
 use crate::pattern_index::PatternIndices;
 use crate::solver::final_score_bb;
@@ -42,9 +42,6 @@ const SPLIT_ALWAYS: i32 = 9;
 const SPLIT_MIN: i32 = 7;
 /// From here up only while an awake thread looks for work: waking one costs more than these nodes.
 const SPLIT_MIN_WANTED: i32 = 5;
-/// Looks for an open node before an idle thread sleeps, some 0.2 ms in all: nodes open every few
-/// microseconds and waking a thread costs more than that; with the split depth, 8 threads 8% faster.
-const IDLE_LOOKS: u32 = 1000;
 const HISTORY_DECAY: i32 = 8;
 /// From this depth the opponent's mobility orders the moves, history only breaking ties;
 /// band at depth 24, 1 thread: 6.1 -> 5.3 s from depth 3. From 2 instead, 107 positions at depth 20: 5% fewer nodes.
@@ -342,7 +339,7 @@ fn pick(keys: &mut [i64; 32], n: usize) -> u8 {
 }
 
 /// One node's unsearched siblings, open to every idle thread.
-struct Fan {
+struct ClockFan {
     kids: Kids,
     moves: Vec<u8>,
     sh: Arc<Shared>,
@@ -356,13 +353,7 @@ struct Fan {
     kid_all: bool,
 }
 
-impl HasKids for Fan {
-    fn kids(&self) -> &Kids {
-        &self.kids
-    }
-}
-
-impl Fan {
+impl ClockFan {
     fn result(&self, k: usize) -> Option<i32> {
         self.kids.result(k).map(|b| b as i32)
     }
@@ -393,7 +384,7 @@ impl Fan {
     }
 
     /// A helper searching this fan's kids, starting from the owner's history.
-    fn worker<'a>(&'a self, pool: Option<Arc<Pool>>) -> Worker<'a> {
+    fn worker<'a>(&'a self, pool: Option<Arc<Pool<ClockFan>>>) -> Worker<'a> {
         Worker {
             sh: &self.sh,
             nodes: 0,
@@ -407,8 +398,23 @@ impl Fan {
             probe: false,
         }
     }
+}
 
-    fn help(&self, pool: &Arc<Pool>) {
+impl Fan for ClockFan {
+    type Shared = Shared;
+    /// Looks for an open node before an idle thread sleeps, some 0.2 ms in all: nodes open every few
+    /// microseconds and waking a thread costs more than that; with the split depth, 8 threads 8% faster.
+    const IDLE_LOOKS: u32 = 1000;
+
+    fn kids(&self) -> &Kids {
+        &self.kids
+    }
+
+    fn wakes(&self) -> bool {
+        self.kids.depth() as i32 + 1 >= SPLIT_MIN
+    }
+
+    fn help(&self, pool: &Arc<Pool<Self>>) {
         let mut w = self.worker(Some(pool.clone()));
         self.kids.search_free(|k| self.search_kid(&mut w, k));
         self.kids.nodes.fetch_add(w.nodes, Relaxed);
@@ -426,81 +432,11 @@ impl Fan {
     }
 }
 
-struct Pool {
-    /// What every fan's searches share; the pool outlives them all.
-    sh: Arc<Shared>,
-    fans: FanList<Fan>,
-    m: Mutex<()>,
-    cv: Condvar,
-    idle: AtomicUsize,
-    shutdown: AtomicBool,
-}
-
-impl Pool {
-    fn start(workers: usize, sh: &Arc<Shared>) -> Arc<Pool> {
-        let p = Arc::new(Pool {
-            sh: sh.clone(),
-            fans: FanList::new(),
-            m: Mutex::new(()),
-            cv: Condvar::new(),
-            idle: AtomicUsize::new(0),
-            shutdown: AtomicBool::new(false),
-        });
-        for _ in 0..workers {
-            let q = p.clone();
-            std::thread::spawn(move || q.worker_loop());
-        }
-        p
-    }
-
-    fn open_fan(&self, f: &Arc<Fan>) {
-        self.fans.add(f);
-        if f.kids.depth() as i32 + 1 >= SPLIT_MIN && self.idle.load(SeqCst) > 0 {
-            let _g = self.m.lock().unwrap();
-            self.cv.notify_all();
-        }
-    }
-
-    fn help(self: &Arc<Self>, under: Option<&AbortChain>) -> bool {
-        self.fans.help(under, |f| f.help(self))
-    }
-
-    fn close_fan(self: &Arc<Self>, f: &Arc<Fan>) {
-        self.fans
-            .close(f, |under| self.help(Some(under)), || f.take_over());
-    }
-
-    fn worker_loop(self: Arc<Self>) {
-        while !self.shutdown.load(Relaxed) {
-            let seen = self.fans.added();
-            if self.help(None) {
-                continue;
-            }
-            let news = || self.fans.added() != seen || self.shutdown.load(Relaxed);
-            if self.fans.look(IDLE_LOOKS, news) {
-                continue;
-            }
-            let g = self.m.lock().unwrap();
-            self.idle.fetch_add(1, SeqCst);
-            if !news() {
-                drop(self.cv.wait(g).unwrap());
-            }
-            self.idle.fetch_sub(1, SeqCst);
-        }
-    }
-
-    fn stop_all(&self) {
-        self.shutdown.store(true, Relaxed);
-        let _g = self.m.lock().unwrap();
-        self.cv.notify_all();
-    }
-}
-
 struct Worker<'a> {
     sh: &'a Shared,
     /// The kid this worker searches for a fan, when it does.
     stop: Option<AbortChain>,
-    pool: Option<Arc<Pool>>,
+    pool: Option<Arc<Pool<ClockFan>>>,
     /// The next search's node is expected to fail low on every move; taken at entry.
     expect_all: bool,
     nodes: u64,
@@ -817,9 +753,10 @@ impl Worker<'_> {
     /// Whether a node this deep is worth sharing now.
     fn splits_now(&self, depth: i32) -> bool {
         depth >= SPLIT_ALWAYS
-            || self.pool.as_ref().is_some_and(|p| {
-                p.fans.wanted() || (depth >= SPLIT_MIN && p.idle.load(Relaxed) > 0)
-            })
+            || self
+                .pool
+                .as_ref()
+                .is_some_and(|p| p.wanted() || (depth >= SPLIT_MIN && p.idle() > 0))
     }
 
     /// The siblings not searched yet, searched by every idle thread at once; the node's result.
@@ -841,14 +778,14 @@ impl Worker<'_> {
         kid_all: bool,
     ) -> Option<(i32, u8)> {
         let pool = self.pool.clone().unwrap();
-        let fan = Arc::new(Fan {
+        let fan = Arc::new(ClockFan {
             kids: Kids::new(
                 rest.len(),
                 (depth - 1) as u32,
                 AbortChain::child(self.stop.clone()),
             ),
             moves: rest.to_vec(),
-            sh: pool.sh.clone(),
+            sh: pool.shared.clone(),
             board: *b,
             acc: *acc,
             alpha,
@@ -857,9 +794,7 @@ impl Worker<'_> {
             history: self.history,
             kid_all,
         });
-        pool.open_fan(&fan);
-        fan.kids.search_free(|k| fan.search_kid(self, k));
-        pool.close_fan(&fan);
+        pool.search(&fan, |k| fan.search_kid(self, k));
         self.nodes += fan.kids.nodes.load(Relaxed);
         if self.sh.timeout.load(Relaxed) || self.stop.as_ref().is_some_and(|s| s.stopped()) {
             return None;
@@ -1081,7 +1016,7 @@ pub struct ClockSearch {
     sh: Arc<Shared>,
     threads: usize,
     /// Threads beyond the first, waiting for fans to help with.
-    pool: Option<Arc<Pool>>,
+    pool: Option<Arc<Pool<ClockFan>>>,
     history: [[i32; 64]; 2],
     /// Index into `MARGINS` (its length: the solve), carried over while searches start at the full depth.
     step: usize,
@@ -1125,7 +1060,7 @@ impl Probe {
 impl Drop for ClockSearch {
     fn drop(&mut self) {
         if let Some(p) = self.pool.take() {
-            p.stop_all();
+            p.stop();
         }
     }
 }
@@ -1139,7 +1074,7 @@ impl ClockSearch {
     ) -> ClockSearch {
         let sh = Arc::new(Shared::new(nn, Arc::new(Table::new(table_bits)), stop));
         ClockSearch {
-            pool: (threads > 1).then(|| Pool::start(threads - 1, &sh)),
+            pool: Pool::start(threads, &sh),
             sh,
             threads: threads.max(1),
             history: [[0; 64]; 2],
@@ -1166,10 +1101,10 @@ impl ClockSearch {
             return;
         }
         if let Some(p) = self.pool.take() {
-            p.stop_all();
+            p.stop();
         }
         self.threads = threads;
-        self.pool = (threads > 1).then(|| Pool::start(threads - 1, &self.sh));
+        self.pool = Pool::start(threads, &self.sh);
     }
 
     pub fn table_move(&self, b: &Board) -> Option<Position> {

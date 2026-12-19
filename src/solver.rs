@@ -8,12 +8,16 @@ use crate::bitboard;
 use crate::board::Board;
 use crate::clock::Probe;
 use crate::color::Color;
+use crate::fan::{AbortChain, Fan, Kids, Pool};
 use crate::order::OrderEval;
 use crate::pattern_index::{PatternIndexer, PatternIndices};
 use crate::position::Position;
 use crate::prefetch::l1 as prefetch;
 use crate::stop::StopHandle;
 use crate::zobrist;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::Arc;
 
 const PVS_LIMIT: u8 = 13;
 const MOVE_ORDERING_LIMIT: u8 = 7;
@@ -117,8 +121,7 @@ const ABORTED: i32 = i32::MIN + 1;
 const CORNER_MASK: u64 = 0x8100_0000_0000_0081;
 
 knob!(fn chaos_every() -> u64 = "SOLVER_CHAOS" or 0);
-static ABORT_FIRED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static TASK_ABORTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CHAOS_KIDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[inline]
 pub fn final_score(board: &Board) -> i32 {
@@ -202,57 +205,21 @@ fn stability_sweep_low(player: u64, opponent: u64, need: i32, alpha: i32) -> Opt
     (bound <= alpha).then_some(bound)
 }
 
-struct AbortFlag<'p> {
-    flag: std::sync::atomic::AtomicBool,
-    parent: Option<&'p AbortFlag<'p>>,
-}
-
-impl<'p> AbortFlag<'p> {
-    const fn root() -> AbortFlag<'static> {
-        AbortFlag {
-            flag: std::sync::atomic::AtomicBool::new(false),
-            parent: None,
-        }
-    }
-
-    fn child(parent: &'p AbortFlag<'p>) -> AbortFlag<'p> {
-        AbortFlag {
-            flag: std::sync::atomic::AtomicBool::new(false),
-            parent: Some(parent),
-        }
-    }
-
-    fn abort(&self) {
-        self.flag.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn aborted(&self) -> bool {
-        let mut cur = Some(self);
-        while let Some(f) = cur {
-            if f.flag.load(std::sync::atomic::Ordering::Relaxed) {
-                return true;
-            }
-            cur = f.parent;
-        }
-        false
-    }
-
-    fn descends_from(&self, ancestor: &AbortFlag) -> bool {
-        let want = ancestor as *const AbortFlag as *const ();
-        let mut cur = Some(self);
-        while let Some(f) = cur {
-            if std::ptr::eq(f as *const AbortFlag as *const (), want) {
-                return true;
-            }
-            cur = f.parent;
-        }
-        false
-    }
-}
-
-struct ThreadBudget {
-    pool: EndPool,
+/// What the threads of a solver share.
+struct SolverShared {
+    tt: HashTable,
     scratch: std::sync::Mutex<Vec<Scratch>>,
+}
+
+impl SolverShared {
+    fn take_scratch(&self) -> Scratch {
+        let popped = self.scratch.lock().unwrap().pop();
+        popped.unwrap_or_else(Scratch::new)
+    }
+
+    fn give_scratch(&self, s: Scratch) {
+        self.scratch.lock().unwrap().push(s);
+    }
 }
 
 /// A worker's private caches: positions below `SELECTIVE_MIN_EMPTIES` are exact on every rung, so they outlive roots.
@@ -265,7 +232,7 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Scratch {
-        let cache = |bits: u32| zeroed_vec::<L4Entry>(1usize << bits);
+        let cache = |bits: u32| vec![L4_EMPTY; 1 << bits];
         Scratch {
             l4: cache(L4_BITS),
             l56: cache(L56_BITS),
@@ -281,298 +248,84 @@ impl Scratch {
     }
 }
 
-impl ThreadBudget {
-    fn new(extra_threads: usize) -> ThreadBudget {
-        ThreadBudget {
-            pool: EndPool::new(extra_threads),
-            scratch: std::sync::Mutex::new(Vec::new()),
-        }
-    }
-
-    fn take_scratch(&self) -> Scratch {
-        let popped = self.scratch.lock().unwrap().pop();
-        popped.unwrap_or_else(Scratch::new)
-    }
-
-    fn give_scratch(&self, s: Scratch) {
-        self.scratch.lock().unwrap().push(s);
-    }
-}
-
-struct SplitPoint {
+/// A node's siblings after the first, each searched against the best value found so far.
+struct SolverFan {
+    kids: Kids,
+    shared: Arc<SolverShared>,
     board: Board,
-    moves: *const ScoredMove,
-    n_moves: usize,
+    moves: Vec<ScoredMove>,
+    lower: AtomicI32,
     upper: i32,
     selective: Option<Selectivity>,
     nnue: Option<Probe>,
-    tt: *const HashTable,
-    ev: *const OrderEval,
-    group: *const AbortFlag<'static>,
-    stop: *const StopHandle,
-    budget: *const ThreadBudget,
-    cursor: std::sync::atomic::AtomicUsize,
-    shared_lower: std::sync::atomic::AtomicI32,
-    active: std::sync::atomic::AtomicUsize,
-    merge: std::sync::Mutex<SplitMerge>,
-    nodes: std::sync::atomic::AtomicU64,
-    waiter: std::thread::Thread,
+    ev: Option<OrderEval>,
+    stop: Option<StopHandle>,
 }
 
-unsafe impl Send for SplitPoint {}
-unsafe impl Sync for SplitPoint {}
+/// A kid's bits when its search was stopped; a searched one's are twice its value, plus one if it raised the bound.
+const KID_ABORTED: i32 = i32::MIN;
 
-#[derive(Clone, Copy)]
-struct SplitMerge {
-    max: i32,
-    best_val: i32,
-    best: Option<Position>,
-    aborted: bool,
-}
+impl SolverFan {
+    /// Kid `k`'s value and whether it raised the bound it was searched against.
+    fn result(&self, k: usize) -> Option<(i32, bool)> {
+        let bits = self.kids.result(k)? as i32;
+        (bits != KID_ABORTED).then_some((bits >> 1, bits & 1 != 0))
+    }
 
-fn split_merge(sp: &SplitPoint, val: i32, cur: i32, pos: Position) {
-    let mut m = sp.merge.lock().unwrap();
-    if val == ABORTED {
-        m.aborted = true;
-        TASK_ABORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        return;
-    }
-    if val > m.max {
-        m.max = val;
-    }
-    if val > cur && val > m.best_val {
-        m.best_val = val;
-        m.best = Some(pos);
-    }
-}
-
-unsafe fn help_split(sp: &SplitPoint) -> bool {
-    use std::sync::atomic::Ordering;
-    let (tt, group, budget, ev) = unsafe { (&*sp.tt, &*sp.group, &*sp.budget, sp.ev.as_ref()) };
-    let moves = unsafe { std::slice::from_raw_parts(sp.moves, sp.n_moves) };
-    let mut scratch: Option<Scratch> = None;
-    let mut nodes = 0u64;
-    loop {
-        if group.aborted() {
-            break;
-        }
-        let cur = sp.shared_lower.load(Ordering::Relaxed);
-        if cur >= sp.upper {
-            break;
-        }
-        let idx = sp.cursor.fetch_add(1, Ordering::Relaxed);
-        if idx >= sp.n_moves {
-            break;
-        }
-        let m = moves[idx];
-        let sc = scratch.take().unwrap_or_else(|| budget.take_scratch());
-        let mut w = Worker::with_tables(tt, budget, group, sc);
-        w.selective = sp.selective;
-        w.nnue = sp.nnue.clone();
-        w.stop = unsafe { sp.stop.as_ref() };
-        let mut child = m.child(&sp.board);
-        if let Some(e) = ev.filter(|_| child.empty_count() >= PVS_LIMIT) {
-            w.order_ix = e.indexer().init(child.black, child.white);
-        }
-        let ch = child_hash_of(&child);
-        let mut val = -w.pvs(&mut child, ch, -cur - 1, -cur, false, true, ev);
-        if val == -ABORTED {
-            val = ABORTED;
-        } else if cur < val && val < sp.upper {
-            let re = -w.pvs(&mut child, ch, -sp.upper, -val, false, false, ev);
-            val = if re == -ABORTED { ABORTED } else { re };
-        }
-        if val != ABORTED && val > cur {
-            sp.shared_lower.fetch_max(val, Ordering::Relaxed);
-            if val >= sp.upper {
-                ABORT_FIRED.fetch_add(1, Ordering::Relaxed);
-                group.abort();
+    fn search_kid(&self, w: &mut Worker, k: usize) {
+        let m = self.moves[k];
+        let search = |stop: AbortChain| {
+            let outer = w.abort.replace(stop);
+            let before = w.nodes;
+            let cur = self.lower.load(Relaxed);
+            let mut child = m.child(&self.board);
+            let ch = child_hash_of(&child);
+            let (ev, mover) = (self.ev.as_ref(), self.board.player());
+            let mut val = -w.pvs_ordered(&mut child, ch, -cur - 1, -cur, true, ev, m, mover);
+            if cur < val && val < self.upper {
+                val = -w.pvs_ordered(&mut child, ch, -self.upper, -val, false, ev, m, mover);
             }
-        }
-        if chaos_every() > 0
-            && TASK_ABORTED
-                .fetch_add(0, Ordering::Relaxed)
-                .is_multiple_of(7)
-        {
-            let n = ABORT_FIRED.fetch_add(1, Ordering::Relaxed);
-            if n.is_multiple_of(chaos_every()) {
-                group.abort();
+            w.abort = outer;
+            // Counted before the value is written: the owner does not wait for more than that.
+            self.kids.nodes.fetch_add(w.nodes - before, Relaxed);
+            w.nodes = before;
+            if val == -ABORTED {
+                return KID_ABORTED as u32;
             }
-        }
-        nodes += w.nodes;
-        scratch = Some(w.into_scratch());
-        split_merge(sp, val, cur, m.pos);
-    }
-    if let Some(sc) = scratch {
-        budget.give_scratch(sc);
-        sp.nodes.fetch_add(nodes, Ordering::Relaxed);
-        return true;
-    }
-    false
-}
-
-/// Each thread holds one slot per split it nests; 32 slots refused 60% of the splits on 32 threads.
-const SPLIT_SLOTS: usize = 256;
-/// How long a waiting owner sleeps between looks for a split under its own; 50 and 500 us measured the same.
-const OWNER_POLL: std::time::Duration = std::time::Duration::from_micros(200);
-
-#[inline(never)]
-fn owner_pause() {
-    // Windows rounds so short a park up to 16 ms; looking on instead solved FFO40-59 2% faster on 16 threads.
-    if cfg!(windows) {
-        std::thread::yield_now();
-    } else {
-        std::thread::park_timeout(OWNER_POLL);
+            self.lower.fetch_max(val, Relaxed);
+            (val << 1 | i32::from(val > cur)) as u32
+        };
+        let cuts = |bits: u32| {
+            let chaos = chaos_every() > 0
+                && CHAOS_KIDS
+                    .fetch_add(1, Relaxed)
+                    .is_multiple_of(chaos_every());
+            let bits = bits as i32;
+            bits != KID_ABORTED && bits >> 1 >= self.upper || chaos
+        };
+        self.kids.run(k, search, cuts);
     }
 }
 
-struct EndPool {
-    /// Guards the sleep: workers wait under it, and whoever publishes a split takes it before waking them.
-    /// Counts the splits published, so a worker that looked before the latest one does not sleep through it.
-    sleep: std::sync::Mutex<u64>,
-    cv: std::sync::Condvar,
-    split_ptr: [std::sync::atomic::AtomicPtr<SplitPoint>; SPLIT_SLOTS],
-    split_guard: [std::sync::atomic::AtomicUsize; SPLIT_SLOTS],
-    workers: usize,
-    /// Workers asleep.
-    idle: std::sync::atomic::AtomicUsize,
-    stop: std::sync::atomic::AtomicBool,
-}
+impl Fan for SolverFan {
+    type Shared = SolverShared;
+    /// Solves open few fans: 1000 looks took 8 threads 3% longer on FFO 40-51.
+    const IDLE_LOOKS: u32 = 0;
 
-impl EndPool {
-    fn new(workers: usize) -> EndPool {
-        EndPool {
-            sleep: std::sync::Mutex::new(0),
-            cv: std::sync::Condvar::new(),
-            split_ptr: [const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) };
-                SPLIT_SLOTS],
-            split_guard: [const { std::sync::atomic::AtomicUsize::new(0) }; SPLIT_SLOTS],
-            workers,
-            idle: std::sync::atomic::AtomicUsize::new(0),
-            stop: std::sync::atomic::AtomicBool::new(false),
+    fn kids(&self) -> &Kids {
+        &self.kids
+    }
+
+    fn help(&self, pool: &Arc<Pool<Self>>) {
+        let mut w = Worker::new(&self.shared, Some(pool), self.shared.take_scratch());
+        w.selective = self.selective;
+        w.nnue = self.nnue.clone();
+        w.stop = self.stop.as_ref();
+        if let Some(e) = &self.ev {
+            w.order_ix = e.indexer().init(self.board.black, self.board.white);
         }
-    }
-
-    fn idle(&self) -> usize {
-        self.idle.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn may_split(&self, empties: u8) -> bool {
-        empties >= PARALLEL_MIN_EMPTIES || (empties >= PARALLEL_MIN_EMPTIES_IDLE && self.idle() > 0)
-    }
-
-    fn register_split(&self, sp: &SplitPoint) -> Option<usize> {
-        use std::sync::atomic::Ordering;
-        let p = sp as *const SplitPoint as *mut SplitPoint;
-        for i in 0..SPLIT_SLOTS {
-            if self.split_ptr[i]
-                .compare_exchange(std::ptr::null_mut(), p, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-            {
-                *self.sleep.lock().unwrap() += 1;
-                self.cv.notify_all();
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    /// Takes the split away, then waits for its guards, which are raised before the split is read: sequentially
-    /// consistent on both sides, or each could miss the other.
-    fn unregister_split(&self, i: usize, sp: &SplitPoint) {
-        use std::sync::atomic::Ordering;
-        let p = sp as *const SplitPoint as *mut SplitPoint;
-        let _ = self.split_ptr[i].compare_exchange(
-            p,
-            std::ptr::null_mut(),
-            Ordering::SeqCst,
-            Ordering::Relaxed,
-        );
-        while self.split_guard[i].load(Ordering::SeqCst) != 0 {
-            std::hint::spin_loop();
-        }
-    }
-
-    fn try_help_splits(&self) -> bool {
-        use std::sync::atomic::Ordering;
-        let mut order = [(0u8, 0u8); SPLIT_SLOTS];
-        let mut n = 0;
-        for (i, ptr) in self.split_ptr.iter().enumerate() {
-            if ptr.load(Ordering::Relaxed).is_null() {
-                continue;
-            }
-            self.split_guard[i].fetch_add(1, Ordering::SeqCst);
-            let p = ptr.load(Ordering::SeqCst);
-            if !p.is_null() {
-                order[n] = (64 - unsafe { (*p).board.empty_count() }, i as u8);
-                n += 1;
-            }
-            self.split_guard[i].fetch_sub(1, Ordering::Release);
-        }
-        order[..n].sort_unstable();
-        order[..n]
-            .iter()
-            .any(|&(_, slot)| self.help_slot(slot as usize, |_| true))
-    }
-
-    fn help_slot(&self, i: usize, wanted: impl Fn(&SplitPoint) -> bool) -> bool {
-        use std::sync::atomic::Ordering;
-        // Most slots are empty: a plain look keeps every scan off the guards' shared lines.
-        if self.split_ptr[i].load(Ordering::Relaxed).is_null() {
-            return false;
-        }
-        self.split_guard[i].fetch_add(1, Ordering::SeqCst);
-        let p = self.split_ptr[i].load(Ordering::SeqCst);
-        if p.is_null() || !wanted(unsafe { &*p }) {
-            self.split_guard[i].fetch_sub(1, Ordering::Release);
-            return false;
-        }
-        let sp = unsafe { &*p };
-        sp.active.fetch_add(1, Ordering::AcqRel);
-        self.split_guard[i].fetch_sub(1, Ordering::Release);
-        let ran = unsafe { help_split(sp) };
-        // The owner frees the split the moment `active` reads zero, so take the handle first.
-        let waiter = sp.waiter.clone();
-        if sp.active.fetch_sub(1, Ordering::AcqRel) == 1 {
-            waiter.unpark();
-        }
-        ran
-    }
-
-    /// Only splits under `ancestor`: anything else could outlast the result its owner is waiting for.
-    fn help_under(&self, ancestor: &AbortFlag) -> bool {
-        (0..SPLIT_SLOTS)
-            .any(|i| self.help_slot(i, |sp| unsafe { &*sp.group }.descends_from(ancestor)))
-    }
-
-    fn worker_loop(&self) {
-        use std::sync::atomic::Ordering;
-        let mut q = self.sleep.lock().unwrap();
-        loop {
-            if self.stop.load(Ordering::Relaxed) {
-                return;
-            }
-            let published = *q;
-            drop(q);
-            let helped = self.try_help_splits();
-            q = self.sleep.lock().unwrap();
-            if helped || *q != published {
-                continue;
-            }
-            if self.stop.load(Ordering::Relaxed) {
-                return;
-            }
-            self.idle.fetch_add(1, Ordering::Relaxed);
-            q = self.cv.wait(q).unwrap();
-            self.idle.fetch_sub(1, Ordering::Relaxed);
-        }
-    }
-
-    fn shutdown(&self) {
-        let _q = self.sleep.lock().unwrap();
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        drop(_q);
-        self.cv.notify_all();
+        self.kids.search_free(|k| self.search_kid(&mut w, k));
+        self.shared.give_scratch(w.into_scratch());
     }
 }
 
@@ -859,7 +612,7 @@ struct HashTable {
     slots: crate::zeroed::ZeroedTable<HashSlot>,
     /// A solve has run since the last wipe; a table never written is all zero already, and
     /// wiping it would make the OS map every page of it.
-    written: bool,
+    written: AtomicBool,
 }
 
 impl HashTable {
@@ -869,7 +622,7 @@ impl HashTable {
             mask: ((slots.len() >> 1) - 1) as u64,
             date: std::sync::atomic::AtomicU8::new(1),
             slots,
-            written: false,
+            written: AtomicBool::new(false),
         }
     }
 
@@ -895,24 +648,23 @@ impl HashTable {
         prefetch(self.pair(hash).0);
     }
 
-    fn wipe(&mut self, threads: usize) {
-        if !std::mem::take(&mut self.written) {
+    fn wipe(&self, threads: usize) {
+        if !self.written.swap(false, Relaxed) {
             return;
         }
-        let clear = |slots: &mut [HashSlot]| {
-            for w in slots.iter_mut().flat_map(|s| s.0.iter_mut()) {
-                *w.get_mut() = 0;
+        let clear = |slots: &[HashSlot]| {
+            for w in slots.iter().flat_map(|s| &s.0) {
+                w.store(0, Relaxed);
             }
         };
-        if threads <= 1 {
-            clear(&mut self.slots);
-            return;
-        }
         let chunk = self.slots.len().div_ceil(threads);
         std::thread::scope(|scope| {
-            for slots in self.slots.chunks_mut(chunk) {
+            let mut chunks = self.slots.chunks(chunk);
+            let own = chunks.next();
+            for slots in chunks {
                 scope.spawn(move || clear(slots));
             }
+            own.map(clear);
         });
     }
 
@@ -988,7 +740,7 @@ impl HashTable {
     }
 
     /// Older entries turn into seeds by date; only a date near wrapping (a solve takes a few) forces a wipe.
-    fn clear(&mut self, threads: usize) {
+    fn clear(&self, threads: usize) {
         if self.date() >= u8::MAX - 16 {
             self.wipe(threads);
             self.date.store(1, std::sync::atomic::Ordering::Relaxed);
@@ -1085,25 +837,15 @@ fn cache_store(
     }
 }
 
-/// `T` must be valid as all zeros.
-fn zeroed_vec<T>(len: usize) -> Vec<T> {
-    let layout = std::alloc::Layout::array::<T>(len).expect("table size overflow");
-    unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut T;
-        assert!(!p.is_null(), "table allocation failed");
-        Vec::from_raw_parts(p, len, len)
-    }
-}
-
 pub struct Solver {
-    hash_table: HashTable,
+    shared: Arc<SolverShared>,
     threads: usize,
     nnue: Option<Probe>,
     scratch: Option<Scratch>,
     /// Set between games.
     wipe: bool,
-    budget: Option<std::sync::Arc<ThreadBudget>>,
-    budget_handles: Vec<std::thread::JoinHandle<()>>,
+    /// The threads beyond the first, once a solve has wanted them.
+    pool: Option<Arc<Pool<SolverFan>>>,
     stop: Option<StopHandle>,
     /// The warm-up rung a cut solve finished, which beats the midgame backup as its move.
     pub warm_rung: Option<(i32, Option<Position>)>,
@@ -1118,8 +860,9 @@ struct Worker<'a> {
     nw: Vec<L4Entry>,
     order_ix: PatternIndices,
     tt: &'a HashTable,
-    abort: &'a AbortFlag<'a>,
-    budget: &'a ThreadBudget,
+    /// The kid this worker searches for a fan, when it does.
+    abort: Option<AbortChain>,
+    pool: Option<&'a Arc<Pool<SolverFan>>>,
     stop: Option<&'a StopHandle>,
     best: Option<Position>,
     warm_score: Option<i32>,
@@ -1137,14 +880,13 @@ impl<'a> Worker<'a> {
         }
     }
 
-    fn with_tables(
-        tt: &'a HashTable,
-        budget: &'a ThreadBudget,
-        abort: &'a AbortFlag<'a>,
+    fn new(
+        shared: &'a SolverShared,
+        pool: Option<&'a Arc<Pool<SolverFan>>>,
         sc: Scratch,
     ) -> Worker<'a> {
         Worker {
-            tt,
+            tt: &shared.tt,
             stop: None,
             nodes: 0,
             best: None,
@@ -1156,8 +898,8 @@ impl<'a> Worker<'a> {
             l78: sc.l78,
             nw: sc.nw,
             l4: sc.l4,
-            budget,
-            abort,
+            pool,
+            abort: None,
         }
     }
 
@@ -1189,29 +931,36 @@ impl<'a> Worker<'a> {
 
     #[inline]
     fn should_abort(&mut self) -> bool {
-        if self.abort.aborted() {
-            return true;
-        }
-        self.stop.is_some_and(|s| s.is_stopped())
+        self.abort.as_ref().is_some_and(|a| a.stopped())
+            || self.stop.is_some_and(|s| s.is_stopped())
+    }
+
+    fn may_split(&self, empties: u8) -> bool {
+        self.pool.is_some_and(|p| {
+            empties >= PARALLEL_MIN_EMPTIES
+                || (empties >= PARALLEL_MIN_EMPTIES_IDLE && p.idle() > 0)
+        })
     }
 }
 
 impl Drop for Solver {
     fn drop(&mut self) {
-        self.drop_budget();
+        self.stop_pool();
     }
 }
 
 impl Solver {
     pub fn new(bit_size: u32) -> Solver {
         Solver {
-            hash_table: HashTable::new(bit_size),
+            shared: Arc::new(SolverShared {
+                tt: HashTable::new(bit_size),
+                scratch: std::sync::Mutex::new(Vec::new()),
+            }),
             threads: 1,
             nnue: None,
             scratch: None,
             wipe: true,
-            budget: None,
-            budget_handles: Vec::new(),
+            pool: None,
             stop: None,
             warm_rung: None,
             only_rung: None,
@@ -1220,29 +969,12 @@ impl Solver {
 
     pub fn table_move(&self, board: &Board) -> Option<Position> {
         let hash = zobrist::board_hash(board.player_bb(), board.opponent_bb());
-        self.hash_table.get(board, hash)?.best()
+        self.shared.tt.get(board, hash)?.best()
     }
 
-    fn ensure_budget(&mut self, extra: usize) -> std::sync::Arc<ThreadBudget> {
-        if self.budget.as_ref().is_none_or(|b| b.pool.workers != extra) {
-            self.drop_budget();
-            let b = std::sync::Arc::new(ThreadBudget::new(extra));
-            for _ in 0..extra {
-                let bc = std::sync::Arc::clone(&b);
-                self.budget_handles
-                    .push(std::thread::spawn(move || bc.pool.worker_loop()));
-            }
-            self.budget = Some(b);
-        }
-        std::sync::Arc::clone(self.budget.as_ref().unwrap())
-    }
-
-    fn drop_budget(&mut self) {
-        if let Some(b) = self.budget.take() {
-            b.pool.shutdown();
-            for h in self.budget_handles.drain(..) {
-                let _ = h.join();
-            }
+    fn stop_pool(&mut self) {
+        if let Some(p) = self.pool.take() {
+            p.stop();
         }
     }
 
@@ -1260,7 +992,11 @@ impl Solver {
     }
 
     pub fn set_threads(&mut self, threads: usize) {
-        self.threads = threads.max(1);
+        let threads = threads.max(1);
+        if threads != self.threads {
+            self.stop_pool();
+            self.threads = threads;
+        }
     }
 
     pub fn solve(&mut self, board: &Board) -> EndSolverResult {
@@ -1299,24 +1035,23 @@ impl Solver {
             };
         }
 
-        let budget_arc = self.ensure_budget(self.threads - 1);
-        let mut root = self.scratch.take().unwrap_or_else(Scratch::new);
-        if std::mem::take(&mut self.wipe) {
-            self.hash_table.wipe(self.threads);
-            root.wipe();
-            budget_arc.scratch.lock().unwrap().clear();
-        } else {
-            self.hash_table.clear(self.threads);
+        if self.pool.is_none() {
+            self.pool = Pool::start(self.threads, &self.shared);
         }
-        self.hash_table.written = true;
+        let mut root = self.scratch.take().unwrap_or_else(Scratch::new);
+        let tt = &self.shared.tt;
+        if std::mem::take(&mut self.wipe) {
+            tt.wipe(self.threads);
+            root.wipe();
+            self.shared.scratch.lock().unwrap().clear();
+        } else {
+            tt.clear(self.threads);
+        }
+        tt.written.store(true, Relaxed);
 
-        let budget: &ThreadBudget = &budget_arc;
-        let tt = &self.hash_table;
-        let stop_ref = self.stop.as_ref();
-        let root_abort = AbortFlag::root();
         let (value, nodes, best, root_back, warm) = 'run: {
-            let mut w = Worker::with_tables(tt, budget, &root_abort, root);
-            w.stop = stop_ref;
+            let mut w = Worker::new(&self.shared, self.pool.as_ref(), root);
+            w.stop = self.stop.as_ref();
             w.nnue = self.nnue.clone();
             let mut b = *board;
             if let (Some(t), Some(e)) = (self.only_rung, ev) {
@@ -1655,97 +1390,42 @@ impl Worker<'_> {
         upper: i32,
         ev: Option<&OrderEval>,
     ) -> Option<(i32, Option<Position>)> {
-        use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
-
-        let pool = &self.budget.pool;
-        if pool.workers == 0 {
-            return None;
-        }
-        let group = AbortFlag::child(self.abort);
-        let sp = SplitPoint {
+        let pool = self.pool?;
+        let fan = Arc::new(SolverFan {
+            kids: Kids::new(
+                siblings.len(),
+                u32::from(parent.empty_count()),
+                AbortChain::child(self.abort.clone()),
+            ),
+            shared: pool.shared.clone(),
             board: *parent,
-            moves: siblings.as_ptr(),
-            n_moves: siblings.len(),
+            moves: siblings.to_vec(),
+            lower: AtomicI32::new(lower),
             upper,
             selective: self.selective,
             nnue: self.nnue.clone(),
-            tt: self.tt,
-            ev: ev.map_or(std::ptr::null(), |e| e),
-            group: (&group as *const AbortFlag<'_>).cast(),
-            stop: self.stop.map_or(std::ptr::null(), |s| s),
-            budget: self.budget,
-            cursor: AtomicUsize::new(0),
-            shared_lower: AtomicI32::new(lower),
-            active: AtomicUsize::new(0),
-            merge: std::sync::Mutex::new(SplitMerge {
-                max: i32::MIN,
-                best_val: i32::MIN,
-                best: None,
-                aborted: false,
-            }),
-            nodes: AtomicU64::new(0),
-            waiter: std::thread::current(),
-        };
-        let slot = pool.register_split(&sp);
-        // A helper's cut must stop the owner's own child too, or the owner finishes a refuted subtree.
-        let outer = self.abort;
-        self.abort = unsafe { std::mem::transmute::<&AbortFlag<'_>, &AbortFlag<'_>>(&group) };
+            ev: ev.cloned(),
+            stop: self.stop.cloned(),
+        });
+        pool.search(&fan, |k| fan.search_kid(self, k));
+        self.nodes += fan.kids.nodes.load(Relaxed);
 
-        let mut unwound = false;
-        let mut cut_short = false;
-        loop {
-            if group.aborted() {
-                cut_short = true;
-                break;
-            }
-            let cur = sp.shared_lower.load(Ordering::Relaxed);
-            if cur >= upper {
-                break;
-            }
-            let idx = sp.cursor.fetch_add(1, Ordering::Relaxed);
-            if idx >= sp.n_moves {
-                break;
-            }
-            let m = siblings[idx];
-            let mut child = m.child(parent);
-            let ch = child_hash_of(&child);
-            let mover = parent.player();
-            let mut val = -self.pvs_ordered(&mut child, ch, -cur - 1, -cur, true, ev, m, mover);
-            if cur < val && val < upper {
-                val = -self.pvs_ordered(&mut child, ch, -upper, -val, false, ev, m, mover);
-            }
-            if val == -ABORTED {
-                unwound = outer.aborted() || self.stop.is_some_and(|s| s.is_stopped());
-                cut_short = true;
-                break;
-            }
-            if val > cur {
-                sp.shared_lower.fetch_max(val, Ordering::Relaxed);
-            }
-            split_merge(&sp, val, cur, m.pos);
-            if val >= upper {
-                ABORT_FIRED.fetch_add(1, Ordering::Relaxed);
-                group.abort();
-                break;
+        let (mut max, mut best, mut whole) = (i32::MIN, None, true);
+        for (k, m) in siblings.iter().enumerate() {
+            match fan.result(k) {
+                // A value that only equals the bound it was searched against may be lower in truth.
+                Some((v, raised)) if v > max || (v == max && raised && best.is_none()) => {
+                    max = v;
+                    best = raised.then_some(m.pos);
+                }
+                Some(_) => {}
+                None => whole = false,
             }
         }
-        self.abort = outer;
-        sp.cursor.store(sp.n_moves, Ordering::Release);
-        if let Some(i) = slot {
-            pool.unregister_split(i, &sp);
+        if !whole && max < upper {
+            max = ABORTED;
         }
-        while sp.active.load(Ordering::Acquire) != 0 {
-            if !pool.help_under(&group) {
-                owner_pause();
-            }
-        }
-
-        self.nodes += sp.nodes.load(Ordering::Relaxed);
-        let mg = *sp.merge.lock().unwrap();
-        if unwound || ((mg.aborted || cut_short) && mg.max < upper) {
-            return Some((ABORTED, mg.best));
-        }
-        Some((mg.max, mg.best))
+        Some((max, best))
     }
 
     /// Enhanced transposition cutoff: a child the table already proves good enough.
@@ -1853,10 +1533,10 @@ impl Worker<'_> {
 
         if !cut_node
             && upper - lower == 1
-            && self.budget.pool.may_split(board.empty_count())
+            && self.may_split(board.empty_count())
             && board.empty_count() <= SPEC_SPLIT_MAX_EMPTIES
             && moves.len() > 2
-            && self.budget.pool.workers > 0
+            && self.pool.is_some()
         {
             let by_mobility = self.expects_all(board, tt_best.is_some(), lower, ev);
             self.score_moves(
@@ -1919,10 +1599,9 @@ impl Worker<'_> {
         }
 
         // A cut node whose first move failed is usually cut by the next one: search that alone first.
-        let pool = &self.budget.pool;
-        let mut alone =
-            usize::from(cut_node && pool.workers > 0 && pool.idle() < IDLE_FOR_NO_LONE_MOVE);
-        let mut may_split = pool.may_split(board.empty_count());
+        let busy = |p: &Arc<Pool<SolverFan>>| p.idle() < IDLE_FOR_NO_LONE_MOVE;
+        let mut alone = usize::from(cut_node && self.pool.is_some_and(busy));
+        let mut may_split = self.may_split(board.empty_count());
 
         while next < moves.len() {
             if lower >= upper {

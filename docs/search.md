@@ -277,10 +277,11 @@ started.
 
 ### Parallel solve
 
-Helper threads (threads − 1) live as long as the solver. A node splits
-its siblings (`split_siblings`) into a split point any idle thread can
-join; threads take siblings by an atomic cursor, search each with a null
-window at the shared lower bound and re-search on an improvement.
+The siblings are shared out as the game search shares them (`fan.rs`):
+helper threads (threads − 1) that live as long as the solver take the
+siblings of an open node one by one. Here each is searched with a null
+window at the best value found so far, shared by the node's threads, and
+searched again on an improvement (`split_siblings`).
 
 - **Where**: at the root after its first move; at PVS nodes from 16
   empties after the first move (YBWC); and at expected All nodes of the
@@ -289,11 +290,11 @@ window at the shared lower bound and re-search on an improvement.
 - **A cut node searches its second move alone** before splitting
   the rest: a cut node whose first move failed is usually cut by the next.
   With three or more workers asleep it splits at once
-- **A helper's cut stops the owner's own child too**, through the split's
-  abort flag, or the owner finishes a refuted subtree
-- **A waiting owner helps only splits under its own**; anything else
-  could outlast the result it is waiting for. Idle helpers join the split
-  nearest the root
+- **A helper's cut stops the owner's own child too**, or the owner
+  finishes a refuted subtree
+- **A waiting owner helps only under its own node**; anything else
+  could outlast the result it is waiting for. Idle helpers join the open
+  node nearest the root
 - Each thread has its own `l4` / `l56` / `l78` / `nw` caches; the main table is
   shared without locks
 
