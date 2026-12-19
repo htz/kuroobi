@@ -81,7 +81,7 @@ const PASS: &[(&str, &str, &[&str], &str)] = &[
     ("ggs__open_requests", "ggs_set_open_requests", &["on:b"], "Whether requests addressed to anyone reach us (listed as open offers in ggs__state)."),
     ("ggs__set_formula", "ggs_set_formula", &["kind:s", "expr:s"], "The conditions for automatically accepting (kind aform) or declining (kind dform) requests."),
     ("ggs__matches", "ggs_list_matches", &[], "Ask for the matches in progress on the server (they appear in ggs__state)."),
-    ("ggs__match", "ggs_match_cmd", &["id:s", "verb:s", "arg:s"], "A command on one of our matches, e.g. verb resign / adjourn / abort."),
+    ("ggs__match", "ggs_match_cmd", &["id:s", "verb:s", "arg:s"], "A command on one of our matches: verb resign, break (ask to adjourn), abort, undo or tell; arg is what follows it, else empty."),
     ("ggs__watch", "ggs_watch", &["id:s", "on:b"], "Start or stop watching a match (id e.g. .37)."),
     ("ggs__look", "ggs_look", &["id:s"], "Fetch a match's position once."),
     ("ggs__close", "ggs_close_match", &["id:s"], "Close a finished match."),
