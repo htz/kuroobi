@@ -112,12 +112,13 @@ export function App() {
   const [graphOpen, setGraphOpen] = useState(false);
 
   const setHasBook = g.setHasBook;
-  useEffect(() => {
-    const off = onApp('resources-changed', () => {
-      void api.hasBook().then(setHasBook).catch(() => { /* engine not started yet */ });
-    });
-    return () => { void off.then((f) => f()); };
+  const checkBook = useCallback(() => {
+    void api.hasBook().then(setHasBook).catch(() => { /* engine not started yet */ });
   }, [setHasBook]);
+  useEffect(() => {
+    const off = onApp('resources-changed', checkBook);
+    return () => { void off.then((f) => f()); };
+  }, [checkBook]);
 
   useEngineSettings(g, prefs.learnGgs, prefs.bookTolLocal);
   useEngineTurn(g);
@@ -180,10 +181,11 @@ export function App() {
 
   // Settings shows how much of the book was learned, so it reads the book too.
   const book = useBookBrowse(isBook || nav === 'settings');
-  // An import that just ended changed the book: what is on screen is read again.
+  // Learning that just ended changed the book: what is on screen is read again.
   const learning = !!cpu?.learn;
   const wasLearning = useRef(learning);
-  const reloadBook = book.reload;
+  const readBook = book.reload;
+  const reloadBook = useCallback(() => { readBook(); checkBook(); }, [readBook, checkBook]);
   useEffect(() => {
     if (wasLearning.current && !learning) reloadBook();
     wasLearning.current = learning;
@@ -718,6 +720,7 @@ export function App() {
                   try {
                     await api.learnUndo(e.at, e.kifu);
                     learnLogReload();
+                    reloadBook();
                   } catch (err) { g.say(tErr(err)); }
                 })()}
                 onOpen={(e, ply) => void openInStudy(e.start ? e.start + '\n' + e.kifu : e.kifu, ply)} />

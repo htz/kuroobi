@@ -597,8 +597,16 @@ fn system_lang() -> String {
 }
 
 #[tauri::command(async)]
-fn has_book() -> bool {
-    resources().book_path().exists()
+fn has_book(app: State<App>) -> bool {
+    // A search holds the engine for as long as it runs: the files answer then, as before the engine is loaded.
+    if let Ok(mut guard) = app.engine.try_lock() {
+        if let Some(e) = guard.as_mut() {
+            e.refresh_learned();
+            return e.has_book();
+        }
+    }
+    let book = resources().book_path();
+    book.exists() || kuroobi::learn::learned_path(&book).exists()
 }
 
 #[tauri::command(async)]
@@ -1529,6 +1537,7 @@ async fn book_node(app: State<'_, App>, kifu: String) -> Result<BookNodeView, St
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = eng.lock().unwrap();
         let e = guard.as_mut().ok_or("err.engine_not_ready")?;
+        e.refresh_learned();
         let (moves, learned) = e.book_node(&b).unwrap_or((Vec::new(), false));
         let entry = e.book_entry(&b);
         Ok(BookNodeView {

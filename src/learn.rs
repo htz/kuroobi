@@ -5,6 +5,11 @@ use crate::solver::final_score;
 use crate::{Board, Position};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The learned book kept beside `book`.
+pub fn learned_path(book: &std::path::Path) -> std::path::PathBuf {
+    book.with_file_name("book_learn.txt")
+}
+
 static LEARNED_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Moves on each time this process rewrites the learned book; an engine that saw another value

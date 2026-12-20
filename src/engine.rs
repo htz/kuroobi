@@ -418,7 +418,7 @@ impl Engine {
         solver.set_probe(search.probe());
         solver.set_threads(config.threads);
         solver.set_stop(Some(stop.clone()));
-        let learn_path = config.book.with_file_name("book_learn.txt");
+        let learn_path = crate::learn::learned_path(&config.book);
         let base_key = files_key(&[&config.book]);
         let book_base = shared_book(base_key.clone(), || {
             read_book(&config.book).map(std::sync::Arc::new)
