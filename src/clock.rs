@@ -1157,7 +1157,8 @@ impl ClockSearch {
 
     fn margin(&self) -> i32 {
         if self.probcut {
-            MARGINS[self.step]
+            // Past the widest margin comes the solve, which prunes nothing.
+            MARGINS.get(self.step).copied().unwrap_or(NO_PROBCUT)
         } else {
             NO_PROBCUT
         }
@@ -1478,6 +1479,16 @@ mod tests {
         let mv = c.mv.expect("no move");
         assert_eq!(b.movable() >> mv.index() & 1, 1);
         assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_fixed_depth_search_follows_a_move_that_ended_in_the_solve() {
+        let mut s = search();
+        let b = lines(1, 50)[0];
+        assert!(s.choose(&b, Duration::from_secs(60), |_| {}).solve);
+        let c = s.at_depth(&Board::new(), 4, None, &mut |_| {});
+        assert_eq!(c.depth, 4);
+        assert_eq!(s.step, MARGINS.len());
     }
 
     fn lines(n: u64, plies: u32) -> Vec<Board> {
