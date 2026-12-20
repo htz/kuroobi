@@ -1201,7 +1201,6 @@ settings:
     black: "黒が下"
     white: "白が下"
   book:
-    reset: "既定に戻す"
     title: "定石"
   file:
     book_missing: "見つかりません。実戦から育つ book_learn.txt だけを使います"
@@ -1314,11 +1313,12 @@ settings:
     check: "更新を確認"
     checking: "確認中…"
     download: "ダウンロード"
+    missing: "重みがありません"
     newest: "最新"
     progress: "{held} / {total}"
-    refused: "このビルド用の重みではありません"
+    refused: "この重みは使えません"
     release: "バージョン {version}"
-    reset: "既定に戻す"
+    reset: "ダウンロード版に戻す"
     title: "重み"
     update: "バージョン {version} に更新"
 status:

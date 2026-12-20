@@ -226,20 +226,11 @@ impl Resources {
         (!own).then(installed)?
     }
 
-    /// Goes over to the downloaded weights, keeping the book in use.
-    pub fn use_downloaded(&mut self) {
+    /// Goes over to the weights in `dir`, or with none to the downloaded ones, keeping the book in use.
+    pub fn use_weights(&mut self, dir: Option<PathBuf>) {
         let book = self.book_path();
         self.book = book.exists().then_some(book);
-        self.dir = None;
-        self.eval = None;
-        self.endgame = None;
-    }
-
-    /// Goes over to the weights in `dir`, and to its book if it has one.
-    pub fn use_folder(&mut self, dir: PathBuf) {
-        let book = self.book_path();
-        self.book = (!dir.join("book.txt").exists() && book.exists()).then_some(book);
-        self.dir = Some(dir);
+        self.dir = dir;
         self.eval = None;
         self.endgame = None;
     }
@@ -342,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn going_over_to_the_downloaded_weights_keeps_the_book() {
+    fn going_over_to_other_weights_keeps_the_book() {
         let dir = std::env::temp_dir().join(format!("kuroobi-over-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("book.txt"), "").unwrap();
@@ -351,9 +342,11 @@ mod tests {
             eval: Some(dir.join("other.zst")),
             ..Default::default()
         };
-        r.use_downloaded();
-        assert_eq!((&r.dir, &r.eval), (&None, &None));
-        assert_eq!(r.book, Some(dir.join("book.txt")));
+        for to in [None, Some(PathBuf::from("/lab"))] {
+            r.use_weights(to.clone());
+            assert_eq!((&r.dir, &r.eval), (&to, &None));
+            assert_eq!(r.book, Some(dir.join("book.txt")));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -286,7 +286,7 @@ fn fetch_and_use(root: &Path, m: &Manifest, handles: Handles) {
     });
     let saved = done.map_err(|e| key(&e)).and_then(|()| {
         let mut r = resources();
-        r.use_downloaded();
+        r.use_weights(None);
         r.save(&resources_path()).map_err(|_| "err.weights_disk")
     });
     change(|n| {
@@ -306,10 +306,7 @@ fn fetch_and_use(root: &Path, m: &Manifest, handles: Handles) {
 #[tauri::command(async)]
 pub fn weights_folder(handle: AppHandle, path: Option<String>) -> Result<(), String> {
     let mut r = resources();
-    match path {
-        Some(path) => r.use_folder(PathBuf::from(path)),
-        None => r.use_downloaded(),
-    }
+    r.use_weights(path.map(PathBuf::from));
     r.save(&resources_path())?;
     change(|n| n.error = None);
     let app = handle.state::<App>();

@@ -896,10 +896,19 @@ fn activity_status(app: State<App>) -> ActivityView {
 
 #[tauri::command(async)]
 fn resource_status() -> Vec<(String, String, bool, u64, String)> {
-    resources()
-        .detailed()
+    let r = resources();
+    r.detailed()
         .into_iter()
-        .map(|(n, p, ok, size, kind)| (n.to_string(), p.display().to_string(), ok, size, kind))
+        .map(|(n, p, ok, size, kind)| {
+            // No book ships with the app, so one that was never chosen is unset, not missing.
+            let unset = n == "book" && !ok && r.book.is_none();
+            let path = if unset {
+                String::new()
+            } else {
+                p.display().to_string()
+            };
+            (n.to_string(), path, ok, size, kind)
+        })
         .collect()
 }
 

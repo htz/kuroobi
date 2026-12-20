@@ -62,7 +62,13 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <!-- Weights: both networks at once, downloaded (a version, and an update when there is one) or from a folder (its place) -->
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">重み</span>
-<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
+<div style="flex: 1; min-width: 0">
+<!-- With no weights to run on, a box around the value, its error on top -->
+<div style="box-sizing: border-box; width: {{wBoxW}}; max-width: {{wBoxMax}}; margin: {{wBoxOut}}; border: {{wBoxEdge}}; border-radius: var(--r-3); overflow: hidden">
+<sc-if value="{{wNone}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) calc(var(--sp-3) - 1px); background: var(--bad); color: var(--on-bad)"><x-import component-from-global-scope="KuroobiUI.Icon" name="alert" size="{{wIcon}}"></x-import><b style="font-weight: 600; font-size: var(--fs-2); line-height: 1.4">{{wLack}}</b></div>
+</sc-if>
+<div style="display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start; padding: {{wBoxIn}}">
 <span style="display: flex; align-items: center; gap: var(--sp-2); width: 100%; max-width: 520px; min-height: var(--h-ctrl)"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="{{wPlace}}" placeholder="未指定" invalid="{{wRefused}}" mono="{{wOwn}}"></x-import></span><sc-if value="{{wIdle}}" hint-placeholder-val="{{true}}">
 <x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import>
 </sc-if><x-import component-from-global-scope="KuroobiUI.Button" variant="{{wBtnKind}}" disabled="{{wAsking}}">{{wBtn}}</x-import></span>
@@ -77,11 +83,13 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </sc-if>
 </div>
 </div>
+</div>
+</div>
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">定石</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/book/book.txt" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import><x-import component-from-global-scope="KuroobiUI.Button">既定に戻す</x-import></span>
-<span style="font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums">読み込み済み · 4.6 MB</span>
+<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="{{wBook}}" placeholder="未指定" mono="{{wBook}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
+<span style="font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums">{{wBookNote}}</span>
 </div>
 </div>
 </div>
@@ -515,7 +523,7 @@ class Component extends DCLogic {
     // 'none…': nothing to play with, so this screen stays and the menu is locked; 'none-refused': the files there are for another build
     const w = this.props.weights ?? 'latest';
     const wNone = w.startsWith('none'), wUpdate = ['update', 'downloading', 'failed'].includes(w);
-    const wBusy = w.endsWith('downloading'), wBad = ['check-failed', 'failed', 'none-offline', 'none-refused'].includes(w), wAsking = w.endsWith('checking');
+    const wBusy = w.endsWith('downloading'), wBad = ['check-failed', 'failed', 'none-offline'].includes(w), wAsking = w.endsWith('checking');
     const mark = (c) => ({
       ...c,
       ground: c.id === cat ? 'var(--card)' : 'transparent',
@@ -548,10 +556,14 @@ class Component extends DCLogic {
       catGroups,
       wOwn: w.startsWith('own') || w === 'none-refused', wIdle: !wBusy, wAsking, wBusy, wDone: 0.45,
       wPlace: w.startsWith('own') || w === 'none-refused' ? '~/work/lab' : wNone ? '' : 'バージョン 1.3',
-      wBtn: wBusy ? '中止' : ['failed', 'none-offline'].includes(w) ? 'もう一度' : wAsking ? '確認中…' : wUpdate ? 'バージョン 1.4 に更新' : wNone || w === 'own-only' ? 'ダウンロード' : w === 'own' ? '既定に戻す' : '更新を確認',
+      wLack: w === 'none-refused' ? 'この重みは使えません' : '重みがありません', wIcon: 17,
+      wBoxW: wNone ? 'calc(100% + 2 * var(--sp-3))' : '100%', wBoxMax: wNone ? 'calc(520px + 2 * var(--sp-3))' : 'none',
+      wBoxOut: wNone ? '0 calc(-1 * var(--sp-3))' : '0', wBoxEdge: wNone ? '1px solid var(--bad)' : '0', wBoxIn: wNone ? 'var(--sp-3) calc(var(--sp-3) - 1px)' : '0',
+      wBook: wNone ? '' : '~/kuroobi/book/book.txt', wBookNote: wNone ? '' : '読み込み済み · 4.6 MB',
+      wBtn: wBusy ? '中止' : ['failed', 'none-offline'].includes(w) ? 'もう一度' : wAsking ? '確認中…' : wUpdate ? 'バージョン 1.4 に更新' : wNone || w === 'own-only' ? 'ダウンロード' : w === 'own' ? 'ダウンロード版に戻す' : '更新を確認',
       wBtnKind: (wUpdate || wNone) && !wBusy ? 'primary' : 'secondary',
       wRefused: w === 'none-refused', wUsingOk: !wBad, wUsingBad: wBad,
-      wUsing: w === 'none-refused' ? 'このビルド用の重みではありません' : wBad ? 'GitHub に接続できません' : wBusy ? (wNone ? 'バージョン 1.3' : 'バージョン 1.4') + ' · 314.1 / 698.1 MB' : w === 'none' ? 'バージョン 1.3 · 698.1 MB' : wNone ? '' : w.startsWith('own') ? '読み込み済み · 698.0 MB' : '698.1 MB · 2026-12-20' + (w === 'checked' ? ' · 最新' : ''),
+      wUsing: w === 'none-refused' ? 'バージョン 1.3 · 698.1 MB' : wBad ? 'GitHub に接続できません' : wBusy ? (wNone ? 'バージョン 1.3' : 'バージョン 1.4') + ' · 314.1 / 698.1 MB' : w === 'none' ? 'バージョン 1.3 · 698.1 MB' : wNone ? '' : w.startsWith('own') ? '読み込み済み · 698.0 MB' : '698.1 MB · 2026-12-20' + (w === 'checked' ? ' · 最新' : ''),
       ...(() => {
         const d = {
           'delete-account': ['kuroobi を削除しますか?', 'GGS 本番 の kuroobi を保存したアカウントから消します。サーバーのアカウントや、このアプリに残った対局の記録は消えません。', '削除', true],

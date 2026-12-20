@@ -50,9 +50,9 @@ function WeightsRow({ weights: w, files }: { weights: WeightsStatus | null; file
       : used
         ? [size(used.bytes), used.created, w.newest && t('settings.weights.newest')]
         : [t('settings.file.loaded'), size(own.reduce((sum, f) => sum + (f?.size ?? 0), 0))];
-  const error = w.error ? tErr(w.error) : lack === 'refused' && held == null && t('settings.weights.refused');
   return (
-    <SettingRow label={t('settings.weights.title')} error={error}
+    <SettingRow label={t('settings.weights.title')} error={w.error && tErr(w.error)}
+                alert={lack ? t(lack === 'refused' ? 'settings.weights.refused' : 'settings.weights.missing') : undefined}
                 help={<span style={numbers}>{facts.filter(Boolean).join(' · ')}</span>}>
       <span style={{ display: 'flex', gap: 'var(--sp-2)', width: '100%', maxWidth: 'var(--w-control)' }}>
         <span style={{ flex: 1, minWidth: 0, display: 'flex' }}>

@@ -1226,7 +1226,6 @@ settings:
     black: "Black at bottom"
     white: "White at bottom"
   book:
-    reset: "Reset to Default"
     title: "Book"
   file:
     book_missing: "Not found. Using only book_learn.txt, which grows from played games"
@@ -1339,11 +1338,12 @@ settings:
     check: "Check for Updates"
     checking: "Checking…"
     download: "Download"
+    missing: "No weights"
     newest: "newest"
     progress: "{held} / {total}"
-    refused: "These weights are not for this build"
+    refused: "These weights cannot be used"
     release: "Version {version}"
-    reset: "Reset to Default"
+    reset: "Use Downloaded"
     title: "Weights"
     update: "Update to Version {version}"
 status:

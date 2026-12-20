@@ -9,6 +9,7 @@ import { Board } from './components/board';
 import { markApplied } from './applied';
 import { MoveScrub, StoneDot } from './components/data';
 import { Tag } from './components/ggs';
+import { Icon } from './components/Icons';
 
 const FORMAT_KEY: Record<KifuPreview['format'], string> = {
   moves: 'dialog.kifu.format.moves', board: 'dialog.kifu.format.board', board_moves: 'dialog.kifu.format.board_moves',
@@ -172,20 +173,41 @@ function fmtSize(n: number): string {
 }
 
 /** One setting: the label on the left, the control and a one-line help under it on the right. */
-export function SettingRow({ label, help, error, children }: {
-  label: string; help?: ReactNode; error?: ReactNode; children: ReactNode;
+export function SettingRow({ label, help, error, alert, children }: {
+  label: string; help?: ReactNode; error?: ReactNode; alert?: string; children: ReactNode;
 }) {
+  const value = (
+    <div style={{
+      display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', alignItems: 'flex-start',
+      padding: alert && 'var(--sp-3) calc(var(--sp-3) - 1px)',
+    }}>
+      {children}
+      {error
+        ? <span style={{ fontSize: 'var(--fs-6)', color: 'var(--bad)' }}>{error}</span>
+        : help && <span style={{ fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>{help}</span>}
+    </div>
+  );
   return (
     <div style={{
       display: 'flex', gap: 'var(--sp-4)', padding: 'var(--sp-3) 0',
       borderBottom: '1px solid var(--border-weak)',
     }}>
       <span style={{ width: 'var(--w-label)', flex: 'none', lineHeight: 'var(--h-ctrl)', fontSize: 'var(--fs-4)' }}>{label}</span>
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', alignItems: 'flex-start' }}>
-        {children}
-        {error
-          ? <span style={{ fontSize: 'var(--fs-6)', color: 'var(--bad)' }}>{error}</span>
-          : help && <span style={{ fontSize: 'var(--fs-6)', color: 'var(--sub)' }}>{help}</span>}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {alert
+          ? <div style={{
+              boxSizing: 'border-box', width: 'calc(100% + 2 * var(--sp-3))', maxWidth: 'calc(var(--w-control) + 2 * var(--sp-3))',
+              margin: '0 calc(-1 * var(--sp-3))', border: '1px solid var(--bad)', borderRadius: 'var(--r-3)', overflow: 'hidden',
+            }}>
+              <div role="alert" style={{
+                display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) calc(var(--sp-3) - 1px)',
+                background: 'var(--bad)', color: 'var(--on-bad)', fontSize: 'var(--fs-2)', fontWeight: 600, lineHeight: 1.4,
+              }}>
+                <Icon name="alert" />{alert}
+              </div>
+              {value}
+            </div>
+          : value}
       </div>
     </div>
   );
@@ -230,7 +252,10 @@ export function useFiles(): Map<string, FileInfo> {
 
 /** The book file: where it is, a button to pick another, and whether it was found. */
 export function BookRow({ info }: { info?: FileInfo }) {
-  const set = async (path: string | null) => {
+  const missing = !!info?.p && !info.ok;
+  const pick = async () => {
+    const path = await api.pickResource('book');
+    if (!path) return;
     await api.setResource('book', path);
     emitApp('resources-changed');
     markApplied();
@@ -238,15 +263,12 @@ export function BookRow({ info }: { info?: FileInfo }) {
   return (
     <SettingRow label={t('settings.book.title')}
                 help={info?.ok ? [t('settings.file.loaded'), fmtSize(info.size)].filter(Boolean).join(' · ') : undefined}
-                error={info && !info.ok ? t('settings.file.book_missing') : undefined}>
+                error={missing && t('settings.file.book_missing')}>
       <span style={{ display: 'flex', gap: 'var(--sp-2)', width: '100%', maxWidth: 'var(--w-control)' }}>
         <span style={{ flex: 1, minWidth: 0, display: 'flex' }}>
-          <TextField mono value={info?.p ?? ''} placeholder={t('settings.file.unset')} invalid={!!info && !info.ok} />
+          <TextField mono value={info?.p ?? ''} placeholder={t('settings.file.unset')} invalid={missing} />
         </span>
-        <Button onClick={() => void api.pickResource('book').then((p) => p ? set(p) : undefined)}>
-          {t('settings.file.choose')}
-        </Button>
-        <Button onClick={() => void set(null)}>{t('settings.book.reset')}</Button>
+        <Button onClick={() => void pick()}>{t('settings.file.choose')}</Button>
       </span>
     </SettingRow>
   );
