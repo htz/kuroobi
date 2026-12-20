@@ -46,7 +46,7 @@ pub fn installed() -> Option<PathBuf> {
 fn installed_in(downloads: &Path) -> Option<PathBuf> {
     let id = std::fs::read_to_string(downloads.join(INSTALLED)).ok()?;
     let id = id.trim();
-    let plain = id.starts_with("weights-v") && !id.contains(['/', '\\']);
+    let plain = id.starts_with('v') && !id.contains(['/', '\\']);
     let dir = downloads.join(id);
     (plain && dir.is_dir()).then_some(dir)
 }
@@ -317,16 +317,16 @@ mod tests {
     #[test]
     fn the_downloaded_weights_are_the_ones_current_names() {
         let root = std::env::temp_dir().join(format!("kuroobi-current-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("weights-v1.3")).unwrap();
+        std::fs::create_dir_all(root.join("v1.3")).unwrap();
         assert_eq!(installed_in(&root), None);
         for (id, found) in [
-            ("weights-v1.3\n", true),
-            ("weights-v1.4", false),
-            ("weights-v/..", false),
+            ("v1.3\n", true),
+            ("v1.4", false),
+            ("v/..", false),
             ("", false),
         ] {
             std::fs::write(root.join(INSTALLED), id).unwrap();
-            let want = found.then(|| root.join("weights-v1.3"));
+            let want = found.then(|| root.join("v1.3"));
             assert_eq!(installed_in(&root), want, "{id:?}");
         }
         std::fs::remove_dir_all(&root).unwrap();

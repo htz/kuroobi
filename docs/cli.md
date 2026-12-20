@@ -183,8 +183,9 @@ endnet_from_nnue <trained.bin> <endgame.zst>
 `eval.zst` and `endgame.zst` as the next version of the weights format
 this checkout reads: it loads them, copies them under names that carry
 their hash, writes `manifest.json` (format, version, sizes, SHA-256) and,
-once confirmed, creates the GitHub release the app downloads from. Needs
-`gh`, logged in. Tags starting with `weights-` are its own.
+once confirmed, creates the release in
+[kuroobi-weights](https://github.com/htz/kuroobi-weights) that the app
+downloads from. Needs `gh`, logged in.
 
 Raise `weights_file::FORMAT` when the files' layout, the networks' sizes
 or the pattern set changes; versions start again at 1.

@@ -19,9 +19,9 @@ the book are not inside: until it has weights, the app stays on
 Settings → Engine, which downloads them or takes a folder that has them.
 The book is picked there too.
 
-Weights are published as GitHub releases of their own, tagged
-`weights-v<format>.<release>` (`weights-v1.3`), and the app takes only
-the newest of the format it was built for. They go to `weights/` in
+Weights are published as releases of their own repository,
+[kuroobi-weights](https://github.com/htz/kuroobi-weights), tagged
+`v<format>.<release>` (`v1.3`), and the app takes only the newest of the format it was built for. They go to `weights/` in
 `~/Library/Application Support/kuroobi/`, the version before kept beside the one in use.
 Once a day at launch the app asks GitHub for a newer version and marks
 Settings when there is one; it downloads nothing by itself.

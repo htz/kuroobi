@@ -76,12 +76,12 @@ impl std::error::Error for Error {}
 
 /// The release's id, which is also its tag.
 pub fn id(format: u32, version: u32) -> String {
-    format!("weights-v{format}.{version}")
+    format!("v{format}.{version}")
 }
 
 /// The version a tag names, if it is one of this build's format.
 pub fn version_of(tag: &str) -> Option<u32> {
-    let digits = tag.strip_prefix(&format!("weights-v{FORMAT}."))?;
+    let digits = tag.strip_prefix(&format!("v{FORMAT}."))?;
     let version = digits.parse().ok()?;
     (version > 0 && id(FORMAT, version) == tag).then_some(version)
 }
@@ -222,7 +222,7 @@ mod tests {
     fn a_manifest_reads_back_as_written() {
         let m = manifest();
         assert_eq!(Manifest::parse(&m.to_json()).unwrap(), m);
-        assert_eq!(m.id, format!("weights-v{FORMAT}.3"));
+        assert_eq!(m.id, format!("v{FORMAT}.3"));
         assert_eq!(m.file(Role::Endgame).name, "endgame-bbbbbbbbbbbb.zst");
     }
 
@@ -254,8 +254,8 @@ mod tests {
             id(FORMAT + 1, 1),
             id(FORMAT, 0),
             format!("{}x", id(FORMAT, 1)),
-            format!("weights-v{FORMAT}.01"),
-            format!("weights-v{FORMAT}1.1"),
+            format!("v{FORMAT}.01"),
+            format!("v{FORMAT}1.1"),
             "v1".into(),
         ] {
             assert_eq!(version_of(&tag), None, "{tag}");

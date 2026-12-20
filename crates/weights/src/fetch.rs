@@ -45,8 +45,8 @@ pub struct Source {
 impl Default for Source {
     fn default() -> Self {
         Source::new(
-            "https://api.github.com/repos/htz/kuroobi/git/matching-refs/tags",
-            "https://github.com/htz/kuroobi/releases/download",
+            "https://api.github.com/repos/htz/kuroobi-weights/git/matching-refs/tags",
+            "https://github.com/htz/kuroobi-weights/releases/download",
         )
     }
 }
@@ -76,7 +76,7 @@ impl Source {
             #[serde(rename = "ref")]
             name: String,
         }
-        let list = self.text(&format!("{}/weights-v{FORMAT}.", self.tags))?;
+        let list = self.text(&format!("{}/v{FORMAT}.", self.tags))?;
         let refs: Vec<Ref> = serde_json::from_str(&list).map_err(|_| Error::Damaged)?;
         let mut versions: Vec<u32> = refs
             .iter()
@@ -230,7 +230,11 @@ fn prune(root: &Path, keep: &[Option<&str>]) {
         let name = e.file_name();
         let name = name.to_string_lossy();
         let release = name.strip_suffix(".part").unwrap_or(&name);
-        if release.starts_with("weights-v") && !keep.contains(&Some(&*name)) {
+        let ours = release.strip_prefix('v').is_some_and(|v| {
+            v.split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if ours && !keep.contains(&Some(&*name)) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
@@ -335,7 +339,7 @@ mod tests {
             .map(|&v| format!(r#"{{"ref":"refs/tags/{}"}}"#, id(FORMAT, v)))
             .collect();
         files.lock().unwrap().insert(
-            format!("/tags/weights-v{FORMAT}."),
+            format!("/tags/v{FORMAT}."),
             format!("[{}]", refs.join(",")).into_bytes(),
         );
     }
