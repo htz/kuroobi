@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ::ggs::env::{resources, resources_path};
 use kuroobi::engine::Engine;
 use kuroobi::stop::StopHandle;
+use play::env::{resources, resources_path};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use weights::fetch::{self, Error, Source};

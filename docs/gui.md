@@ -30,6 +30,12 @@ The app writes nothing into itself; the GGS accounts and games go to `ggs_games/
 `~/Library/Application Support/kuroobi/`. Launched from a checkout instead, it uses
 `ggs_games/` and `weights/` found from the launch folder.
 
+The bundle is built without the `developer` feature, so it has Play, Study, the book and
+Settings only: no GGS, FlipSight or AI control, and no `KUROOBI_*` environment variable is read.
+Those parts of this page are for the app built from a checkout (`cargo build --release` in
+`crates/gui/`). The script stops when the binary still carries any of them, or a path of the
+machine that built it.
+
 ## The window
 
 The menu on the left is where you go: **Play, Study and Book**, then the
@@ -231,16 +237,15 @@ Settings is a screen of its own; changes apply at once.
 - **Engine** — the files the engine uses (the evaluation and endgame networks,
   book), each with **Choose…** and the load state, and **Reset to
   defaults** to forget the chosen locations. Without a choice,
-  `weights/` is found by walking up. **Threads** (used by local games,
-  study, learning and GGS games) and the midgame / endgame **hash table**
+  `weights/` is found by walking up. **Threads** (used by games,
+  study and learning) and the midgame / endgame **hash table**
   sizes (from the next launch), offered up to what fits in half this
   machine's memory. **Learning**: the **Import this board's
   games** switch (games finished in Play), the counts of stored and
   learned positions, and **Learning Log**.
 - **Display** — theme, language, and the board:
   coordinates, the grain of the tatami, the disc flip (None / Fast /
-  Slow), orientation (Black at bottom / White at bottom / You at bottom,
-  which applies to GGS games too) and the mat color.
+  Slow), orientation (Black at bottom / White at bottom / You at bottom) and the mat color.
 - **AI control** — whether AI tools may drive the app, and how to register
   `kuroobi-mcp` with them. What they do shows on the screen as if done there:
   a move they play in a running game is answered. The app listens on a Unix socket beside its GGS

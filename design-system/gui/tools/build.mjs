@@ -25,7 +25,7 @@ const plugin = {
   },
 };
 const bundle = await rolldown({ input: new URL('./entry.tsx', import.meta.url).pathname, plugins: [plugin],
-  transform: { jsx: { runtime: 'automatic' } } });
+  transform: { jsx: { runtime: 'automatic' }, define: { __DEVELOPER__: 'true' } } });
 const { output } = await bundle.generate({ format: 'iife', name: 'KuroobiUI', minify: true });
 let code = output[0].code;
 writeFileSync(new URL('./bundle.raw.js', import.meta.url), code);

@@ -1,5 +1,5 @@
 //! What a client shares with the app around it: the config folder, engine resources and thread
-//! count, the book-learning log, and the saved GGS credentials.
+//! count, and the book-learning log.
 
 use std::path::PathBuf;
 
@@ -14,8 +14,8 @@ pub fn auto_threads() -> usize {
 }
 
 pub fn config_dir() -> PathBuf {
-    dirs_config()
-        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
+    kuroobi::resources::user_config_dir()
+        .unwrap_or_default()
         .join("kuroobi")
 }
 
@@ -24,14 +24,11 @@ pub fn resources_path() -> PathBuf {
 }
 
 pub fn learn_log_path() -> PathBuf {
+    #[cfg(feature = "developer")]
     if let Ok(p) = std::env::var("KUROOBI_LEARN_LOG") {
         return PathBuf::from(p);
     }
     config_dir().join("learn_log.jsonl")
-}
-
-pub fn dirs_config() -> Option<PathBuf> {
-    kuroobi::resources::user_config_dir()
 }
 
 pub fn resources() -> Resources {
@@ -141,9 +138,9 @@ pub fn learn_game(
             )
         }))
     };
-    play::learner().submit(
+    crate::learner().submit(
         cfg,
-        play::LearnTask {
+        crate::LearnTask {
             start,
             kifu,
             done: Box::new(done),
@@ -193,27 +190,6 @@ pub fn trim_learn_log(path: &std::path::Path) {
     }
     let keep = lines[lines.len() - LEARN_LOG_MAX..].join("\n");
     let _ = kuroobi::resources::write_whole(path, &(keep + "\n"), false);
-}
-
-/// The `login:password` a credentials file starts with.
-pub fn login_line(text: &str) -> Option<(String, String)> {
-    let (l, p) = text.lines().next()?.split_once(':')?;
-    Some((l.trim().to_string(), p.trim().to_string()))
-}
-
-pub fn read_credentials() -> Option<(String, String)> {
-    for c in [
-        ".ggs_credentials",
-        "../.ggs_credentials",
-        "../../.ggs_credentials",
-    ] {
-        if let Ok(s) = std::fs::read_to_string(c) {
-            if let Some(found) = login_line(&s) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 /// What a screen needs to size the transposition tables.

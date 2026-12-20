@@ -19,6 +19,7 @@ node_modules/
 # Tauri reads ui/ as frontendDist, so `npm ci && npm run build` must run
 # before building the app (CI uses that order too).
 /crates/gui/ui/
+/crates/gui/ui-release/
 __pycache__/
 # Working notes. **Untracked** — they change with every edit and are not worth
 # keeping in history (they were committed once and removed retroactively).

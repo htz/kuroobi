@@ -608,7 +608,7 @@ pub fn engine_config(threads: usize, use_book: bool) -> EngineConfig {
     EngineConfig {
         threads,
         use_book,
-        ..ggs::env::engine_config()
+        ..play::env::engine_config()
     }
 }
 
@@ -620,7 +620,7 @@ const CHALLENGE_WAIT: Duration = Duration::from_secs(125);
 const COOL_DOWN: Duration = Duration::from_secs(600);
 
 fn now_ms() -> i64 {
-    ggs::env::epoch_ms() as i64
+    play::env::epoch_ms() as i64
 }
 
 #[cfg(not(windows))]
@@ -692,11 +692,11 @@ fn log(msg: &str) {
     println!("{line}");
     static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = ggs::env::config_dir().join("flipsight");
+    let dir = play::env::config_dir().join("flipsight");
     let path = dir.join("bot.log");
     let _ = std::fs::create_dir_all(&dir);
-    ggs::env::roll_if_large(&path, 4 << 20);
-    ggs::env::append_line(&path, &line);
+    play::env::roll_if_large(&path, 4 << 20);
+    play::env::append_line(&path, &line);
 }
 
 /// The site writes ratings as strings ("2463.4217") or numbers.
@@ -2252,7 +2252,7 @@ impl Bot {
             };
             let kifu = kifu.to_string();
             let id = m.id;
-            let queued = ggs::env::learn_game(
+            let queued = play::env::learn_game(
                 self.engine_cfg.clone(),
                 None,
                 kifu,
@@ -2373,7 +2373,7 @@ mod tests {
     #[test]
     fn windows_names_its_cpu_and_memory() {
         assert!(cpu_name().is_some_and(|s| !s.is_empty()));
-        assert!(ggs::env::total_memory() > 1 << 30);
+        assert!(play::env::total_memory() > 1 << 30);
     }
 
     #[test]

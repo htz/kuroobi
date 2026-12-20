@@ -25,7 +25,7 @@ pub(super) fn local_server() -> bool {
 /// in the settings folder; a launch from a checkout finds it relative to the launch folder.
 fn base_dir() -> PathBuf {
     if kuroobi::resources::bundle_resources().is_some() {
-        let p = crate::env::config_dir().join("ggs_games");
+        let p = play::env::config_dir().join("ggs_games");
         let _ = std::fs::create_dir_all(&p);
         return p;
     }
@@ -182,7 +182,7 @@ fn import_old_credentials() -> AccountStore {
         (!pw.is_empty() && login != "-").then_some((login, pw))
     };
     let mut s = AccountStore::default();
-    if let Some((login, pw)) = keychain().or_else(crate::env::read_credentials) {
+    if let Some((login, pw)) = keychain().or_else(read_credentials) {
         s.auto = Some(key_of(DEFAULT_SERVER, &login));
         s.accounts.push(SavedAccount {
             server: DEFAULT_SERVER.to_string(),
@@ -637,6 +637,27 @@ pub(super) fn unlock_session() {
             let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// The `login:password` a credentials file starts with.
+pub fn login_line(text: &str) -> Option<(String, String)> {
+    let (l, p) = text.lines().next()?.split_once(':')?;
+    Some((l.trim().to_string(), p.trim().to_string()))
+}
+
+pub fn read_credentials() -> Option<(String, String)> {
+    for c in [
+        ".ggs_credentials",
+        "../.ggs_credentials",
+        "../../.ggs_credentials",
+    ] {
+        if let Ok(s) = std::fs::read_to_string(c) {
+            if let Some(found) = login_line(&s) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

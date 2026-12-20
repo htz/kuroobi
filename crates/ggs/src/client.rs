@@ -13,7 +13,6 @@ use serde::Serialize;
 use kuroobi::engine::EngineConfig;
 use kuroobi::{Board, Position};
 
-use crate::env::{append_line, engine_config, epoch_ms, now_secs, resources, roll_if_large};
 use crate::net::{Link, Waker};
 pub use crate::valid_log_channel;
 use crate::Host;
@@ -21,6 +20,7 @@ use crate::{
     base_id, coord, is_pass, move_text, my_stone_diff, parse_clock, parse_request, play_arg,
     search_log, Searched,
 };
+use play::env::{append_line, engine_config, epoch_ms, now_secs, resources, roll_if_large};
 use play::{confidence_pct, Done, EngineWorker, Job, Pending, WORKER_GIVE_UP};
 
 mod chat;
@@ -35,8 +35,8 @@ pub use demo::demo_snapshot;
 pub use results::GameResult;
 pub use store::{
     account_password, auto_account, auto_key, clear_auto, control_socket_path, forget_account,
-    forget_server, save_server, saved_accounts, saved_servers, session_locked_by_other, set_auto,
-    SavedAccount, SavedServer,
+    forget_server, login_line, save_server, saved_accounts, saved_servers, session_locked_by_other,
+    set_auto, SavedAccount, SavedServer,
 };
 pub use td::TdJoin;
 pub use unfit::{unfit_view, UnfitView};
@@ -1186,8 +1186,8 @@ fn claim_session(ctx: &mut Ctx) -> bool {
         ),
     );
     ctx.notify(
-        &crate::i18n::t("backend.notify.connect_blocked_title"),
-        &crate::i18n::t("backend.notify.connect_blocked_body"),
+        &play::i18n::t("backend.notify.connect_blocked_title"),
+        &play::i18n::t("backend.notify.connect_blocked_body"),
     );
     ctx.snap.lock().unwrap().conn = "disconnected".into();
     ctx.emit(true);
@@ -1346,8 +1346,8 @@ fn on_lost(ctx: &mut Ctx, login_fails: &mut u32, logged_in: bool) -> bool {
              (GGS rejects duplicate logins)",
         );
         ctx.notify(
-            &crate::i18n::t("backend.notify.login_failed_title"),
-            &crate::i18n::t("backend.notify.duplicate_login_body"),
+            &play::i18n::t("backend.notify.login_failed_title"),
+            &play::i18n::t("backend.notify.duplicate_login_body"),
         );
         if *login_fails >= 2 {
             ctx.snap.lock().unwrap().conn = "disconnected".into();
@@ -1359,8 +1359,8 @@ fn on_lost(ctx: &mut Ctx, login_fails: &mut u32, logged_in: bool) -> bool {
         return false;
     }
     ctx.notify(
-        &crate::i18n::t("backend.notify.disconnected_title"),
-        &crate::i18n::t("backend.notify.disconnected_body"),
+        &play::i18n::t("backend.notify.disconnected_title"),
+        &play::i18n::t("backend.notify.disconnected_body"),
     );
     ctx.log("info", "disconnected — reconnecting in 10s");
     ctx.emit(true);
@@ -1377,8 +1377,8 @@ fn login_refused(ctx: &mut Ctx, w: &mut Wire, body: &str) {
     w.login_warned = true;
     ctx.log("info", "the server refused the login; not retrying");
     ctx.notify(
-        &crate::i18n::t("backend.notify.login_failed_title"),
-        &crate::i18n::t(body),
+        &play::i18n::t("backend.notify.login_failed_title"),
+        &play::i18n::t(body),
     );
     ctx.snap.lock().unwrap().conn = "disconnected".into();
     ctx.emit(true);
@@ -1398,8 +1398,8 @@ fn login_step(ctx: &mut Ctx, w: &mut Wire, login: &str, pw: &str, mut send: impl
             ),
         );
         ctx.notify(
-            &crate::i18n::t("backend.notify.login_stalled_title"),
-            &crate::i18n::t("backend.notify.login_stalled_body"),
+            &play::i18n::t("backend.notify.login_stalled_title"),
+            &play::i18n::t("backend.notify.login_stalled_body"),
         );
         ctx.emit(true);
         return;
@@ -1763,8 +1763,8 @@ fn service(ctx: &mut Ctx, w: &mut Wire, mut send: impl FnMut(String)) {
             h.stop();
         }
         ctx.notify(
-            &crate::i18n::t("backend.notify.game_start_title"),
-            &crate::i18n::t("backend.notify.local_search_stopped_body"),
+            &play::i18n::t("backend.notify.game_start_title"),
+            &play::i18n::t("backend.notify.local_search_stopped_body"),
         );
         ctx.log("info", "GGS game started — stopped the local search");
     }
@@ -2119,7 +2119,7 @@ fn handle_os_line(
                     notice_match(ctx, mrest, true);
                 }
                 if mine {
-                    ctx.notify(&crate::i18n::t("backend.notify.game_start_title"), mrest);
+                    ctx.notify(&play::i18n::t("backend.notify.game_start_title"), mrest);
                 }
                 let mut s = ctx.snap.lock().unwrap();
                 s.ongoing.retain(|o| o.id != id);
@@ -2153,7 +2153,7 @@ fn handle_os_line(
                     send(format!("tell /os accept {id}"));
                 } else {
                     ctx.notify(
-                        &crate::i18n::t("backend.notify.match_request_title"),
+                        &play::i18n::t("backend.notify.match_request_title"),
                         &format!("{who} ({id})"),
                     );
                 }
@@ -2239,7 +2239,7 @@ fn handle_os_line(
             ),
         );
         ctx.notify(
-            &crate::i18n::t(if undo {
+            &play::i18n::t(if undo {
                 "backend.notify.undo_request_title"
             } else {
                 "backend.notify.abort_request_title"
@@ -2306,8 +2306,8 @@ fn refused_ask(ctx: &mut Ctx, o: &Offer, login: &str) {
     if n >= STOP_AFTER {
         ctx.log("info", "auto match: stopped");
         ctx.notify(
-            &crate::i18n::t("backend.notify.auto_match_refused_title"),
-            &crate::i18n::tf("backend.notify.auto_match_refused_body", &[("name", &opp)]),
+            &play::i18n::t("backend.notify.auto_match_refused_title"),
+            &play::i18n::tf("backend.notify.auto_match_refused_body", &[("name", &opp)]),
         );
     }
     ctx.dirty = true;
@@ -2336,8 +2336,8 @@ fn stop_auto_match_unfit(ctx: &mut Ctx, why: Option<&formula::Outline>) -> bool 
         &format!("auto match: the request does not fit {opp}'s formula; stopped"),
     );
     ctx.notify(
-        &crate::i18n::t("backend.notify.auto_match_refused_title"),
-        &crate::i18n::tf("backend.notify.auto_match_unfit_body", &[("name", &opp)]),
+        &play::i18n::t("backend.notify.auto_match_refused_title"),
+        &play::i18n::tf("backend.notify.auto_match_unfit_body", &[("name", &opp)]),
     );
     ctx.dirty = true;
     true
@@ -2485,7 +2485,7 @@ fn with_resources(cfg: &EngineConfig) -> EngineConfig {
 
 fn resolve_threads(n: usize) -> usize {
     if n == 0 {
-        crate::env::auto_threads()
+        play::env::auto_threads()
     } else {
         n
     }
@@ -2495,7 +2495,7 @@ fn apply_threads(ctx: &mut Ctx) {
     if opts().engine.is_some() {
         return;
     }
-    let n = crate::env::search_threads(&resources());
+    let n = play::env::search_threads(&resources());
     ctx.engine_cfg.threads = n;
     ctx.snap.lock().unwrap().engine.threads = n;
     for w in &mut ctx.workers {
@@ -2556,7 +2556,7 @@ fn handle_block(
             } else {
                 m.opp_name.clone()
             };
-            ctx.notify(&crate::i18n::t("backend.notify.your_turn_title"), &who);
+            ctx.notify(&play::i18n::t("backend.notify.your_turn_title"), &who);
         }
     } else if !my_turn {
         m.told_turn = false;
@@ -3470,18 +3470,18 @@ fn handle_match_end(
     drop(s);
     sync_matches(ctx, matches);
     let msg = match my_diff {
-        Some(d) if d > 0 => crate::i18n::tf(
+        Some(d) if d > 0 => play::i18n::tf(
             "backend.notify.result_win",
             &[("diff", &format!("+{d}")), ("opp", &opp_for_note)],
         ),
-        Some(d) if d < 0 => crate::i18n::tf(
+        Some(d) if d < 0 => play::i18n::tf(
             "backend.notify.result_loss",
             &[("diff", &d.to_string()), ("opp", &opp_for_note)],
         ),
-        Some(_) => crate::i18n::tf("backend.notify.result_draw", &[("opp", &opp_for_note)]),
+        Some(_) => play::i18n::tf("backend.notify.result_draw", &[("opp", &opp_for_note)]),
         None => rest.to_string(),
     };
-    ctx.notify(&crate::i18n::t("backend.notify.game_over_title"), &msg);
+    ctx.notify(&play::i18n::t("backend.notify.game_over_title"), &msg);
     ctx.log("info", &format!("game over: {rest}"));
     ctx.emit(true);
 
@@ -3498,7 +3498,7 @@ fn handle_match_end(
             continue;
         }
         let (snap, game) = (ctx.snap.clone(), id.clone());
-        let queued = crate::env::learn_game(
+        let queued = play::env::learn_game(
             with_resources(&ctx.engine_cfg),
             Some(lm.start_string()).filter(|s| !s.is_empty()),
             kifu,

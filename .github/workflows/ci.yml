@@ -182,6 +182,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Build for the app handed out
+        run: npm run build:release
+
   gui-app:
     name: GUI app / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -212,6 +215,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm run build:release
 
       # The GUI is outside default-members: the root job's clippy and
       # test never reach it.
@@ -226,3 +230,12 @@ jobs:
       - name: Build the app
         working-directory: crates/gui
         run: cargo build --release
+
+      - name: clippy (the app handed out)
+        working-directory: crates/gui
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+
+      # The script fails when a developers' feature is left in the app.
+      - name: Build the app handed out
+        if: matrix.name == 'macOS'
+        run: crates/gui/tools/bundle-app.sh arm64

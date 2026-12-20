@@ -10,4 +10,4 @@ name = "kuroobi-gtp"
 path = "src/main.rs"
 
 [dependencies]
-kuroobi = { path = "../..", default-features = false }
+kuroobi = { path = "../.." }

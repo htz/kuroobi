@@ -1432,6 +1432,69 @@
    "x": 38080,
    "y": 0,
    "page": "settings"
+  },
+  "ReleasePlay.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Play",
+   "w": 1280,
+   "x": 0,
+   "y": 0,
+   "page": "release"
+  },
+  "ReleaseStudy.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Study",
+   "w": 1280,
+   "x": 1360,
+   "y": 0,
+   "page": "release"
+  },
+  "ReleaseBook.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Book",
+   "w": 1280,
+   "x": 2720,
+   "y": 0,
+   "page": "release"
+  },
+  "ReleaseBookEmpty.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Book · No book file",
+   "w": 1280,
+   "x": 4080,
+   "y": 0,
+   "page": "release"
+  },
+  "ReleaseSettingsEngine.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Settings · Engine",
+   "w": 1280,
+   "x": 0,
+   "y": 920,
+   "page": "release"
+  },
+  "ReleaseSettingsView.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Settings · Display",
+   "w": 1280,
+   "x": 1360,
+   "y": 920,
+   "page": "release"
+  },
+  "ReleaseSettingsWeightsNone.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Release · Settings · First launch, no weights",
+   "w": 1280,
+   "x": 2720,
+   "y": 920,
+   "page": "release"
   }
  },
  "createdOnFiles": {
@@ -1940,7 +2003,14 @@
   "SettingsWeightsCheckFailed.dc.html",
   "SettingsWeightsNoneChecking.dc.html",
   "SettingsWeightsNoneRefused.dc.html",
-  "SettingsWeightsOwnOnly.dc.html"
+  "SettingsWeightsOwnOnly.dc.html",
+  "ReleasePlay.dc.html",
+  "ReleaseStudy.dc.html",
+  "ReleaseBook.dc.html",
+  "ReleaseBookEmpty.dc.html",
+  "ReleaseSettingsEngine.dc.html",
+  "ReleaseSettingsView.dc.html",
+  "ReleaseSettingsWeightsNone.dc.html"
  ],
  "pages": [
   {
@@ -1994,6 +2064,10 @@
   {
    "id": "settings",
    "name": "Settings"
+  },
+  {
+   "id": "release",
+   "name": "Release build"
   }
  ],
  "title": "Kuroobi screen design"

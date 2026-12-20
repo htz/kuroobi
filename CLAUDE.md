@@ -64,6 +64,14 @@ W=$(grep -o 'index-[A-Za-z0-9_-]*\.js' ui/index.html)
 strings ../../target/release/kuroobi-gui | grep -c "$W"    # 0 means stale
 ```
 
+**The app handed out is another build**: `crates/gui/tools/bundle-app.sh` makes
+it without the `developer` feature and, on the screens, with `__DEVELOPER__`
+false, which leaves out GGS, FlipSight, AI control and the `KUROOBI_*`
+variables. After a change to the GUI, also run `npm run build:release` and
+`cargo clippy --all-targets --no-default-features -- -D warnings`. A text of
+the screens both builds have (Play, Study, Book, Settings) never depends on
+those features: it reads the same with and without them.
+
 **Never leave `.js` files in `src-ui/js/`.** Vite resolves
 extension-less imports to `.js` before `.ts`. `npm run check` fails on
 this.

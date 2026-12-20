@@ -36,7 +36,6 @@ app:
   ggs:
     connected: "接続中"
     fetch_failed: "棋譜を取り出せません"
-    no_auto_login: "GGS への自動ログインを停止しました。"
     offline: "未接続"
     switch_account: "アカウントを切り替え"
   learn:
@@ -411,8 +410,8 @@ engine:
     stop_game_title: "対局を止めて分析します"
   toast:
     black_flagged: "黒の時間切れ"
-    no_analysis_during_ggs: "GGS 対局中は分析を控えます"
-    no_local_during_ggs: "GGS 対局中はローカル対局を開始できません"
+    no_analysis_during_match: "対局中は分析を控えます"
+    no_local_during_match: "ほかの対局中はローカル対局を開始できません"
     no_record: "棋譜がありません"
     white_flagged: "白の時間切れ"
 err:
@@ -430,8 +429,8 @@ err:
   bad_formula_kind: "申し込みの扱いの種別が不正です ({kind})"
   bad_log_channel: "思考ログのチャンネル名が不正です (「.」に続けて英数字・_・- を 1〜7 文字)"
   bad_square: "そのマスはありません"
-  busy_ggs_analysis: "GGS 対局中は分析を控えます"
-  busy_ggs_search: "GGS 対局中はローカルの探索を控えます (終局までお待ちください)"
+  busy_analysis: "対局中は分析を控えます"
+  busy_search: "ほかの対局中はローカルの探索を控えます (終局までお待ちください)"
   chat_target_and_text_required: "宛先と本文が必要です"
   engine_not_ready: "エンジンがまだありません"
   game_not_in_archive: "その対局は控えにありません"
@@ -1292,7 +1291,7 @@ settings:
   threads:
     auto: "{n} (自動)"
     label: "スレッド"
-    note: "ローカル対局・検討・学習・GGS 対局が使う並列数"
+    note: "対局・検討・学習が使う並列数"
   title: "設定"
   tourney:
     add: "追加"
@@ -1305,8 +1304,6 @@ settings:
     no_one: "受ける相手を 1 つ以上選んでください"
     player: "プレイヤー名"
     remove: "削除"
-  view:
-    facing_help: "GGS の対局にも効く"
   weights:
     again: "もう一度"
     cancel: "中止"

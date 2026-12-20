@@ -17,6 +17,7 @@ pub const HASH_BITS_MIN: u32 = 16;
 /// The tables are indexed by the low 32 bits of the position's hash.
 pub const HASH_BITS_MAX: u32 = 32;
 
+#[cfg(feature = "developer")]
 pub fn default_dir() -> PathBuf {
     if let Ok(d) = std::env::var("KUROOBI_WEIGHTS_DIR") {
         return PathBuf::from(d);
@@ -28,6 +29,22 @@ pub fn default_dir() -> PathBuf {
         }
     }
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/weights"))
+}
+
+/// Where the app keeps its own files: what it learns goes beside the book, so a folder it can write to.
+#[cfg(not(feature = "developer"))]
+pub fn default_dir() -> PathBuf {
+    user_config_dir().unwrap_or_default().join("kuroobi")
+}
+
+#[cfg(feature = "developer")]
+fn dir_from_env() -> bool {
+    std::env::var_os("KUROOBI_WEIGHTS_DIR").is_some()
+}
+
+#[cfg(not(feature = "developer"))]
+fn dir_from_env() -> bool {
+    false
 }
 
 /// The file in [`downloads_dir`] that names the downloaded weights in use.
@@ -219,10 +236,8 @@ impl Resources {
 
     /// The downloaded weights, unless files or a folder were chosen over them.
     pub fn downloaded_dir(&self) -> Option<PathBuf> {
-        let own = self.dir.is_some()
-            || self.eval.is_some()
-            || self.endgame.is_some()
-            || std::env::var_os("KUROOBI_WEIGHTS_DIR").is_some();
+        let own =
+            self.dir.is_some() || self.eval.is_some() || self.endgame.is_some() || dir_from_env();
         (!own).then(installed)?
     }
 
@@ -252,9 +267,13 @@ impl Resources {
     }
 
     pub fn book_path(&self) -> PathBuf {
-        self.book
-            .clone()
-            .unwrap_or_else(|| self.dir().join("book.txt"))
+        // Choosing a folder of weights moves neither the book nor what was learned beside it.
+        let dir = if cfg!(feature = "developer") {
+            self.dir()
+        } else {
+            default_dir()
+        };
+        self.book.clone().unwrap_or_else(|| dir.join("book.txt"))
     }
 
     pub fn detailed(&self) -> Vec<(&'static str, PathBuf, bool, u64, String)> {

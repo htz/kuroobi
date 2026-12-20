@@ -80,7 +80,7 @@ fn hits_first(kids: &[formula::Outline]) -> impl Iterator<Item = &formula::Outli
 
 /// The conditions that hold, in words, for a notice: a group that holds reads as "all of: a, b".
 pub(super) fn hit_words(o: &formula::Outline, opp: &str) -> String {
-    use crate::i18n::t;
+    use play::i18n::t;
     match o {
         formula::Outline::Cond { shape, .. } => unfit_words(shape, opp),
         formula::Outline::Group { any, kids, .. } => {
@@ -147,8 +147,8 @@ pub(super) fn unfit_ask(
 /// One condition of the opponent's decline formula in words, as a state of the request that the
 /// condition looks for ("not synchro", "the main time under 3 min 20 s").
 fn unfit_words(shape: &formula::Shape, owner: &str) -> String {
-    use crate::i18n::{t, tf};
     use formula::{Cmp, Shape};
+    use play::i18n::{t, tf};
     let key = |k: &str| format!("backend.unfit.{k}");
     let other = || t(&key("other"));
     // The clock variables come in pairs (`mt1` / `ot1`): the owner's and the asker's are worded alike.

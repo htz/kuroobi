@@ -40,7 +40,6 @@ app:
   ggs:
     connected: "Connected"
     fetch_failed: "Could not fetch the game record"
-    no_auto_login: " Stopped the automatic GGS login."
     offline: "Not connected"
     switch_account: "Switch account"
   learn:
@@ -418,8 +417,8 @@ engine:
     stop_game_title: "Stop the game and analyze"
   toast:
     black_flagged: "Black ran out of time"
-    no_analysis_during_ggs: "Analysis is held back during a GGS game"
-    no_local_during_ggs: "A local game cannot start during a GGS game"
+    no_analysis_during_match: "Analysis is held back during a match"
+    no_local_during_match: "A local game cannot start during another match"
     no_record: "No game record"
     white_flagged: "White ran out of time"
 err:
@@ -437,8 +436,8 @@ err:
   bad_formula_kind: "Invalid match-request handling type ({kind})"
   bad_log_channel: "Invalid search log channel (\".\" followed by 1-7 letters, digits, _ or -)"
   bad_square: "That square does not exist"
-  busy_ggs_analysis: "No analysis during a GGS game"
-  busy_ggs_search: "No local search during a GGS game (please wait until it ends)"
+  busy_analysis: "No analysis during a match"
+  busy_search: "No local search during another match (please wait until it ends)"
   chat_target_and_text_required: "A recipient and a message are required"
   engine_not_ready: "KUROOBI is not ready yet"
   game_not_in_archive: "That game is not in the archive"
@@ -1317,7 +1316,7 @@ settings:
   threads:
     auto: "{n} (auto)"
     label: "Threads"
-    note: "The parallelism used by local games, study, learning and GGS games."
+    note: "The parallelism used by games, study and learning."
   title: "Settings"
   tourney:
     add: "Add"
@@ -1330,8 +1329,6 @@ settings:
     no_one: "Choose at least one"
     player: "Player name"
     remove: "Remove"
-  view:
-    facing_help: "Applies to GGS games too"
   weights:
     again: "Try Again"
     cancel: "Cancel"

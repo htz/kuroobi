@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:release": "tsc --noEmit && vite build --mode release",
     "check": "node tools/no-stale-js.mjs && tsc --noEmit && eslint src-ui",
     "lint": "eslint src-ui"
   },

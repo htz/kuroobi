@@ -5,7 +5,7 @@ Screen switching on the left of the window. The logo at the top, then the local 
 
 ## Props
 - `items` (required): the local items. Pass `navLocal()` as is.
-- `ggsItems` (required): the GGS items. Built with `ggsNav(conn, badges)`. When not connected, only the single item "Log in"; when connected, Play / observe / Lobby / Players / Results / Chat / Tournaments / Console.
+- `ggsItems` (required): the GGS items. Built with `ggsNav(conn, badges)`. An empty list draws no heading, and with no `sections` either, no rule. When not connected, only the single item "Log in"; when connected, Play / observe / Lobby / Players / Results / Chat / Tournaments / Console.
 - `conn` (required): `'offline' | 'connecting' | 'logging-in' | 'online'`. The colour of the dot by the GGS heading (`sub` / `gold` / `ok`).
 - `active` (required) and `onSelect`: the selected item and switching it.
 - `footer`: what goes at the bottom. In the app, a single settings `NavRow`.

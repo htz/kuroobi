@@ -15,7 +15,7 @@ export function useEngineSettings(g: Game, learnGgs: boolean, bookTolLocal: numb
   useEffect(() => { api.setBookTolerance(bookTolLocal).catch(() => {}); }, [bookTolLocal]);
 
   useEffect(() => { api.setLearn(g.learnOn).catch(() => {}); }, [g.learnOn]);
-  useEffect(() => { ggsApi.setLearn(learnGgs).catch(() => {}); }, [learnGgs]);
+  useEffect(() => { if (__DEVELOPER__) ggsApi.setLearn(learnGgs).catch(() => {}); }, [learnGgs]);
 }
 
 /** `hold`: the graph analysis has the engine, so the live evals wait until it is done. */
@@ -131,7 +131,7 @@ export function useGraph(g: Game, ggsMatch: boolean, ask: Ask) {
     const v = g.view;
     if (!v) { g.say(t('engine.toast.no_record'), 'gold'); return; }
     if (busy) return;
-    if (ggsMatch) { g.say(t('engine.toast.no_analysis_during_ggs'), 'gold'); return; }
+    if (ggsMatch) { g.say(t('engine.toast.no_analysis_during_match'), 'gold'); return; }
     if (g.playing || g.thinking) {
       if (!await ask({
         title: t('engine.ask.stop_game_title'),
@@ -195,7 +195,7 @@ export function useStartGame(
 ) {
   return useCallback(async () => {
     if (g.playing) { g.stop(); return; }
-    if (ggsMatch) { g.say(t('engine.toast.no_local_during_ggs'), 'gold'); return; }
+    if (ggsMatch) { g.say(t('engine.toast.no_local_during_match'), 'gold'); return; }
     if (graph.busy) {
       if (!await ask({
         title: t('engine.ask.stop_analysis_title'),

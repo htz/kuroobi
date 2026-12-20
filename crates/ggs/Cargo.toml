@@ -10,7 +10,7 @@ name = "kuroobi-ggs"
 path = "src/main.rs"
 
 [dependencies]
-kuroobi = { path = "../..", default-features = false }
+kuroobi = { path = "../.." }
 play = { path = "../play" }
 socket2 = "0.6"
 serde = { version = "1", features = ["derive"] }

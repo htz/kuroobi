@@ -3,10 +3,11 @@ import type { Cell } from './components/board';
 import { minSec } from './ggs';
 import { t } from './i18n';
 import { useSnapshot } from './snapshot';
-import type { FsBotRow, FsResult, FsTables } from './types';
+import type { FsBotRow, FsResult, FsTables, FsSnapshot } from './types';
 import { sumBoards, type TrendPoint } from './ggsui';
 
-export const useFs = () => useSnapshot('FlipSight', onFsSnapshot, fsApi.snapshot);
+const useLive = () => useSnapshot('FlipSight', onFsSnapshot, fsApi.snapshot);
+export const useFs = __DEVELOPER__ ? useLive : (): FsSnapshot | null => null;
 
 /** The board component's order (file * 8 + rank) from the site's (a1 = 0, b1 = 1, ...). */
 export const boardIndex = (i: number): number => (i % 8) * 8 + Math.floor(i / 8);

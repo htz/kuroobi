@@ -16,7 +16,10 @@ use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::{ggs, App};
+use ::ggs::client::control_socket_path;
+
+use crate::developer::COMMANDS;
+use crate::App;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FORCED_OFF: AtomicBool = AtomicBool::new(false);
@@ -24,14 +27,14 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// What a client connects to: the socket's path, or the pipe standing in for it.
 fn endpoint() -> std::path::PathBuf {
-    let path = ggs::control_socket_path();
+    let path = control_socket_path();
     #[cfg(windows)]
     let path = kuroobi::resources::control_pipe(&path);
     path
 }
 
 fn conf_path() -> std::path::PathBuf {
-    crate::config_dir().join("control.conf")
+    play::env::config_dir().join("control.conf")
 }
 
 /// The saved switch: on unless turned off in Settings.
@@ -126,7 +129,7 @@ fn start() {
     let Some(app) = APP.get().cloned() else {
         return;
     };
-    let path = ggs::control_socket_path();
+    let path = control_socket_path();
     if ACTIVE.load(Relaxed) || UnixStream::connect(&path).is_ok() {
         return; // already ours, or another GUI launched from the same folder answers there
     }
@@ -150,7 +153,7 @@ fn start() {
 pub fn stop() {
     #[cfg(unix)]
     if ACTIVE.swap(false, Relaxed) {
-        let path = ggs::control_socket_path();
+        let path = control_socket_path();
         // Wakes the accept loop so it sees the switch and drops the listener.
         let _ = UnixStream::connect(&path);
         let _ = std::fs::remove_file(path);
@@ -178,8 +181,6 @@ fn serve(app: &AppHandle, from: impl std::io::Read, mut to: impl Write) {
     };
     let _ = writeln!(to, "{reply}");
 }
-
-include!(concat!(env!("OUT_DIR"), "/control_commands.rs"));
 
 type Answer = mpsc::Sender<Result<Value, String>>;
 

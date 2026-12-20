@@ -10,15 +10,27 @@ default-run = "kuroobi-gui"
 name = "kuroobi-gui"
 path = "src/main.rs"
 
+[features]
+default = ["developer"]
+# What only KUROOBI's developers use: GGS, FlipSight, the control socket and the environment variables.
+# The app handed out (`tools/bundle-app.sh`) is built without it.
+developer = [
+    "dep:flipsight",
+    "dep:ggs",
+    "dep:tauri-plugin-notification",
+    "kuroobi/developer",
+    "play/developer",
+]
+
 [dependencies]
 kuroobi = { path = "../..", default-features = false }
-ggs = { path = "../ggs" }
-flipsight = { path = "../flipsight" }
-play = { path = "../play" }
-weights = { path = "../weights", default-features = false }
+ggs = { path = "../ggs", optional = true }
+flipsight = { path = "../flipsight", optional = true }
+play = { path = "../play", default-features = false }
+weights = { path = "../weights" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tauri-plugin-notification = "2"
+tauri-plugin-notification = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sys-locale = "0.3.2"

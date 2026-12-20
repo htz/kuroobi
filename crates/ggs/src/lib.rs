@@ -7,9 +7,7 @@ use kuroobi::Position;
 use play::confidence_pct;
 
 pub mod client;
-pub mod env;
 pub mod formula;
-pub mod i18n;
 pub mod net;
 
 /// What the app around a client provides: where the state goes, how to tell the user, and

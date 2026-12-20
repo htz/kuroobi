@@ -67,6 +67,7 @@ export function Nav({ items, ggsItems, conn, active, onSelect, footer, sections 
   /** Nothing but the footer can be pressed. */
   locked?: boolean;
 }) {
+  const servers = [{ key: 'ggs', title: 'GGS', conn, items: ggsItems }, ...sections].filter((s) => s.items.length > 0);
   return (
     <nav className="k-nav" style={{
       flex: 'none', background: 'var(--panel)',
@@ -80,8 +81,8 @@ export function Nav({ items, ggsItems, conn, active, onSelect, footer, sections 
       <div style={{ padding: 'var(--sp-1) var(--sp-2) 0', display: 'flex', flexDirection: 'column', gap: 1 }}>
         {items.map(i => <NavRow key={i.id} item={i} active={active === i.id} onSelect={onSelect} />)}
       </div>
-      <div className="k-nav-rule" />
-      {[{ key: 'ggs', title: 'GGS', conn, items: ggsItems }, ...sections].map(sec => (
+      {servers.length > 0 && <div className="k-nav-rule" />}
+      {servers.map(sec => (
         <React.Fragment key={sec.key}>
           <div className="k-nav-section" style={{
             margin: 'var(--sp-4) 0 6px', padding: '0 18px', alignItems: 'center', gap: 'var(--sp-2)',

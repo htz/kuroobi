@@ -22,7 +22,7 @@ fn main() -> ExitCode {
         base: "https://othelloclub.com".into(),
         token,
         // Per leg: a match's two legs think at once on half the configured threads.
-        threads: (ggs::env::search_threads(&ggs::env::resources()) / 2).max(1),
+        threads: (play::env::search_threads(&play::env::resources()) / 2).max(1),
         weights: None,
         use_book: false,
         margin: 2.0,

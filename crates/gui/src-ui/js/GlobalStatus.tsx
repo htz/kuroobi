@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ggsApi, type ActivityView, type SavedServer } from './api';
+import { ggsApi, type ActivityView } from './api';
 import type { Account, FsSnapshot, GgsSnapshot } from './types';
 import { t } from './i18n';
 import { Caption, popoverStyle, StatusBar, useDismiss } from './components/layout';
 import { Dot } from './components/primitives';
 import { askSheet } from './AskSheet';
-import { byServer, serverName } from './SettingsScreen';
+import { byServer, serverName, useServers } from './SettingsScreen';
 import { useNow } from './ggsui';
 import { openNewLogin } from './ggs/Login';
 
@@ -38,9 +38,9 @@ const B = ({ children }: { children: React.ReactNode }) => (
  * The bar shows the whole app, never one screen. Left: what is running now (it appears and goes away).
  * Right: what is always there — CPU, memory and the GGS connection (FlipSight's too once a bot is saved).
  */
-export function GlobalStatus({ snap, fs, cpu, analyzing, thinking, thinkSecs, nodes, nps, servers }: {
+export function GlobalStatus({ snap, fs, cpu, analyzing, thinking, thinkSecs, nodes, nps }: {
   snap: GgsSnapshot | null; fs: FsSnapshot | null; cpu: ActivityView | null; analyzing: { done: number; total: number } | null;
-  thinking: boolean; thinkSecs: number; nodes: number; nps: number; servers: SavedServer[];
+  thinking: boolean; thinkSecs: number; nodes: number; nps: number;
 }) {
   const online = snap?.conn === 'online';
   const auto = online && snap!.standby.enabled;
@@ -55,7 +55,7 @@ export function GlobalStatus({ snap, fs, cpu, analyzing, thinking, thinkSecs, no
   return (
     <StatusBar
       left={<>
-        {auto && (
+        {__DEVELOPER__ && auto && (
           <button type="button" className="k-press" onClick={() => askSheet.open({ repeat: true })}
                   title={t('status.auto_title')}
                   style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', height: 'var(--h-chip)',
@@ -80,8 +80,8 @@ export function GlobalStatus({ snap, fs, cpu, analyzing, thinking, thinkSecs, no
                       value={String(Math.round(cpu.cpu))} unit="%" />}
         {cpu && <Load label={t('app.meter.memory')} ratio={cpu.mem_total > 0 ? cpu.mem / cpu.mem_total : 0}
                       value={(cpu.mem / 1e9).toFixed(1)} unit={' ' + t('unit.gb')} />}
-        <GgsConn snap={snap} servers={servers} />
-        {fs && fs.bots.length > 0 && <FsConn fs={fs} />}
+        {__DEVELOPER__ && <GgsConn snap={snap} />}
+        {__DEVELOPER__ && fs && fs.bots.length > 0 && <FsConn fs={fs} />}
       </>} />
   );
 }
@@ -100,7 +100,8 @@ function FsConn({ fs }: { fs: FsSnapshot }) {
 }
 
 /** "GGS Connected (alice · Local)"; clicking it opens the account switcher above the bar. */
-function GgsConn({ snap, servers }: { snap: GgsSnapshot | null; servers: SavedServer[] }) {
+function GgsConn({ snap }: { snap: GgsSnapshot | null }) {
+  const { servers } = useServers();
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<Account[]>([]);
   const box = useRef<HTMLSpanElement>(null);

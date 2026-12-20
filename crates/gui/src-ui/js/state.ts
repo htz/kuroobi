@@ -159,8 +159,8 @@ export function useGame(clockSecs: number, learnOn: boolean) {
       if (hintsHeld.current) return;
       await api.analyzeLive();
     } catch (e) {
-      // During a GGS game the engine is the game's: the evals just stay off, without a message.
-      if (String(e) !== 'err.busy_ggs_analysis') say(tErr(e));
+      // During a match the engine is the game's: the evals just stay off, without a message.
+      if (String(e) !== 'err.busy_analysis') say(tErr(e));
     }
   }, [view, autoHint, thinking, boardShown, playing, engineSides, pushLevels, say]);
 

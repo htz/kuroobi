@@ -1186,7 +1186,6 @@ dependencies = [
 name = "flipsight"
 version = "0.1.0"
 dependencies = [
- "ggs",
  "kuroobi",
  "libc",
  "play",
@@ -2911,6 +2910,9 @@ name = "play"
 version = "0.1.0"
 dependencies = [
  "kuroobi",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

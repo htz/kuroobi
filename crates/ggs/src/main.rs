@@ -194,7 +194,7 @@ fn credentials(args: &Args) -> Result<(String, String), String> {
     }
     let s = std::fs::read_to_string(&args.credentials)
         .map_err(|e| format!("need --login/--pw or {} ({e})", args.credentials.display()))?;
-    ggs::env::login_line(&s)
+    ggs::client::login_line(&s)
         .ok_or_else(|| format!("bad credentials file {}", args.credentials.display()))
 }
 
@@ -215,7 +215,7 @@ fn play(args: &Args, config: EngineConfig) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    ggs::i18n::set(ggs::i18n::from_locale(
+    play::i18n::set(play::i18n::from_locale(
         include_str!("../../gui/src-ui/locales/en.yaml"),
         "backend.",
     ));

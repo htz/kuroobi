@@ -1,7 +1,7 @@
 import { isWindows, setTitleBarTheme } from './platform';
 import type { ExportFormat } from './api';
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, developerApi } from './api';
 import { backendStrings, resolveLang, setLang, type LangPref } from './i18n';
 
 export type Theme = 'os' | 'dark' | 'light';
@@ -79,14 +79,14 @@ export function usePrefs() {
 
   const [forced, setForced] = useState<Theme | ''>('');
   useEffect(() => {
-    void api.themeOverride()
+    if (__DEVELOPER__) void developerApi.themeOverride()
       .then((t) => { if (t === 'light' || t === 'dark') setForced(t); })
       .catch(() => { /* simply inert outside Tauri or on old binaries */ });
   }, []);
 
   const [forcedLang, setForcedLang] = useState<LangPref | ''>('');
   useEffect(() => {
-    void api.langOverride()
+    if (__DEVELOPER__) void developerApi.langOverride()
       .then((l) => { if (l === 'en' || l === 'ja') setForcedLang(l); })
       .catch(() => { /* inert outside Tauri or on older binaries */ });
   }, []);

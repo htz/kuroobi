@@ -3,6 +3,7 @@ import type { Account, BookNode, ClockView, EvalPoint, FsResult, FsResultsView, 
 const core = () => window.__TAURI__?.core;
 
 export function jsLog(msg: unknown): void {
+  if (!__DEVELOPER__) return;
   try {
     void core()?.invoke('js_log', { msg: String(msg) });
   } catch {
@@ -56,18 +57,12 @@ export const api = {
   setUseBook: (on: boolean) => call<void>('set_use_book', { on }),
   setLearn: (on: boolean) => call<void>('set_learn', { on }),
   setBookTolerance: (discs: number) => call<void>('set_book_tolerance', { discs }),
-  envOverrides: () => call<[string, string][]>('env_overrides'),
   learnGame: (myColor: string) => call<void>('learn_game', { myColor }),
   learnLog: () => call<LearnEntry[]>('learn_log', {}),
   learnUndo: (at: number, kifu: string) => call<number>('learn_undo', { at, kifu }),
   hasBook: () => call<boolean>('has_book', {}),
   engineReady: () => call<void>('engine_ready', {}),
-  controlInfo: () => call<ControlInfo>('control_info', {}),
-  setControl: (on: boolean) => call<void>('set_control', { on }),
   bookNode: (kifu: string) => call<BookNode>('book_node', { kifu }),
-  autoplay: () => call<string>('autoplay', {}),
-  themeOverride: () => call<string>('theme_override', {}),
-  langOverride: () => call<string>('lang_override', {}),
   systemLang: () => call<string>('system_lang', {}),
   weightsStatus: () => call<WeightsStatus>('weights_status', {}),
   weightsCheck: () => call<void>('weights_check', {}),
@@ -101,6 +96,16 @@ export const api = {
   activity: () => call<ActivityView>('activity_status', {}),
   setBackendStrings: (strings: Record<string, string>) =>
     call('set_backend_strings', { strings }),
+};
+
+/** The environment variables' overrides and the control socket's switch. */
+export const developerApi = {
+  envOverrides: () => call<[string, string][]>('env_overrides'),
+  controlInfo: () => call<ControlInfo>('control_info', {}),
+  setControl: (on: boolean) => call<void>('set_control', { on }),
+  autoplay: () => call<string>('autoplay', {}),
+  themeOverride: () => call<string>('theme_override', {}),
+  langOverride: () => call<string>('lang_override', {}),
 };
 
 export type ExportFormat = 'moves' | 'ggf' | 'board_moves' | 'board';
@@ -137,9 +142,9 @@ export interface ActivityView {
   local_threads: number;
   learn: [number, number] | null;
   learn_paused: boolean;
-  ggs_match: boolean;
-  ggs_thinking: boolean;
-  ggs_threads: number;
+  ggs_match?: boolean;
+  ggs_thinking?: boolean;
+  ggs_threads?: number;
   cpu: number;
   cores: number;
   mem: number;

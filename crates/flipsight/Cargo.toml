@@ -10,9 +10,8 @@ name = "kuroobi-flipsight"
 path = "src/main.rs"
 
 [dependencies]
-kuroobi = { path = "../..", default-features = false }
+kuroobi = { path = "../.." }
 play = { path = "../play" }
-ggs = { path = "../ggs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"

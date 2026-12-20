@@ -40,7 +40,7 @@ impl Pauser {
     fn note(&self, msg: &str) {
         crate::log(msg);
         let line = format!("{} {msg}", crate::clock_text());
-        ggs::env::append_line(&self.log, &line);
+        play::env::append_line(&self.log, &line);
     }
 
     /// Stops the jobs while `on`; resumes the ones it stopped once off, unless a GGS game holds them.

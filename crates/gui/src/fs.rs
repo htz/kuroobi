@@ -19,7 +19,7 @@ impl manager::Host for FsHost {
         let _ = self.app.emit("fs", snapshot);
     }
     fn notify(&self, title: &str, body: &str) {
-        crate::notify(&self.app, title, body);
+        crate::developer::notify(&self.app, title, body);
     }
 }
 
@@ -54,19 +54,19 @@ fn wait_until(cond: impl Fn() -> bool) {
 
 /// Sends `cmd`, logging out of GGS first when it is on; refused while a GGS game is on.
 fn after_ggs(app: &State<App>, cmd: Cmd) -> Result<(), String> {
-    let snap = crate::ggs_snap_arc(app);
+    let snap = crate::ggs::snapshot(app);
     let on = snap
         .as_ref()
         .is_some_and(|s| s.lock().unwrap().conn != "disconnected");
     if !on {
         return send(app, cmd);
     }
-    if crate::ggs_match_in(&snap) {
+    if crate::ggs::match_in(&snap) {
         return Err("err.fs_ggs_playing".into());
     }
     let tx = fs_tx(app)?;
     ::ggs::client::clear_auto();
-    crate::ggs_send(app, ::ggs::client::Cmd::Disconnect)?;
+    crate::ggs::send(app, ::ggs::client::Cmd::Disconnect)?;
     std::thread::spawn(move || {
         if let Some(s) = &snap {
             wait_until(|| s.lock().unwrap().conn == "disconnected");

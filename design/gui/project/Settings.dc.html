@@ -14,6 +14,7 @@
 <style>
 x-import{display:contents}
 @media (max-width:1040px){.k-nav-ov .k-nav-label{display:none}.k-nav-ov .k-nav-row{justify-content:center;padding:0}}
+.k-release .k-nav-rule,.k-release .k-nav-section{display:none}
 .k-scroll{overflow-y:scroll!important}
 .k-scroll::-webkit-scrollbar-track{background:var(--track);border-radius:9px}
 body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--ff)}
@@ -24,7 +25,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.AppFrame">
 <x-import component-from-global-scope="KuroobiUI.WindowBar" title="設定"></x-import>
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Body">
-<div style="position: relative; flex: none; display: flex">
+<div class="{{navCls}}" style="position: relative; flex: none; display: flex">
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Nav" items="{{navLocal}}" ggs-items="{{ggsItems}}" conn="{{navConn}}" active="ggs-settings" locked="{{wNone}}"></x-import>
 <div class="k-nav-ov" style="position: absolute; left: 0; right: 1px; bottom: 0; padding: var(--sp-2); border-top: 1px solid var(--border); background: var(--panel)">
 <button type="button" class="k-nav-row k-row k-on" aria-current="page" style="width: 100%; height: var(--h-field); display: flex; align-items: center; gap: var(--sp-3); border: 0; border-radius: var(--r-2); font: inherit; font-size: var(--fs-4); background: var(--accent-dim); color: var(--on-accent); font-weight: 600"><span style="flex: none; display: grid; place-items: center"><x-import component-from-global-scope="KuroobiUI.Icon" name="prefs"></x-import></span><span class="k-nav-label">設定</span></button>
@@ -100,7 +101,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">スレッド</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
 <x-import component-from-global-scope="KuroobiUI.Select" value="12" options="{{threadOpts}}"></x-import>
-<span style="font-size: var(--fs-6); color: var(--sub)">ローカル対局・検討・学習・GGS 対局が使う並列数</span>
+<span style="font-size: var(--fs-6); color: var(--sub)">対局・検討・学習が使う並列数</span>
 </div>
 </div>
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
@@ -187,7 +188,6 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">盤の向き</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
 <x-import component-from-global-scope="KuroobiUI.Segmented" value="auto" options="{{facingOpts}}"></x-import>
-<span style="font-size: var(--fs-6); color: var(--sub)">GGS の対局にも効く</span>
 </div>
 </div>
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
@@ -471,13 +471,13 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </x-import>
 </x-import>
 <div style="height: var(--h-status); flex: none; background: var(--bg); border-top: 1px solid var(--border); display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-4); font-size: var(--fs-6); color: var(--sub); white-space: nowrap">
-<span style="display: flex; align-items: center; gap: var(--sp-1)"><x-import component-from-global-scope="KuroobiUI.Dot" tone="ok"></x-import>自動対局中</span>
+<sc-if value="{{online}}" hint-placeholder-val="{{true}}"><span style="display: flex; align-items: center; gap: var(--sp-1)"><x-import component-from-global-scope="KuroobiUI.Dot" tone="ok"></x-import>自動対局中</span></sc-if>
 <span style="display: flex; align-items: center; gap: var(--sp-1)"><x-import component-from-global-scope="KuroobiUI.Dot" tone="accent"></x-import>思考中 <b style="color: var(--text); font-weight: 600">3.2</b> 秒</span>
 <span>ノード <b style="color: var(--text); font-weight: 600">5,870 万</b></span>
 <span>速度 <b style="color: var(--text); font-weight: 600">18.3</b> Mnps</span>
 <span style="margin-left: auto; display: flex; align-items: center; gap: var(--sp-1)">CPU <span aria-hidden="true" style="display: inline-block; width: 32px; height: 4px; border-radius: var(--r-pill); background: var(--track); overflow: hidden"><span style="display: block; height: 100%; width: 38%; background: var(--ok)"></span></span><b style="color: var(--text); font-weight: 600">305</b>%</span>
 <span style="display: flex; align-items: center; gap: var(--sp-1)">メモリ <span aria-hidden="true" style="display: inline-block; width: 32px; height: 4px; border-radius: var(--r-pill); background: var(--track); overflow: hidden"><span style="display: block; height: 100%; width: 39%; background: var(--ok)"></span></span><b style="color: var(--text); font-weight: 600">6.2</b> GB</span>
-<span>GGS <b style="color: var(--text); font-weight: 600">接続中</b> (alice)</span>
+<sc-if value="{{online}}" hint-placeholder-val="{{true}}"><span>GGS <b style="color: var(--text); font-weight: 600">接続中</b> (alice)</span></sc-if>
 </div>
 </x-import>
 <!-- Confirmation: delete account (danger) -->
@@ -507,13 +507,15 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"applied":{"editor":"select","options":["no","yes"],"default":"no"},"book":{"editor":"select","options":["loaded","missing"],"default":"loaded"},"dialog":{"editor":"select","options":["none","delete-account","server","password","password-bad"],"default":"none"},"weights":{"editor":"select","options":["latest","own","own-only","checking","checked","check-failed","update","downloading","failed","none","none-checking","none-downloading","none-offline","none-refused"],"default":"latest"},"cat":{"editor":"select","options":["engine","view","ai","me","account","play","form"],"default":"account"},"ai":{"editor":"select","options":["listening","closed","taken"],"default":"listening"},"client":{"editor":"select","options":["claude","desktop","cursor","codex","gemini","vscode"],"default":"claude"},"copied":{"editor":"select","options":["no","yes"],"default":"no"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"release":{"editor":"select","options":["no","yes"],"default":"no"},"applied":{"editor":"select","options":["no","yes"],"default":"no"},"book":{"editor":"select","options":["loaded","missing"],"default":"loaded"},"dialog":{"editor":"select","options":["none","delete-account","server","password","password-bad"],"default":"none"},"weights":{"editor":"select","options":["latest","own","own-only","checking","checked","check-failed","update","downloading","failed","none","none-checking","none-downloading","none-offline","none-refused"],"default":"latest"},"cat":{"editor":"select","options":["engine","view","ai","me","account","play","form"],"default":"account"},"ai":{"editor":"select","options":["listening","closed","taken"],"default":"listening"},"client":{"editor":"select","options":["claude","desktop","cursor","codex","gemini","vscode"],"default":"claude"},"copied":{"editor":"select","options":["no","yes"],"default":"no"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const ui = window.KuroobiUI;
     if (ui && ui.setLang) ui.setLang('ja');
     // Category shown: 'account' | 'play' | 'form' | 'tourney'
     const cat = this.props.cat ?? 'account';
+    // The build handed out: no GGS, FlipSight or AI control
+    const release = this.props.release === 'yes';
     const server = '127.0.0.1:15000';
     const isPublic = server === 'skatgame.net:5000';
     const logChannel = '.kuro';
@@ -536,7 +538,7 @@ class Component extends DCLogic {
         { id: 'engine', name: 'エンジン' },
         { id: 'view', name: '表示' },
         { id: 'ai', name: 'AI 連携' },
-      ].map(mark) },
+      ].filter((c) => !release || c.id !== 'ai').map(mark) },
       { title: 'GGS', items: [
         { id: 'me', name: 'アカウント' },
         { id: 'account', name: 'サーバーとアカウント' },
@@ -544,13 +546,14 @@ class Component extends DCLogic {
       { id: 'form', name: '申し込みの条件' },
       { id: 'tourney', name: '大会' },
       ].map(mark) },
-    ];
+    ].filter((g) => !release || g.title === 'アプリ');
     return {
       yes: true,
       no: false,
       navLocal: ui ? ui.navLocal() : [],
       wNone, navConn: wNone ? 'offline' : 'online',
-      ggsItems: ui ? ui.ggsNav(wNone ? 'offline' : 'online', { 'ggs-lobby': { count: 2, alert: true }, 'ggs-play': { count: 1 }, 'ggs-chat': { count: 3, alert: true } }).filter((it) => it.id !== 'ggs-standby') : [],
+      online: !release, navCls: release ? 'k-release' : '',
+      ggsItems: ui && !release ? ui.ggsNav(wNone ? 'offline' : 'online', { 'ggs-lobby': { count: 2, alert: true }, 'ggs-play': { count: 1 }, 'ggs-chat': { count: 3, alert: true } }).filter((it) => it.id !== 'ggs-standby') : [],
       showApplied: this.props.applied === 'yes',
       noop: () => {},
       catGroups,

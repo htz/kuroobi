@@ -449,7 +449,7 @@ export function ViewSettings({ prefs, setPref }: {
                                { value: '120', label: t('settings.flip.fast') },
                                { value: '240', label: t('settings.flip.slow') }]} />
         </SettingRow>
-        <SettingRow label={t('settings.board.facing')} help={t('settings.view.facing_help')}>
+        <SettingRow label={t('settings.board.facing')}>
           <Segmented value={prefs.facing} onChange={(v) => setPref('facing', v)} options={[
             { value: 'black', label: t('settings.facing.black') },
             { value: 'white', label: t('settings.facing.white') },

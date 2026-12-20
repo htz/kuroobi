@@ -37,7 +37,9 @@ rand = "0.8"
 criterion = "0.5"
 
 [features]
-default = []
+default = ["developer"]
+# What only a checkout's developers use: the weights found in the checkout or where `KUROOBI_WEIGHTS_DIR` says.
+developer = []
 # GPU training (`nnue_train --gpu`).
 gpu = ["dep:wgpu", "dep:bytemuck"]
 # Read `SOLVER_CHAOS` (docs/search.md), which makes the solver's aborts dense to test them, from the environment.

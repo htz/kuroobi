@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+pub mod env;
+pub mod i18n;
 mod learner;
 pub use learner::{learner, LearnDone, LearnStatus, LearnTask, LEARN_DEPTH};
 

@@ -4,7 +4,8 @@ import { useSnapshot } from './snapshot';
 import { t, dateLocale } from './i18n';
 import type { GgsSnapshot, MatchView, PlayerView, UserRow } from './types';
 
-export const useGgs = () => useSnapshot('GGS', onGgsSnapshot, ggsApi.snapshot);
+const useLive = () => useSnapshot('GGS', onGgsSnapshot, ggsApi.snapshot);
+export const useGgs = __DEVELOPER__ ? useLive : (): GgsSnapshot | null => null;
 
 interface ClockBase {
   match: MatchView;

@@ -177,24 +177,24 @@ pub struct Tables {
     /// The app's midgame and endgame bits.
     pub app: [u32; 2],
     #[serde(flatten)]
-    pub range: ggs::env::TableRange,
+    pub range: play::env::TableRange,
     /// This machine's memory, in bytes.
     pub memory: u64,
 }
 
 fn tables() -> Tables {
-    let res = ggs::env::resources();
+    let res = play::env::resources();
     Tables {
         app: [res.hash_mid_bits(), res.hash_end_bits()],
-        range: ggs::env::table_range(),
-        memory: ggs::env::total_memory(),
+        range: play::env::table_range(),
+        memory: play::env::total_memory(),
     }
 }
 
 /// A bot's midgame and endgame table bits: its own, else the app's.
 fn hash_of(b: &Saved) -> (u32, u32) {
-    let res = ggs::env::resources();
-    let max = ggs::env::hash_bits_max();
+    let res = play::env::resources();
+    let max = play::env::hash_bits_max();
     let pick = |i: usize, app: u32| {
         b.hash[i]
             .unwrap_or(app)
@@ -209,7 +209,7 @@ pub struct Handle {
 }
 
 pub fn dir() -> PathBuf {
-    ggs::env::config_dir().join("flipsight")
+    play::env::config_dir().join("flipsight")
 }
 
 fn store_path() -> PathBuf {
@@ -870,8 +870,8 @@ impl Manager {
                 if conn == "refused" && !r.told_refused {
                     r.told_refused = true;
                     self.host.notify(
-                        &ggs::i18n::t("backend.notify.fs_refused_title"),
-                        &ggs::i18n::tf("backend.notify.fs_refused_body", &[("name", &b.name)]),
+                        &play::i18n::t("backend.notify.fs_refused_title"),
+                        &play::i18n::tf("backend.notify.fs_refused_body", &[("name", &b.name)]),
                     );
                 }
             }

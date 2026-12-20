@@ -1,6 +1,6 @@
 import { isWindows } from './platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer, type WeightsStatus } from './api';
+import { api, developerApi, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer, type WeightsStatus } from './api';
 import type { Account, GgsSnapshot } from './types';
 import type { Prefs } from './prefs';
 import { DEFAULT_DECLINE, fingerKey, gtypeLabel } from './ggs';
@@ -21,16 +21,17 @@ export const SETTINGS_CATS = ['engine', 'view', 'ai', 'ggs-me', 'ggs-account', '
 export type SettingsCat = typeof SETTINGS_CATS[number];
 
 const groups = (): { title: string; items: [SettingsCat, string][] }[] => [
-  { title: t('settings.group.app'), items: [['engine', t('settings.tab.engine')], ['view', t('settings.tab.view')], ['ai', t('settings.tab.ai')]] },
-  {
+  { title: t('settings.group.app'), items: [['engine', t('settings.tab.engine')], ['view', t('settings.tab.view')],
+    ...(__DEVELOPER__ ? [['ai', t('settings.tab.ai')] as [SettingsCat, string]] : [])] },
+  ...(__DEVELOPER__ ? [{
     title: 'GGS', items: [
       ['ggs-me', t('settings.cat.me')],
       ['ggs-account', t('settings.cat.account')],
       ['ggs-play', t('settings.cat.play')],
       ['ggs-form', t('settings.cat.form')],
       ['ggs-tourney', t('settings.cat.tourney')],
-    ],
-  },
+    ] as [SettingsCat, string][],
+  }] : []),
 ];
 
 export function settingsTitle(cat: SettingsCat): string {
@@ -75,6 +76,7 @@ export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLo
           {cat === 'engine' && <FilesSettings weights={weights} />}
           {cat === 'engine' && <EngineSettings learn={learn} />}
           {cat === 'view' && <ViewSettings prefs={prefs} setPref={setPref} />}
+          {__DEVELOPER__ && <>
           {cat === 'ai' && <AiSettings />}
           {cat === 'ggs-me' && (snap && snap.conn === 'online' ? <GgsMeSettings snap={snap} /> : <Offline />)}
           {cat === 'ggs-account' && <GgsAccountSettings snap={snap} onLogin={onLogin} />}
@@ -84,6 +86,7 @@ export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLo
             ? <GgsFormSettings snap={snap} /> : <Offline />)}
           {cat === 'ggs-tourney' && (snap && snap.conn === 'online'
             ? <GgsTourneySettings snap={snap} /> : <Offline />)}
+          </>}
         </div>
       </div>
     </div>
@@ -145,7 +148,7 @@ function CopyButton({ text }: { text: string }) {
 function AiSettings() {
   const [info, setInfo] = useState<ControlInfo | null>(null);
   const [err, setErr] = useState('');
-  const load = useCallback(() => { void api.controlInfo().then(setInfo).catch((x) => setErr(tErr(x))); }, []);
+  const load = useCallback(() => { void developerApi.controlInfo().then(setInfo).catch((x) => setErr(tErr(x))); }, []);
   useEffect(() => {
     load();
     const off = onApp('control-changed', load);
@@ -164,7 +167,7 @@ function AiSettings() {
         <SettingRow label={t('settings.ai.accept')} help={t('settings.ai.help')} error={err || undefined}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', height: 'var(--h-ctrl)' }}>
             <SettingToggle checked={info.enabled} onChange={(on) => {
-              void api.setControl(on).then(() => { setErr(''); markApplied(); load(); })
+              void developerApi.setControl(on).then(() => { setErr(''); markApplied(); load(); })
                 .catch((x) => setErr(tErr(x)));
             }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-0)', fontSize: 'var(--fs-5)' }}>

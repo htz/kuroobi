@@ -14,6 +14,7 @@
 <style>
 x-import{display:contents}
 @media (max-width:1040px){.k-nav-ov .k-nav-label{display:none}.k-nav-ov .k-nav-row{justify-content:center;padding:0}}
+.k-release .k-nav-rule,.k-release .k-nav-section{display:none}
 .k-scroll{overflow-y:scroll!important}
 .k-scroll::-webkit-scrollbar-track{background:var(--track);border-radius:9px}
 body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--ff)}
@@ -26,7 +27,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.AppFrame">
 <x-import component-from-global-scope="KuroobiUI.WindowBar" title="{{winTitle}}" sub="{{winSub}}"></x-import>
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Body">
-<div style="position: relative; flex: none; display: flex">
+<div class="{{navCls}}" style="position: relative; flex: none; display: flex">
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Nav" items="{{navLocal}}" ggs-items="{{ggsItems}}" conn="online" active="{{navActive}}"></x-import>
 <div class="k-nav-ov" style="position: absolute; left: 0; right: 1px; bottom: 0; padding: var(--sp-2); border-top: 1px solid var(--border); background: var(--panel)">
 <button type="button" class="k-nav-row k-row" aria-current="false" style="width: 100%; height: var(--h-field); display: flex; align-items: center; gap: var(--sp-3); border: 0; border-radius: var(--r-2); font: inherit; font-size: var(--fs-4); background: transparent; color: var(--text); font-weight: 400"><span style="flex: none; display: grid; place-items: center"><x-import component-from-global-scope="KuroobiUI.Icon" name="prefs"></x-import></span><span class="k-nav-label">設定</span></button>
@@ -262,7 +263,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--
 </sc-if>
 <span style="margin-left: auto; display: flex; align-items: center; gap: var(--sp-1)">CPU <span aria-hidden="true" style="display: inline-block; width: 32px; height: 4px; border-radius: var(--r-pill); background: var(--track); overflow: hidden"><span style="display: block; height: 100%; width: {{cpuW}}; background: var(--ok)"></span></span><b style="color: var(--text); font-weight: 600">{{cpu}}</b>%</span>
 <span style="display: flex; align-items: center; gap: var(--sp-1)">メモリ <span aria-hidden="true" style="display: inline-block; width: 32px; height: 4px; border-radius: var(--r-pill); background: var(--track); overflow: hidden"><span style="display: block; height: 100%; width: 12%; background: var(--ok)"></span></span><b style="color: var(--text); font-weight: 600">2.1</b> GB</span>
-<span>GGS <b style="color: var(--text); font-weight: 600">接続中</b> (alice)</span>
+<sc-if value="{{online}}" hint-placeholder-val="{{true}}"><span>GGS <b style="color: var(--text); font-weight: 600">接続中</b> (alice)</span></sc-if>
 </div>
 </x-import>
 
@@ -339,7 +340,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-4)/1.6 var(--
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"select","options":["play","study","book","log"],"default":"play"},"state":{"editor":"select","options":["normal","empty","playing","confirm-new","clock","clock-custom","clock-playing","confirm-open","confirm-branch","paste","paste-filled","paste-file","export","export-ggf","settings-custom","analyzing","nobook","confirm-undo"],"default":"normal"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"release":{"editor":"select","options":["no","yes"],"default":"no"},"screen":{"editor":"select","options":["play","study","book","log"],"default":"play"},"state":{"editor":"select","options":["normal","empty","playing","confirm-new","clock","clock-custom","clock-playing","confirm-open","confirm-branch","paste","paste-filled","paste-file","export","export-ggf","settings-custom","analyzing","nobook","confirm-undo"],"default":"normal"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const ui = window.KuroobiUI;
@@ -376,6 +377,8 @@ class Component extends DCLogic {
     const LINE = 'f5d6c3d3c4f4f6f3e6e7d7c6c5b5b6b4a5e3g4g3h3c7e8d8c8f8b3a4g5h5g6h6f7g8c2d2e2f2b8';
     const screen = this.props.screen ?? 'play';
     const state = this.props.state ?? 'normal';
+    // The build handed out: no GGS, FlipSight or AI control
+    const release = this.props.release === 'yes';
     const h = window.React ? window.React.createElement : null;
     const empty = state === 'empty' || (screen === 'study' && (state === 'paste' || state === 'paste-filled' || state === 'paste-file'))
       || (screen === 'play' && (state === 'clock' || state === 'clock-custom'));
@@ -428,7 +431,8 @@ class Component extends DCLogic {
       noop: () => {},
       oneTab: [{ id: 'x', label: '' }],
       navLocal: ui ? ui.navLocal() : [],
-      ggsItems: ui ? ui.ggsNav('online', {}).filter((it) => it.id !== 'ggs-standby') : [],
+      ggsItems: ui && !release ? ui.ggsNav('online', {}).filter((it) => it.id !== 'ggs-standby') : [],
+      online: !release, navCls: release ? 'k-release' : '',
       navActive: screen === 'log' ? 'book' : screen,
       winTitle: { play: '対局', study: '検討', book: '定石', log: '定石' }[screen],
       winSub: { play: byClock ? (state === 'clock-custom' ? '4 分 30 秒 · 白' : '10 分 · 白') : 'Lv7 · 白', study: state === 'settings-custom' ? '解析 カスタム' : '解析 Lv7', book: '', log: '' }[screen],

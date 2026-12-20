@@ -2,9 +2,15 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "developer")]
 mod control;
+#[cfg(feature = "developer")]
+mod developer;
+#[cfg(feature = "developer")]
 mod fs;
-#[cfg(windows)]
+#[cfg(feature = "developer")]
+mod ggs;
+#[cfg(all(feature = "developer", windows))]
 mod pipe;
 mod weights;
 
@@ -14,45 +20,23 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
-use ::ggs::client as ggs;
-use ::ggs::env::{
-    append_line, auto_threads, config_dir, engine_config, learn_log_path, now_secs, resources,
-    resources_path, search_threads, LearnEntry, TableRange, LEARN_LOG_MAX,
-};
-use ::ggs::i18n;
 use kuroobi::engine::Engine;
 use kuroobi::game::Reversi;
 use kuroobi::{Board, Color, Position};
-
-fn notify(app: &tauri::AppHandle, title: &str, body: &str) {
-    use tauri_plugin_notification::NotificationExt;
-    let _ = app.notification().builder().title(title).body(body).show();
-}
-
-/// The GGS client's view of the app: state goes to the screen, notices to the OS.
-struct GuiHost {
-    app: tauri::AppHandle,
-    activity: Arc<Mutex<Activity>>,
-}
-
-impl ::ggs::Host for GuiHost {
-    fn publish(&self, snapshot: &ggs::Snapshot) {
-        let _ = self.app.emit("ggs", snapshot);
-    }
-    fn notify(&self, title: &str, body: &str) {
-        notify(&self.app, title, body);
-    }
-    fn local_search_running(&self) -> bool {
-        self.activity.lock().unwrap().local.is_some()
-    }
-}
+use play::env::{
+    auto_threads, engine_config, learn_log_path, now_secs, resources, resources_path,
+    search_threads, LearnEntry, TableRange, LEARN_LOG_MAX,
+};
+use play::i18n;
 
 struct App {
     game: Mutex<Reversi>,
+    #[cfg(feature = "developer")]
     fs: Mutex<Option<flipsight::manager::Handle>>,
     engine: Arc<Mutex<Option<Engine>>>,
     stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
-    ggs: Mutex<Option<ggs::Handle>>,
+    #[cfg(feature = "developer")]
+    ggs: Mutex<Option<::ggs::client::Handle>>,
     learn_on: Mutex<bool>,
     activity: Arc<Mutex<Activity>>,
     cpu_meter: Mutex<Option<(std::time::Instant, std::time::Duration)>>,
@@ -320,23 +304,6 @@ impl Drop for ActivityGuard {
     }
 }
 
-fn ggs_snap_arc(app: &State<App>) -> Option<Arc<Mutex<ggs::Snapshot>>> {
-    app.ggs.lock().unwrap().as_ref().map(|h| h.snapshot.clone())
-}
-
-fn own_match_running(s: &ggs::Snapshot) -> bool {
-    s.matches.iter().any(|m| !m.my_color.is_empty() && !m.over)
-}
-
-fn ggs_match_in(snap: &Option<Arc<Mutex<ggs::Snapshot>>>) -> bool {
-    snap.as_ref()
-        .is_some_and(|s| own_match_running(&s.lock().unwrap()))
-}
-
-fn ggs_match_active(app: &State<App>) -> bool {
-    ggs_match_in(&ggs_snap_arc(app))
-}
-
 fn same_board(a: &Board, b: &Board) -> bool {
     a.black == b.black && a.white == b.white && a.player() == b.player()
 }
@@ -468,20 +435,6 @@ fn auto_pass(game: &mut Reversi) {
     }
 }
 
-/// Weights found by searching from the launch directory are pinned, so a launch from elsewhere finds them too.
-fn remember_found_weights() {
-    let mut r = resources();
-    let unset = r.downloaded_dir().is_none()
-        && r.dir.is_none()
-        && r.endgame.is_none()
-        && r.eval.is_none()
-        && r.book.is_none();
-    if unset && std::env::var_os("KUROOBI_WEIGHTS_DIR").is_none() {
-        r.dir = Some(r.dir());
-        let _ = r.save(&resources_path());
-    }
-}
-
 fn ensure_engine_in(
     engine_slot: &Arc<Mutex<Option<Engine>>>,
     stop_slot: &Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
@@ -565,6 +518,7 @@ async fn with_engine(
 
 #[tauri::command]
 async fn engine_ready(app: State<'_, App>) -> Result<(), String> {
+    #[cfg(feature = "developer")]
     if std::env::var("KUROOBI_GGS_DEMO").is_ok() {
         return Ok(());
     }
@@ -635,21 +589,6 @@ async fn set_use_book(app: State<'_, App>, on: bool) -> Result<(), String> {
 #[tauri::command]
 async fn set_book_tolerance(app: State<'_, App>, discs: f32) -> Result<(), String> {
     with_engine(&app, move |e| e.set_book_tolerance(discs)).await
-}
-
-#[tauri::command(async)]
-fn autoplay() -> String {
-    std::env::var("KUROOBI_AUTOPLAY").unwrap_or_default()
-}
-
-#[tauri::command(async)]
-fn theme_override() -> String {
-    std::env::var("KUROOBI_THEME").unwrap_or_default()
-}
-
-#[tauri::command(async)]
-fn lang_override() -> String {
-    std::env::var("KUROOBI_LANG").unwrap_or_default()
 }
 
 #[tauri::command(async)]
@@ -756,7 +695,7 @@ fn learn_game(app: State<App>, my_color: String) -> Result<(), String> {
     if fin.black != board.black || fin.white != board.white {
         return Err("err.not_from_standard_start".into());
     }
-    ::ggs::env::learn_game(engine_config(), None, kifu, String::new(), &my_color, |r| {
+    play::env::learn_game(engine_config(), None, kifu, String::new(), &my_color, |r| {
         if let Err(e) = r {
             eprintln!("game not learned: {e}");
         }
@@ -792,7 +731,7 @@ fn hash_view() -> HashView {
     HashView {
         mid,
         end,
-        range: ::ggs::env::table_range(),
+        range: play::env::table_range(),
     }
 }
 
@@ -802,13 +741,15 @@ fn hash_sizes() -> HashView {
 }
 
 #[tauri::command(async)]
+#[cfg_attr(not(feature = "developer"), allow(unused_variables))]
 fn set_hash_sizes(app: State<'_, App>, mid: u32, end: u32) -> Result<HashView, String> {
     let lo = kuroobi::resources::HASH_BITS_MIN;
-    let [mid_max, end_max] = ::ggs::env::hash_bits_max();
+    let [mid_max, end_max] = play::env::hash_bits_max();
     let mut r = resources();
     r.hash_mid = Some(mid.clamp(lo, mid_max));
     r.hash_end = Some(end.clamp(lo, end_max));
     r.save(&resources_path())?;
+    #[cfg(feature = "developer")]
     fs::app_tables_changed(&app);
     Ok(hash_view())
 }
@@ -830,9 +771,8 @@ async fn set_local_threads(app: State<'_, App>, n: Option<u32>) -> Result<(), St
     })
     .await
     .map_err(|e| e.to_string())?;
-    if let Ok(tx) = ggs_tx(&app) {
-        let _ = tx.send(ggs::Cmd::ReloadThreads);
-    }
+    #[cfg(feature = "developer")]
+    let _ = ggs::send(&app, ::ggs::client::Cmd::ReloadThreads);
     Ok(())
 }
 
@@ -842,9 +782,9 @@ struct ActivityView {
     local_threads: u32,
     learn: Option<(u32, u32)>,
     learn_paused: bool,
-    ggs_match: bool,
-    ggs_thinking: bool,
-    ggs_threads: u32,
+    #[cfg(feature = "developer")]
+    #[serde(flatten)]
+    ggs: ggs::GgsActivity,
     cpu: f32,
     cores: u32,
     mem: u64,
@@ -867,16 +807,6 @@ fn activity_status(app: State<App>) -> ActivityView {
         *meter = Some(now);
         pct
     };
-    let (ggs_match, ggs_thinking, ggs_threads) = ggs_snap_arc(&app)
-        .map(|s| {
-            let s = s.lock().unwrap();
-            (
-                own_match_running(&s),
-                s.thinking.is_some(),
-                s.engine.threads as u32,
-            )
-        })
-        .unwrap_or((false, false, 0));
     let a = app.activity.lock().unwrap();
     let learning = play::learner().status();
     ActivityView {
@@ -884,13 +814,12 @@ fn activity_status(app: State<App>) -> ActivityView {
         local_threads: search_threads(&resources()) as u32,
         learn: learning.map(|l| (l.done, l.total)),
         learn_paused: learning.is_some_and(|l| l.paused),
-        ggs_match,
-        ggs_thinking,
-        ggs_threads,
+        #[cfg(feature = "developer")]
+        ggs: ggs::activity(&app),
         cpu,
         cores: std::thread::available_parallelism().map_or(1, |n| n.get()) as u32,
         mem: process_memory(),
-        mem_total: ::ggs::env::total_memory(),
+        mem_total: play::env::total_memory(),
     }
 }
 
@@ -1018,9 +947,8 @@ fn run_clock(app: State<App>, on: bool) -> ClockView {
 
 #[tauri::command]
 async fn think(app: State<'_, App>) -> Result<ThinkView, String> {
-    if ggs_match_active(&app) {
-        return Err("err.busy_ggs_search".into());
-    }
+    #[cfg(feature = "developer")]
+    ggs::not_while_playing(&app, "err.busy_search")?;
     ensure_engine(&app)?;
     let board = app.game.lock().unwrap().board;
     let eng = app.engine.clone();
@@ -1085,9 +1013,8 @@ fn apply_move(app: State<App>, sq: Option<u8>) -> Result<GameView, String> {
 
 #[tauri::command]
 async fn analyze_live(app: State<'_, App>, handle: tauri::AppHandle) -> Result<(), String> {
-    if ggs_match_active(&app) {
-        return Err("err.busy_ggs_analysis".into());
-    }
+    #[cfg(feature = "developer")]
+    ggs::not_while_playing(&app, "err.busy_analysis")?;
     ensure_engine(&app)?;
     let board = app.game.lock().unwrap().board;
     let eng = app.engine.clone();
@@ -1123,9 +1050,8 @@ async fn analyze_live(app: State<'_, App>, handle: tauri::AppHandle) -> Result<(
 
 #[tauri::command]
 async fn eval_at(app: State<'_, App>, n: usize, depth: u32) -> Result<EvalPoint, String> {
-    if ggs_match_active(&app) {
-        return Err("err.busy_ggs_analysis".into());
-    }
+    #[cfg(feature = "developer")]
+    ggs::not_while_playing(&app, "err.busy_analysis")?;
     ensure_engine(&app)?;
     let board = board_at_line(&mut app.game.lock().unwrap(), n)?;
     let white = board.player() == Color::White;
@@ -1672,13 +1598,6 @@ fn preview_kifu(text: String) -> Result<KifuPreview, String> {
     })
 }
 
-fn take_handoff_kifu() -> Option<String> {
-    let path = std::env::temp_dir().join("kuroobi_handoff.txt");
-    let s = std::fs::read_to_string(&path).ok()?;
-    let _ = std::fs::remove_file(&path);
-    (!s.trim().is_empty()).then_some(s)
-}
-
 fn game_from_text(text: &str) -> Option<Reversi> {
     read_record(text).ok().map(|(game, _)| game)
 }
@@ -1719,601 +1638,18 @@ fn plain_record(text: &str) -> (Option<String>, String) {
     }
 }
 
-fn ggs_tx(app: &State<App>) -> Result<std::sync::mpsc::Sender<ggs::Cmd>, String> {
-    app.ggs
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|h| h.tx.clone())
-        .ok_or_else(|| "err.ggs_session_not_started".into())
-}
-
-fn ggs_send(app: &State<App>, cmd: ggs::Cmd) -> Result<(), String> {
-    ggs_tx(app)?.send(cmd).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-fn ggs_connect(
-    app: State<App>,
-    login: String,
-    pw: String,
-    server: Option<String>,
-) -> Result<(), String> {
-    if login.trim().is_empty() || pw.is_empty() {
-        return Err("err.login_and_password_required".into());
-    }
-    let tx = ggs_tx(&app)?;
-    let cmd = ggs::Cmd::Connect {
-        login: login.trim().to_string(),
-        pw,
-        server: server.unwrap_or_default(),
-    };
-    fs::release_then(&app, move || {
-        let _ = tx.send(cmd);
-    })
-}
-
-#[tauri::command(async)]
-fn ggs_accounts() -> Vec<ggs::SavedAccount> {
-    ggs::saved_accounts()
-}
-
-#[tauri::command(async)]
-fn ggs_connect_saved(app: State<App>, server: String, login: String) -> Result<(), String> {
-    let pw = ggs::account_password(&server, &login)
-        .ok_or_else(|| "err.saved_password_missing".to_string())?;
-    let tx = ggs_tx(&app)?;
-    fs::release_then(&app, move || {
-        let _ = tx.send(ggs::Cmd::Connect { login, pw, server });
-    })
-}
-
-/// Logs out and back in as a saved account; unlike a logout, auto-login stays on.
-#[tauri::command(async)]
-fn ggs_switch_account(app: State<App>, server: String, login: String) -> Result<(), String> {
-    let pw = ggs::account_password(&server, &login)
-        .ok_or_else(|| "err.saved_password_missing".to_string())?;
-    ggs_send(&app, ggs::Cmd::Disconnect)?;
-    ggs_send(&app, ggs::Cmd::Connect { login, pw, server })
-}
-
-#[tauri::command(async)]
-fn ggs_forget_account(server: String, login: String) {
-    ggs::forget_account(&server, &login);
-}
-
-#[tauri::command(async)]
-fn ggs_servers() -> Vec<ggs::SavedServer> {
-    ggs::saved_servers()
-}
-
-#[tauri::command(async)]
-fn ggs_save_server(old: String, name: String, addr: String, public: bool) -> Result<(), String> {
-    ggs::save_server(&old, &name, &addr, public)
-}
-
-#[tauri::command(async)]
-fn ggs_forget_server(addr: String) {
-    ggs::forget_server(&addr);
-}
-
-#[tauri::command(async)]
-fn ggs_auto_account() -> Option<(String, String)> {
-    ggs::auto_key()
-}
-
-#[tauri::command(async)]
-fn ggs_set_auto_account(server: String, login: String) {
-    ggs::set_auto(&server, &login);
-}
-
 #[tauri::command(async)]
 fn set_backend_strings(strings: std::collections::HashMap<String, String>) {
     i18n::set(strings);
 }
 
-fn js_log_path() -> PathBuf {
-    if cfg!(windows) {
-        std::env::temp_dir().join("kuroobi_js.log")
-    } else {
-        PathBuf::from("/tmp/kuroobi_js.log")
-    }
-}
-
-#[tauri::command(async)]
-fn js_log(msg: String) {
-    append_line(&js_log_path(), &format!("[JS] {msg}"));
-}
-
-#[tauri::command(async)]
-fn ggs_disconnect(app: State<App>) -> Result<(), String> {
-    ggs::clear_auto();
-    ggs_send(&app, ggs::Cmd::Disconnect)
-}
-
-#[tauri::command(async)]
-fn ggs_raw(app: State<App>, cmd: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Raw(cmd))
-}
-
-#[tauri::command(async)]
-fn ggs_ask(
-    app: State<App>,
-    gtype: String,
-    time: String,
-    opponent: String,
-    rated: bool,
-) -> Result<(), String> {
-    ggs_send(
-        &app,
-        ggs::Cmd::Ask {
-            gtype,
-            time,
-            opponent,
-            rated,
-        },
-    )
-}
-
-/// Why the opponent's decline formula turns this request away, laid out; `None` when it does not
-/// (or that cannot be told yet).
-#[tauri::command(async)]
-fn ggs_unfit(
-    app: State<App>,
-    gtype: String,
-    time: String,
-    opponent: String,
-    rated: bool,
-) -> Option<ggs::UnfitView> {
-    let snap = ggs_snap_arc(&app)?;
-    let s = snap.lock().unwrap();
-    ggs::unfit_view(&s, &gtype, &time, &opponent, rated)
-}
-
-#[tauri::command(async)]
-fn ggs_accept(app: State<App>, id: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Accept(id))
-}
-
-#[tauri::command(async)]
-fn ggs_decline(app: State<App>, id: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Decline(id))
-}
-
-#[tauri::command(async)]
-fn ggs_finger(app: State<App>, name: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Finger(name))
-}
-
-#[tauri::command(async)]
-fn ggs_who(app: State<App>) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Who)
-}
-
-#[tauri::command(async)]
-fn ggs_top(app: State<App>, gtype: String, n: u32) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Top { gtype, n })
-}
-
-#[tauri::command(async)]
-fn ggs_rank(app: State<App>, gtype: String, name: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Rank { gtype, name })
-}
-
-#[tauri::command(async)]
-fn ggs_close_match(app: State<App>, id: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::CloseMatch(id))
-}
-
-#[tauri::command(async)]
-fn ggs_watch(app: State<App>, id: String, on: bool) -> Result<(), String> {
-    let cmd = if on {
-        ggs::Cmd::Watch(id)
-    } else {
-        ggs::Cmd::Unwatch(id)
-    };
-    ggs_send(&app, cmd)
-}
-
-#[tauri::command(async)]
-fn ggs_ack(app: State<App>) -> Result<(), String> {
-    let snap = ggs_snap_arc(&app).ok_or("err.ggs_not_connected")?;
-    let mut s = snap.lock().unwrap();
-    s.notice.clear();
-    s.fetched_ggf = None;
-    Ok(())
-}
-
-#[tauri::command(async)]
-fn ggs_look(app: State<App>, id: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::Look(id))
-}
-
-#[tauri::command(async)]
-fn ggs_chat(app: State<App>, target: String, text: String) -> Result<(), String> {
-    if target.trim().is_empty() || text.trim().is_empty() {
-        return Err("err.chat_target_and_text_required".into());
-    }
-    ggs_send(
-        &app,
-        ggs::Cmd::Chat {
-            target: target.trim().into(),
-            text: text.trim().into(),
-        },
-    )
-}
-
-#[tauri::command(async)]
-fn ggs_match_cmd(app: State<App>, id: String, verb: String, arg: String) -> Result<(), String> {
-    const ALLOWED: [&str; 5] = ["undo", "abort", "break", "resign", "tell"];
-    if !ALLOWED.contains(&verb.as_str()) {
-        return Err(format!("err.unsupported_verb|verb={verb}"));
-    }
-    ggs_send(&app, ggs::Cmd::MatchCmd { id, verb, arg })
-}
-
-#[tauri::command(async)]
-fn ggs_set_formula(app: State<App>, kind: String, expr: String) -> Result<(), String> {
-    if kind != "aform" && kind != "dform" {
-        return Err(format!("err.bad_formula_kind|kind={kind}"));
-    }
-    ggs_send(&app, ggs::Cmd::SetFormula { kind, expr })
-}
-
-#[tauri::command(async)]
-fn ggs_set_list(app: State<App>, list: String, name: String, on: bool) -> Result<(), String> {
-    if !["notify", "track", "ignore"].contains(&list.as_str()) {
-        return Err(format!("err.bad_list|list={list}"));
-    }
-    if name.is_empty() || name.chars().any(char::is_whitespace) {
-        return Err("err.bad_name".into());
-    }
-    ggs_send(&app, ggs::Cmd::SetList { list, name, on })
-}
-
-#[tauri::command(async)]
-fn ggs_notices_seen(app: State<App>, seq: u64) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::NoticesSeen(seq))
-}
-
-#[tauri::command(async)]
-fn ggs_set_info(app: State<App>, text: String) -> Result<(), String> {
-    if text.contains(['\n', '\r']) || text.len() > 1024 {
-        return Err("err.info_invalid".into());
-    }
-    ggs_send(&app, ggs::Cmd::SetInfo(text.trim().to_string()))
-}
-
-#[tauri::command(async)]
-fn ggs_change_password(app: State<App>, old: String, new: String, id: u64) -> Result<(), String> {
-    let bad = |p: &str| p.is_empty() || p.chars().any(char::is_whitespace);
-    if bad(&old) || bad(&new) {
-        return Err("err.password_spaces".into());
-    }
-    ggs_send(&app, ggs::Cmd::ChangePassword { old, new, id })
-}
-
-#[tauri::command(async)]
-fn ggs_list_stored(app: State<App>) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::ListStored)
-}
-
-#[tauri::command(async)]
-fn ggs_list_matches(app: State<App>) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::ListMatches)
-}
-
-#[tauri::command(async)]
-fn ggs_resume_stored(app: State<App>, id: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::ResumeStored(id))
-}
-
-#[tauri::command(async)]
-fn ggs_history(app: State<App>, name: String) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::History(name))
-}
-
-#[tauri::command(async)]
-fn ggs_chat_seen(app: State<App>, at: u64) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::ChatSeen(at))
-}
-
-#[tauri::command(async)]
-fn ggs_set_auto_play(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetAutoPlay(on))
-}
-
-#[tauri::command(async)]
-fn ggs_set_open(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetOpen(on))
-}
-
-#[tauri::command(async)]
-fn ggs_set_open_requests(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetOpenRequests(on))
-}
-
-#[tauri::command(async)]
-fn ggs_set_watch_analysis(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetWatchAnalysis(on))
-}
-
-#[tauri::command(async)]
-fn ggs_set_td_join(
-    app: State<App>,
-    on: bool,
-    kinds: Vec<String>,
-    from_any: bool,
-    from_director: bool,
-    players: Vec<String>,
-) -> Result<(), String> {
-    let j = ggs::TdJoin {
-        on,
-        kinds,
-        from_any,
-        from_director,
-        players,
-    };
-    if j.incomplete() {
-        return Err(if j.kinds.is_empty() {
-            "err.td_join_no_kind"
-        } else {
-            "err.td_join_no_one"
-        }
-        .into());
-    }
-    ggs_send(&app, ggs::Cmd::SetTdJoin(j))
-}
-
-#[tauri::command(async)]
-fn ggs_set_ponder(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetPonder(on))
-}
-
-#[tauri::command(async)]
-fn ggs_set_log_channel(app: State<App>, channel: String) -> Result<(), String> {
-    if !ggs::valid_log_channel(&channel) {
-        return Err("err.bad_log_channel".into());
-    }
-    ggs_send(&app, ggs::Cmd::SetLogChannel(channel))
-}
-
-#[tauri::command(async)]
-fn ggs_set_use_book(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetUseBook(on))
-}
-
-#[tauri::command(async)]
-fn ggs_set_book_tolerance(app: State<App>, discs: f32) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetBookTolerance(discs))
-}
-
-#[tauri::command(async)]
-fn ggs_set_learn(app: State<App>, on: bool) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetLearn(on))
-}
-
-#[tauri::command(async)]
-fn control_info() -> serde_json::Value {
-    control::info()
-}
-
-#[tauri::command(async)]
-fn set_control(on: bool) -> Result<(), String> {
-    control::set_enabled(on)
-}
-
-#[tauri::command(async)]
-fn control_reply(id: u64, ok: bool, value: serde_json::Value) {
-    control::reply(id, ok, value);
-}
-
-#[tauri::command(async)]
-fn ggs_set_standby(app: State<App>, cfg: ggs::StandbyCfg) -> Result<(), String> {
-    ggs_send(&app, ggs::Cmd::SetStandby(cfg))
-}
-
-#[tauri::command(async)]
-fn ggs_snapshot(app: State<App>) -> Result<ggs::Snapshot, String> {
-    if let Ok(v) = std::env::var("KUROOBI_GGS_DEMO") {
-        let mut s = ggs::demo_snapshot();
-        if v == "empty" {
-            s.matches.clear();
-            s.ongoing.clear();
-            s.offers.clear();
-            s.stored.clear();
-        }
-        return Ok(s);
-    }
-    let snap = ggs_snap_arc(&app).ok_or_else(|| "err.ggs_session_not_started".to_string())?;
-    let s = snap.lock().unwrap().clone();
-    Ok(s)
-}
-
-#[tauri::command(async)]
-fn ggs_results(app: State<App>) -> Result<Vec<ggs::GameResult>, String> {
-    if std::env::var("KUROOBI_GGS_DEMO").is_ok() {
-        return Ok(ggs::demo_snapshot().results.to_vec());
-    }
-    let snap = ggs_snap_arc(&app).ok_or_else(|| "err.ggs_session_not_started".to_string())?;
-    let results = snap.lock().unwrap().results.clone();
-    Ok(results.to_vec())
-}
-
-#[tauri::command(async)]
-fn env_overrides() -> Vec<(String, String)> {
-    const NAMES: &[&str] = &[
-        "KUROOBI_NO_RATED",
-        "KUROOBI_GGS_DEMO",
-        "KUROOBI_GGS_AUTOCONNECT",
-        "KUROOBI_GGS_AUTOVIEW",
-        "KUROOBI_GGS_AUTOWATCH",
-        "KUROOBI_GGS_AUTOLOOK",
-        "KUROOBI_AUTOPLAY",
-        "KUROOBI_THEME",
-        "KUROOBI_LANG",
-        "KUROOBI_GGS_WIRE",
-        "KUROOBI_LEARN_LOG",
-        "KUROOBI_SESSION_LOCK",
-        "KUROOBI_WEIGHTS_DIR",
-    ];
-    NAMES
-        .iter()
-        .filter_map(|n| {
-            std::env::var(n)
-                .ok()
-                .map(|v| ((*n).to_string(), if v.is_empty() { "1".into() } else { v }))
-        })
-        .collect()
-}
-
-#[tauri::command(async)]
-fn ggs_autoview() -> String {
-    std::env::var("KUROOBI_GGS_AUTOVIEW").unwrap_or_default()
-}
-
-#[tauri::command]
-async fn ggs_save_log(handle: tauri::AppHandle, text: String) -> Result<Option<String>, String> {
-    if text.is_empty() {
-        return Err("err.log_empty".into());
-    }
-    save_text(
-        &handle,
-        ("backend.filter.log", &["log", "txt"]),
-        "ggs-log.txt".into(),
-        text,
-    )
-}
-
-#[tauri::command]
-async fn ggs_save_kifu(
-    handle: tauri::AppHandle,
-    kifu: String,
-    name: String,
-) -> Result<Option<String>, String> {
-    if kifu.is_empty() {
-        return Err("err.record_empty".into());
-    }
-    save_text(
-        &handle,
-        ("backend.filter.record", &["ggf", "txt", "kifu"]),
-        format!("{name}.txt"),
-        format!("{kifu}\n"),
-    )
-}
-
 fn main() {
-    let no_control = std::env::args().any(|a| a == "--no-control");
     hold_off_app_nap();
-    let initial = take_handoff_kifu()
-        .as_deref()
-        .and_then(game_from_text)
-        .unwrap_or_default();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .manage(App {
-            game: Mutex::new(initial),
-            clocks: Mutex::new(Clocks::default()),
-            engine: Arc::new(Mutex::new(None)),
-            stop: Arc::new(Mutex::new(None)),
-            ggs: Mutex::new(None),
-            fs: Mutex::new(None),
-            learn_on: Mutex::new(true),
-            activity: Arc::new(Mutex::new(Activity::default())),
-            cpu_meter: Mutex::new(None),
-        })
-        .setup(move |app| {
-            let st = app.state::<App>();
-            let act = st.activity.clone();
-            play::learner().hold_while(
-                "local",
-                Arc::new(move || act.lock().unwrap().local.is_some()),
-            );
-            if std::env::var("KUROOBI_GGS_DEMO").is_ok() {
-                return Ok(());
-            }
-            let handle = ggs::spawn(
-                Arc::new(GuiHost {
-                    app: app.handle().clone(),
-                    activity: st.activity.clone(),
-                }),
-                st.stop.clone(),
-            );
-            let fs_handle = flipsight::manager::spawn(Arc::new(fs::FsHost {
-                app: app.handle().clone(),
-            }));
-            let fs_tx = fs_handle.tx.clone();
-            *st.fs.lock().unwrap() = Some(fs_handle);
-            // Only one of GGS and FlipSight connects at launch: the one used last.
-            let fs_first = flipsight::manager::connects_at_launch();
-            let force = std::env::var("KUROOBI_GGS_AUTOCONNECT").is_ok();
-            let demo = std::env::var("KUROOBI_AUTOPLAY").is_ok()
-                || std::env::var("KUROOBI_GGS_AUTOVIEW").is_ok();
-            let login = if (force || (!demo && !fs_first)) && !ggs::session_locked_by_other() {
-                ggs::auto_account()
-            } else {
-                None
-            };
-            let tx = handle.tx.clone();
-            weights::start(app.handle());
-            // Auto-accept would take games it cannot play, so no weights means no auto login.
-            preload_engine(
-                st.engine.clone(),
-                st.stop.clone(),
-                st.activity.clone(),
-                move || {
-                    remember_found_weights();
-                    if let Some((server, login, pw)) = login {
-                        let _ = tx.send(ggs::Cmd::Connect { login, pw, server });
-                    } else if fs_first && !demo {
-                        let _ = fs_tx.send(flipsight::manager::Cmd::ConnectSaved);
-                    }
-                },
-            );
-            if force {
-                if let Ok(id) = std::env::var("KUROOBI_GGS_AUTOLOOK") {
-                    let tx = handle.tx.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_secs(12));
-                        let _ = tx.send(ggs::Cmd::Look(id));
-                    });
-                }
-                if let Ok(ids) = std::env::var("KUROOBI_GGS_AUTOWATCH") {
-                    let tx = handle.tx.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_secs(12));
-                        if ids.trim() == "auto" {
-                            let _ = tx.send(ggs::Cmd::ListMatches);
-                        } else {
-                            for id in ids.split(',').filter(|s| !s.trim().is_empty()) {
-                                let _ = tx.send(ggs::Cmd::Watch(id.trim().to_string()));
-                            }
-                        }
-                    });
-                }
-            }
-            *app.state::<App>().ggs.lock().unwrap() = Some(handle);
-            control::init(app.handle().clone(), no_control);
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            fs::fs_snapshot,
-            fs::fs_add,
-            fs::fs_connect,
-            fs::fs_disconnect,
-            fs::fs_remove,
-            fs::fs_set,
-            fs::fs_challenge,
-            fs::fs_change_token,
-            fs::fs_clear_pending,
-            fs::fs_refresh,
-            fs::fs_sync,
-            fs::fs_read_bots,
-            fs::fs_results,
-            fs::fs_results_view,
-            fs::fs_result,
-            fs::fs_tally,
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(feature = "developer")]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
             set_backend_strings,
             clocks,
             set_clock,
@@ -2338,9 +1674,6 @@ fn main() {
             has_book,
             engine_ready,
             book_node,
-            autoplay,
-            theme_override,
-            lang_override,
             system_lang,
             resource_status,
             pick_resource,
@@ -2361,70 +1694,55 @@ fn main() {
             load_kifu_text,
             load_board,
             preview_kifu,
-            js_log,
-            ggs_connect,
-            ggs_accounts,
-            ggs_connect_saved,
-            ggs_set_info,
-            ggs_set_list,
-            ggs_notices_seen,
-            ggs_change_password,
-            ggs_forget_account,
-            ggs_servers,
-            ggs_save_server,
-            ggs_forget_server,
-            ggs_auto_account,
-            ggs_set_auto_account,
-            ggs_switch_account,
-            ggs_disconnect,
-            ggs_raw,
-            ggs_ask,
-            ggs_accept,
-            ggs_decline,
-            ggs_finger,
-            ggs_who,
-            ggs_top,
-            ggs_rank,
-            ggs_watch,
-            ggs_close_match,
-            ggs_look,
-            ggs_ack,
-            ggs_chat,
-            ggs_match_cmd,
-            ggs_set_formula,
-            ggs_list_stored,
-            ggs_list_matches,
-            ggs_resume_stored,
-            ggs_history,
-            ggs_chat_seen,
-            ggs_set_auto_play,
-            ggs_set_open,
-            ggs_set_open_requests,
-            ggs_set_watch_analysis,
-            ggs_set_td_join,
-            ggs_set_ponder,
-            ggs_set_log_channel,
-            ggs_set_use_book,
-            ggs_set_book_tolerance,
-            ggs_set_learn,
-            ggs_set_standby,
-            ggs_snapshot,
-            ggs_results,
-            ggs_unfit,
-            ggs_autoview,
-            env_overrides,
-            ggs_save_kifu,
-            ggs_save_log,
-            control_info,
-            set_control,
-            control_reply
-        ])
+        ]);
+    #[cfg(feature = "developer")]
+    let commands = developer::with_commands(commands);
+    builder
+        .manage(App {
+            game: Mutex::new(Reversi::default()),
+            clocks: Mutex::new(Clocks::default()),
+            engine: Arc::new(Mutex::new(None)),
+            stop: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "developer")]
+            ggs: Mutex::new(None),
+            #[cfg(feature = "developer")]
+            fs: Mutex::new(None),
+            learn_on: Mutex::new(true),
+            activity: Arc::new(Mutex::new(Activity::default())),
+            cpu_meter: Mutex::new(None),
+        })
+        .setup(move |app| {
+            let st = app.state::<App>();
+            let act = st.activity.clone();
+            play::learner().hold_while(
+                "local",
+                Arc::new(move || act.lock().unwrap().local.is_some()),
+            );
+            #[cfg(feature = "developer")]
+            let Some(loaded) = developer::start(app.handle()) else {
+                return Ok(());
+            };
+            #[cfg(not(feature = "developer"))]
+            let loaded = || {};
+            weights::start(app.handle());
+            preload_engine(
+                st.engine.clone(),
+                st.stop.clone(),
+                st.activity.clone(),
+                loaded,
+            );
+            Ok(())
+        })
+        .invoke_handler(commands)
         .build(tauri::generate_context!())
         .expect("tauri build")
         .run(|_, e| {
+            #[cfg(feature = "developer")]
             if let tauri::RunEvent::Exit = e {
                 control::stop();
             }
+            #[cfg(not(feature = "developer"))]
+            let _ = e;
         });
 }
 
