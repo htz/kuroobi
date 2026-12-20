@@ -25,7 +25,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <x-import component-from-global-scope="KuroobiUI.WindowBar" title="設定"></x-import>
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Body">
 <div style="position: relative; flex: none; display: flex">
-<x-import style="display: contents" component-from-global-scope="KuroobiUI.Nav" items="{{navLocal}}" ggs-items="{{ggsItems}}" conn="online" active="ggs-settings"></x-import>
+<x-import style="display: contents" component-from-global-scope="KuroobiUI.Nav" items="{{navLocal}}" ggs-items="{{ggsItems}}" conn="{{navConn}}" active="ggs-settings" locked="{{wNone}}"></x-import>
 <div class="k-nav-ov" style="position: absolute; left: 0; right: 1px; bottom: 0; padding: var(--sp-2); border-top: 1px solid var(--border); background: var(--panel)">
 <button type="button" class="k-nav-row k-row k-on" aria-current="page" style="width: 100%; height: var(--h-field); display: flex; align-items: center; gap: var(--sp-3); border: 0; border-radius: var(--r-2); font: inherit; font-size: var(--fs-4); background: var(--accent-dim); color: var(--on-accent); font-weight: 600"><span style="flex: none; display: grid; place-items: center"><x-import component-from-global-scope="KuroobiUI.Icon" name="prefs"></x-import></span><span class="k-nav-label">設定</span></button>
 </div>
@@ -48,7 +48,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <sc-for list="{{catGroups}}" as="g" hint-placeholder-count="2">
 <div style="flex: none; height: var(--h-head); display: flex; align-items: center; padding: 0 var(--sp-3); margin-top: var(--sp-2); font-size: var(--fs-7); font-weight: 600; letter-spacing: .08em; color: var(--sub)">{{g.title}}</div>
 <sc-for list="{{g.items}}" as="c" hint-placeholder-count="3">
-<button type="button" class="k-row" style="flex: none; width: 100%; height: var(--h-field); border: 0; padding: 0 var(--sp-3); display: flex; align-items: center; text-align: left; color: var(--text); font: inherit; font-size: var(--fs-5); font-weight: {{c.weight}}; background: {{c.ground}}; box-shadow: {{c.mark}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.name}}</button>
+<button type="button" class="k-row" style="flex: none; width: 100%; height: var(--h-field); border: 0; padding: 0 var(--sp-3); display: flex; align-items: center; text-align: left; color: var(--text); font: inherit; font-size: var(--fs-5); font-weight: {{c.weight}}; background: {{c.ground}}; box-shadow: {{c.mark}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.name}}<sc-if value="{{c.dot}}" hint-placeholder-val="{{false}}"><span style="margin-left: auto; display: flex"><x-import component-from-global-scope="KuroobiUI.Dot" tone="gold"></x-import></span></sc-if></button>
 </sc-for>
 </sc-for>
 </div>
@@ -59,32 +59,29 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <sc-if value="{{showEngine}}" hint-placeholder-val="{{false}}">
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Section" title="ファイル">
 <div style="display: flex; flex-direction: column">
+<!-- Weights: both networks at once, downloaded (a version, and an update when there is one) or from a folder (its place) -->
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
-<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">評価</span>
+<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">重み</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/weights/eval.zst" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
-<span style="font-size: var(--fs-6); color: var(--sub)">読み込み済み · 12.8 MB</span>
-</div>
-</div>
-<div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
-<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">終盤評価</span>
-<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/weights/endgame.zst" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
-<span style="font-size: var(--fs-6); color: var(--sub)">読み込み済み · 108.9 MB</span>
+<span style="display: flex; align-items: center; gap: var(--sp-2); width: 100%; max-width: 520px; min-height: var(--h-ctrl)"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="{{wPlace}}" placeholder="未指定" invalid="{{wRefused}}" mono="{{wOwn}}"></x-import></span><sc-if value="{{wIdle}}" hint-placeholder-val="{{true}}">
+<x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import>
+</sc-if><x-import component-from-global-scope="KuroobiUI.Button" variant="{{wBtnKind}}" disabled="{{wAsking}}">{{wBtn}}</x-import></span>
+<sc-if value="{{wBusy}}" hint-placeholder-val="{{false}}">
+<div style="width: 100%; max-width: 520px"><x-import component-from-global-scope="KuroobiUI.Progress" value="{{wDone}}"></x-import></div>
+</sc-if>
+<sc-if value="{{wUsingOk}}" hint-placeholder-val="{{true}}">
+<span style="font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums">{{wUsing}}</span>
+</sc-if>
+<sc-if value="{{wUsingBad}}" hint-placeholder-val="{{false}}">
+<span style="font-size: var(--fs-6); color: var(--bad); font-variant-numeric: tabular-nums">{{wUsing}}</span>
+</sc-if>
 </div>
 </div>
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">定石</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/book/book.txt" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
-<span style="font-size: var(--fs-6); color: var(--sub)">読み込み済み · 3.4 MB</span>
-</div>
-</div>
-<div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
-<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">ファイルの指定</span>
-<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<x-import component-from-global-scope="KuroobiUI.Button">既定に戻す</x-import>
-<span style="font-size: var(--fs-6); color: var(--sub)">選んだ重みと定石の場所を忘れ、既定の探し方に戻す。ファイルは消えない</span>
+<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="~/kuroobi/book/book.txt" mono="{{yes}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import><x-import component-from-global-scope="KuroobiUI.Button">既定に戻す</x-import></span>
+<span style="font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums">読み込み済み · 4.6 MB</span>
 </div>
 </div>
 </div>
@@ -475,7 +472,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span>GGS <b style="color: var(--text); font-weight: 600">接続中</b> (alice)</span>
 </div>
 </x-import>
-<!-- Confirmations: delete account (danger) / reset file locations to defaults -->
+<!-- Confirmation: delete account (danger) -->
 <sc-if value="{{dlgOpen}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiUI.Confirm" title="{{dlgTitle}}" body="{{dlgBody}}" ok="{{dlgOk}}" danger="{{dlgDanger}}" on-ok="{{noop}}" on-cancel="{{noop}}"></x-import>
 </sc-if>
@@ -489,6 +486,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </x-import>
 </x-import>
 </sc-if>
+<!-- No weights: the app cannot be used until there are, so neither Esc nor the scrim closes it -->
 <!-- Add/edit server: name, address, kind. If saving fails, the reason appears at the bottom left -->
 <sc-if value="{{serverDlg}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiUI.Overlay" on-close="{{noop}}">
@@ -501,7 +499,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"applied":{"editor":"select","options":["no","yes"],"default":"no"},"book":{"editor":"select","options":["loaded","missing"],"default":"loaded"},"dialog":{"editor":"select","options":["none","delete-account","reset-files","server","password","password-bad"],"default":"none"},"cat":{"editor":"select","options":["engine","view","ai","me","account","play","form"],"default":"account"},"ai":{"editor":"select","options":["listening","closed","taken"],"default":"listening"},"client":{"editor":"select","options":["claude","desktop","cursor","codex","gemini","vscode"],"default":"claude"},"copied":{"editor":"select","options":["no","yes"],"default":"no"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"applied":{"editor":"select","options":["no","yes"],"default":"no"},"book":{"editor":"select","options":["loaded","missing"],"default":"loaded"},"dialog":{"editor":"select","options":["none","delete-account","server","password","password-bad"],"default":"none"},"weights":{"editor":"select","options":["latest","own","own-only","checking","checked","check-failed","update","downloading","failed","none","none-checking","none-downloading","none-offline","none-refused"],"default":"latest"},"cat":{"editor":"select","options":["engine","view","ai","me","account","play","form"],"default":"account"},"ai":{"editor":"select","options":["listening","closed","taken"],"default":"listening"},"client":{"editor":"select","options":["claude","desktop","cursor","codex","gemini","vscode"],"default":"claude"},"copied":{"editor":"select","options":["no","yes"],"default":"no"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const ui = window.KuroobiUI;
@@ -513,11 +511,17 @@ class Component extends DCLogic {
     const logChannel = '.kuro';
     const logOk = logChannel === '' || /^\.[A-Za-z0-9_-]{1,7}$/.test(logChannel);
     const atom = (name, op = '=', val = '', neg = false) => ({ kind: 'atom', name, op, val, neg });
+    // Weights: 'latest', after the button 'checking', 'checked', 'check-failed'; a newer one 'update', 'downloading', 'failed'; 'own': a folder of one's own, 'own-only': with nothing downloaded yet.
+    // 'none…': nothing to play with, so this screen stays and the menu is locked; 'none-refused': the files there are for another build
+    const w = this.props.weights ?? 'latest';
+    const wNone = w.startsWith('none'), wUpdate = ['update', 'downloading', 'failed'].includes(w);
+    const wBusy = w.endsWith('downloading'), wBad = ['check-failed', 'failed', 'none-offline', 'none-refused'].includes(w), wAsking = w.endsWith('checking');
     const mark = (c) => ({
       ...c,
       ground: c.id === cat ? 'var(--card)' : 'transparent',
       mark: c.id === cat ? 'inset 2px 0 0 var(--accent)' : 'none',
       weight: c.id === cat ? 600 : 400,
+      dot: c.id === 'engine' && wUpdate,
     });
     const catGroups = [
       { title: 'アプリ', items: [
@@ -537,14 +541,20 @@ class Component extends DCLogic {
       yes: true,
       no: false,
       navLocal: ui ? ui.navLocal() : [],
-      ggsItems: ui ? ui.ggsNav('online', { 'ggs-lobby': { count: 2, alert: true }, 'ggs-play': { count: 1 }, 'ggs-chat': { count: 3, alert: true } }).filter((it) => it.id !== 'ggs-standby') : [],
+      wNone, navConn: wNone ? 'offline' : 'online',
+      ggsItems: ui ? ui.ggsNav(wNone ? 'offline' : 'online', { 'ggs-lobby': { count: 2, alert: true }, 'ggs-play': { count: 1 }, 'ggs-chat': { count: 3, alert: true } }).filter((it) => it.id !== 'ggs-standby') : [],
       showApplied: this.props.applied === 'yes',
       noop: () => {},
       catGroups,
+      wOwn: w.startsWith('own') || w === 'none-refused', wIdle: !wBusy, wAsking, wBusy, wDone: 0.45,
+      wPlace: w.startsWith('own') || w === 'none-refused' ? '~/work/lab' : wNone ? '' : 'バージョン 1.3',
+      wBtn: wBusy ? '中止' : ['failed', 'none-offline'].includes(w) ? 'もう一度' : wAsking ? '確認中…' : wUpdate ? 'バージョン 1.4 に更新' : wNone || w === 'own-only' ? 'ダウンロード' : w === 'own' ? '既定に戻す' : '更新を確認',
+      wBtnKind: (wUpdate || wNone) && !wBusy ? 'primary' : 'secondary',
+      wRefused: w === 'none-refused', wUsingOk: !wBad, wUsingBad: wBad,
+      wUsing: w === 'none-refused' ? 'このビルド用の重みではありません' : wBad ? 'GitHub に接続できません' : wBusy ? (wNone ? 'バージョン 1.3' : 'バージョン 1.4') + ' · 314.1 / 698.1 MB' : w === 'none' ? 'バージョン 1.3 · 698.1 MB' : wNone ? '' : w.startsWith('own') ? '読み込み済み · 698.0 MB' : '698.1 MB · 2026-12-20' + (w === 'checked' ? ' · 最新' : ''),
       ...(() => {
         const d = {
           'delete-account': ['kuroobi を削除しますか?', 'GGS 本番 の kuroobi を保存したアカウントから消します。サーバーのアカウントや、このアプリに残った対局の記録は消えません。', '削除', true],
-          'reset-files': ['ファイルの指定を既定に戻しますか？', '選んだ重みと定石の場所を忘れ、既定の探し方に戻します。ファイルそのものは消えません。', '戻す', false],
         }[this.props.dialog ?? 'none'];
         const dl = this.props.dialog ?? 'none';
         if (dl === 'password' || dl === 'password-bad') {

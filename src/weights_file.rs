@@ -3,6 +3,10 @@
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+/// The shape `eval.zst` and `endgame.zst` share; a build reads only its own. It goes up when either file's layout,
+/// the networks' sizes or the pattern set changes.
+pub const FORMAT: u32 = 1;
+
 #[cfg(not(target_arch = "wasm32"))]
 const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 
@@ -65,6 +69,31 @@ pub(crate) fn read_words<T, const N: usize>(
 
 pub(crate) fn bad(what: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, what)
+}
+
+/// Opens a shipped file: what it is, this build's format, and the pattern set it was trained on.
+pub(crate) fn write_stamp(
+    w: &mut (impl std::io::Write + ?Sized),
+    magic: &[u8; 8],
+    patterns: u64,
+) -> std::io::Result<()> {
+    w.write_all(magic)?;
+    w.write_all(&FORMAT.to_le_bytes())?;
+    w.write_all(&patterns.to_le_bytes())
+}
+
+/// Reads the rest of a stamp after its magic, refusing a file made for another build.
+pub(crate) fn check_stamp(r: &mut (impl Read + ?Sized), patterns: u64) -> std::io::Result<()> {
+    let format = u32::from_le_bytes(read_array(r)?);
+    if format != FORMAT {
+        return Err(bad(&format!(
+            "weights format {format}; this build reads {FORMAT}"
+        )));
+    }
+    if u64::from_le_bytes(read_array(r)?) != patterns {
+        return Err(bad("trained on another pattern set"));
+    }
+    Ok(())
 }
 
 pub(crate) fn read_array<const N: usize>(r: &mut (impl Read + ?Sized)) -> std::io::Result<[u8; N]> {

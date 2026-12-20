@@ -154,6 +154,20 @@ pub const KUROOBI_PATTERNS: &[Pattern] = &[
 /// `KUROOBI_PATTERNS` with every mask its own table (641,520 rows), in the same mask order.
 pub const KUROOBI_PATTERNS_UNTIED: &[Pattern] = &untie::<32>(KUROOBI_PATTERNS);
 
+/// Names a pattern set by its tables' masks, square by square in order: weights trained on one read garbage on another.
+pub fn fingerprint(patterns: &[Pattern]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64; // FNV-1a
+    let mut put = |b: u8| h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    for p in patterns {
+        put(p.masks.len() as u8);
+        for mask in p.masks {
+            put(mask.len() as u8);
+            mask.iter().for_each(|&sq| put(sq));
+        }
+    }
+    h
+}
+
 const fn untie<const N: usize>(patterns: &'static [Pattern]) -> [Pattern; N] {
     let mut out = [patterns[0]; N];
     let mut n = 0;
@@ -185,6 +199,24 @@ mod tests {
         assert_eq!(KUROOBI_PATTERNS.len(), 8);
         let rows: usize = KUROOBI_PATTERNS_UNTIED.iter().map(|p| p.table_size()).sum();
         assert_eq!(rows, 641_520);
+    }
+
+    #[test]
+    fn a_fingerprint_tells_sets_of_the_same_size_apart() {
+        const A: &[Pattern] = &[Pattern {
+            name: "a",
+            size: 3,
+            masks: &[&[A1, B1, C1], &[A8, B8, C8]],
+        }];
+        const ORDER: &[Pattern] = &[Pattern {
+            name: "a",
+            size: 3,
+            masks: &[&[A1, C1, B1], &[A8, B8, C8]],
+        }];
+        const UNTIED: &[Pattern] = &untie::<2>(A);
+        let f = fingerprint(A);
+        assert_ne!(f, fingerprint(ORDER));
+        assert_ne!(f, fingerprint(UNTIED));
     }
 
     #[test]

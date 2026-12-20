@@ -30,6 +30,27 @@ pub fn default_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/weights"))
 }
 
+/// The file in [`downloads_dir`] that names the downloaded weights in use.
+pub const INSTALLED: &str = "current";
+
+/// The folder the app downloads weights into.
+pub fn downloads_dir() -> Option<PathBuf> {
+    Some(user_config_dir()?.join("kuroobi/weights"))
+}
+
+/// The downloaded weights, whether or not they are the ones in use.
+pub fn installed() -> Option<PathBuf> {
+    installed_in(&downloads_dir()?)
+}
+
+fn installed_in(downloads: &Path) -> Option<PathBuf> {
+    let id = std::fs::read_to_string(downloads.join(INSTALLED)).ok()?;
+    let id = id.trim();
+    let plain = id.starts_with("weights-v") && !id.contains(['/', '\\']);
+    let dir = downloads.join(id);
+    (plain && dir.is_dir()).then_some(dir)
+}
+
 /// `Contents/Resources` of the macOS app bundle this program runs from, if it runs from one.
 pub fn bundle_resources() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -196,16 +217,47 @@ impl Resources {
         self.dir.clone().unwrap_or_else(default_dir)
     }
 
+    /// The downloaded weights, unless files or a folder were chosen over them.
+    pub fn downloaded_dir(&self) -> Option<PathBuf> {
+        let own = self.dir.is_some()
+            || self.eval.is_some()
+            || self.endgame.is_some()
+            || std::env::var_os("KUROOBI_WEIGHTS_DIR").is_some();
+        (!own).then(installed)?
+    }
+
+    /// Goes over to the downloaded weights, keeping the book in use.
+    pub fn use_downloaded(&mut self) {
+        let book = self.book_path();
+        self.book = book.exists().then_some(book);
+        self.dir = None;
+        self.eval = None;
+        self.endgame = None;
+    }
+
+    /// Goes over to the weights in `dir`, and to its book if it has one.
+    pub fn use_folder(&mut self, dir: PathBuf) {
+        let book = self.book_path();
+        self.book = (!dir.join("book.txt").exists() && book.exists()).then_some(book);
+        self.dir = Some(dir);
+        self.eval = None;
+        self.endgame = None;
+    }
+
+    fn network(&self, chosen: &Option<PathBuf>, name: &str) -> PathBuf {
+        match (self.downloaded_dir(), chosen) {
+            (Some(dir), _) => dir.join(name),
+            (None, Some(p)) => p.clone(),
+            (None, None) => self.dir().join(name),
+        }
+    }
+
     pub fn endgame_path(&self) -> PathBuf {
-        self.endgame
-            .clone()
-            .unwrap_or_else(|| self.dir().join("endgame.zst"))
+        self.network(&self.endgame, "endgame.zst")
     }
 
     pub fn eval_path(&self) -> PathBuf {
-        self.eval
-            .clone()
-            .unwrap_or_else(|| self.dir().join("eval.zst"))
+        self.network(&self.eval, "eval.zst")
     }
 
     pub fn book_path(&self) -> PathBuf {
@@ -238,13 +290,19 @@ impl Resources {
 
 fn nnue_header(p: &std::path::Path) -> Option<String> {
     let mut f = crate::weights_file::open(p).ok()?;
-    let mut head = [0u8; 12];
-    f.read_exact(&mut head).ok()?;
-    let magic = std::str::from_utf8(&head[..8]).ok()?;
-    if !magic.starts_with("BBRVNN") {
+    let mut magic = [0u8; 8];
+    f.read_exact(&mut magic).ok()?;
+    let magic = std::str::from_utf8(&magic).ok()?;
+    let shipped = magic == "KUROEVAL";
+    if !shipped && !magic.starts_with("BBRVNN") {
         return None;
     }
-    let h = u32::from_le_bytes([head[8], head[9], head[10], head[11]]);
+    if shipped {
+        f.read_exact(&mut [0u8; 12]).ok()?; // the format and the pattern set's fingerprint
+    }
+    let mut h = [0u8; 4];
+    f.read_exact(&mut h).ok()?;
+    let h = u32::from_le_bytes(h);
     Some(format!("{magic} / H{h}"))
 }
 
@@ -263,6 +321,40 @@ mod tests {
         let left = std::fs::read_dir(&dir).unwrap().count();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn the_downloaded_weights_are_the_ones_current_names() {
+        let root = std::env::temp_dir().join(format!("kuroobi-current-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("weights-v1.3")).unwrap();
+        assert_eq!(installed_in(&root), None);
+        for (id, found) in [
+            ("weights-v1.3\n", true),
+            ("weights-v1.4", false),
+            ("weights-v/..", false),
+            ("", false),
+        ] {
+            std::fs::write(root.join(INSTALLED), id).unwrap();
+            let want = found.then(|| root.join("weights-v1.3"));
+            assert_eq!(installed_in(&root), want, "{id:?}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn going_over_to_the_downloaded_weights_keeps_the_book() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-over-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("book.txt"), "").unwrap();
+        let mut r = Resources {
+            dir: Some(dir.clone()),
+            eval: Some(dir.join("other.zst")),
+            ..Default::default()
+        };
+        r.use_downloaded();
+        assert_eq!((&r.dir, &r.eval), (&None, &None));
+        assert_eq!(r.book, Some(dir.join("book.txt")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

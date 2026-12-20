@@ -5,9 +5,9 @@
 
 use crate::aligned::Aligned;
 use crate::color::Color;
-use crate::pattern::KUROOBI_PATTERNS_UNTIED;
+use crate::pattern::{fingerprint, KUROOBI_PATTERNS_UNTIED};
 use crate::pattern_index::{PatternIndexer, PatternIndices, MAX_MASKS};
-use crate::weights_file::{bad, read_array, read_words, write_words};
+use crate::weights_file::{bad, check_stamp, read_array, read_words, write_stamp, write_words};
 use std::io::Write;
 use std::path::Path;
 
@@ -26,9 +26,7 @@ pub const OUT_SCALE: f32 = 1024.0 / (ONE * ONE) * 2048.0;
 const SUM_SHIFT: u32 = 11;
 /// A value is in 1/256 disc.
 pub const DISC: f32 = 256.0;
-const MAGIC: &[u8; 8] = b"KUROEND1";
-/// Zero bytes at the end of a file, once a weight per ply.
-const RESERVED: usize = 4 * PLIES;
+const MAGIC: &[u8; 8] = b"KUROENDG";
 
 /// The network as trained, in f32.
 #[derive(Clone)]
@@ -279,7 +277,7 @@ impl EndNet {
     }
 
     pub fn write_to(&self, f: &mut impl Write) -> std::io::Result<()> {
-        f.write_all(MAGIC)?;
+        write_stamp(f, MAGIC, fingerprint(KUROOBI_PATTERNS_UNTIED))?;
         for n in [WIDTH, self.rows, BUCKETS, PLIES] {
             f.write_all(&(n as u32).to_le_bytes())?;
         }
@@ -288,15 +286,19 @@ impl EndNet {
             write_words(f, v, i16::to_le_bytes)?;
         }
         write_words(f, &self.out_bias, i32::to_le_bytes)?;
-        f.write_all(&[0; RESERVED])?;
         Ok(())
     }
 
     pub fn load(path: &Path) -> std::io::Result<EndNet> {
         let f = &mut *crate::weights_file::open(path)?;
-        if &read_array(f)? != MAGIC {
+        let magic = read_array(f)?;
+        if &magic == b"KUROEND1" {
+            return Err(bad("an older weights format"));
+        }
+        if &magic != MAGIC {
             return Err(bad("not an endgame network"));
         }
+        check_stamp(f, fingerprint(KUROOBI_PATTERNS_UNTIED))?;
         for want in [WIDTH, rows(), BUCKETS, PLIES] {
             if u32::from_le_bytes(read_array(f)?) as usize != want {
                 return Err(bad("the network's shape differs"));
@@ -310,9 +312,6 @@ impl EndNet {
         read_words(f, &mut out, i16::from_le_bytes)?;
         let mut out_bias = vec![0; PLIES];
         read_words(f, &mut out_bias, i32::from_le_bytes)?;
-        if read_array::<RESERVED>(f)? != [0; RESERVED] {
-            return Err(bad("the network has weights this engine does not read"));
-        }
         Ok(EndNet::assemble(table, bias, out, out_bias))
     }
 }
@@ -414,7 +413,12 @@ mod tests {
         net.write_to(&mut std::fs::File::create(&path).unwrap())
             .unwrap();
         let back = EndNet::load(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[12] ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        let other = EndNet::load(&path).err().unwrap().to_string();
         std::fs::remove_file(&path).unwrap();
+        assert_eq!(other, "trained on another pattern set");
         walk(|b, ix, _| {
             let e = b.empty_count();
             if (1..=MAX_EMPTIES).contains(&e) {

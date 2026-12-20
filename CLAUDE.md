@@ -141,7 +141,8 @@ goes in a figure (the `Fig*` components), and the text only joins them.
 
 Locations are resolved by `resources`: a config file (the OS config
 dir; on macOS `~/Library/Application Support/kuroobi/resources.conf`)
-can re-point them; otherwise `KUROOBI_WEIGHTS_DIR`, then `weights/` in
+can re-point them; otherwise `KUROOBI_WEIGHTS_DIR`, then (the networks
+only) what the GUI downloaded, then `weights/` in
 the launch folder or up to two levels above it, then the checkout's own.
 The GUI sets the config file in Settings > Engine.
 

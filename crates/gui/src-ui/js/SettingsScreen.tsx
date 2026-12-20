@@ -1,6 +1,6 @@
 import { isWindows } from './platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer } from './api';
+import { api, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer, type WeightsStatus } from './api';
 import type { Account, GgsSnapshot } from './types';
 import type { Prefs } from './prefs';
 import { DEFAULT_DECLINE, fingerKey, gtypeLabel } from './ggs';
@@ -10,6 +10,7 @@ import { ListHead } from './ggsui';
 import { Button, Checks, Dot, Segmented, Select, TextField } from './components/primitives';
 import { Tag } from './components/ggs';
 import { EngineSettings, SettingGroup, SettingRow, SettingToggle, ViewSettings, type LearnSetting } from './Dialogs';
+import { FilesSettings, weightsDot } from './Weights';
 import { FormulaField } from './GgsScreens';
 import { openNewLogin } from './ggs/Login';
 import { markApplied } from './applied';
@@ -38,7 +39,8 @@ export function settingsTitle(cat: SettingsCat): string {
 }
 
 /** The settings screen: categories on the left, rows on the right. Every change applies at once. */
-export function SettingsScreen({ cat, onCat, prefs, setPref, snap, onLogin, learn }: {
+export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLogin, learn }: {
+  weights: WeightsStatus | null;
   cat: SettingsCat; onCat: (c: SettingsCat) => void;
   /** Leaves settings for the login screen (to add an account). */
   onLogin: () => void;
@@ -61,6 +63,7 @@ export function SettingsScreen({ cat, onCat, prefs, setPref, snap, onLogin, lear
               return (
                 <ListRow key={id} on={on} rule={false} onClick={() => onCat(id)} style={{ fontWeight: on ? 600 : 400 }}>
                   {label}
+                  {id === 'engine' && weightsDot(weights) && <span style={{ marginLeft: 'auto', display: 'flex' }}><Dot tone="gold" /></span>}
                 </ListRow>
               );
             })}
@@ -69,6 +72,7 @@ export function SettingsScreen({ cat, onCat, prefs, setPref, snap, onLogin, lear
       </div>
       <div className="k-scroll" style={{ flex: 1, minWidth: 0, minHeight: 0, padding: 'var(--sp-4) var(--sp-1) 0' }}>
         <div style={{ maxWidth: 'var(--w-settings)', display: 'flex', flexDirection: 'column' }}>
+          {cat === 'engine' && <FilesSettings weights={weights} />}
           {cat === 'engine' && <EngineSettings learn={learn} />}
           {cat === 'view' && <ViewSettings prefs={prefs} setPref={setPref} />}
           {cat === 'ai' && <AiSettings />}

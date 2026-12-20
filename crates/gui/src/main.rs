@@ -6,6 +6,7 @@ mod control;
 mod fs;
 #[cfg(windows)]
 mod pipe;
+mod weights;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -470,7 +471,11 @@ fn auto_pass(game: &mut Reversi) {
 /// Weights found by searching from the launch directory are pinned, so a launch from elsewhere finds them too.
 fn remember_found_weights() {
     let mut r = resources();
-    let unset = r.dir.is_none() && r.endgame.is_none() && r.eval.is_none() && r.book.is_none();
+    let unset = r.downloaded_dir().is_none()
+        && r.dir.is_none()
+        && r.endgame.is_none()
+        && r.eval.is_none()
+        && r.book.is_none();
     if unset && std::env::var_os("KUROOBI_WEIGHTS_DIR").is_none() {
         r.dir = Some(r.dir());
         let _ = r.save(&resources_path());
@@ -486,7 +491,9 @@ fn ensure_engine_in(
     }
     // Built outside the lock: the weights take seconds to read, and everything that only looks at
     // the engine (the control socket's status, the screens' queries) would wait for them.
-    let engine = Engine::new(engine_config()).map_err(setup_error)?;
+    let built = Engine::new(engine_config()).map_err(setup_error);
+    weights::loaded(&built.as_ref().map(|_| ()).map_err(String::clone));
+    let engine = built?;
     let mut guard = engine_slot.lock().unwrap();
     if guard.is_none() {
         *stop_slot.lock().unwrap() = Some(engine.stop_handle());
@@ -521,7 +528,11 @@ fn setup_error(e: String) -> String {
             "err.eval_weights_missing"
         }
     } else if e.starts_with("endgame ") {
-        "err.endgame_weights_missing"
+        if shape {
+            "err.endgame_weights_shape"
+        } else {
+            "err.endgame_weights_missing"
+        }
     } else {
         return e;
     };
@@ -927,17 +938,20 @@ async fn set_resource(
     }
     r.save(&resources_path())?;
     let (eng, stop, act) = (app.engine.clone(), app.stop.clone(), app.activity.clone());
-    let dropped = tauri::async_runtime::spawn_blocking({
-        let (eng, stop) = (eng.clone(), stop.clone());
-        move || {
-            *eng.lock().unwrap() = None;
-            *stop.lock().unwrap() = None;
-        }
-    })
-    .await
-    .map_err(|e| e.to_string());
-    preload_engine(eng, stop, act, || {});
-    dropped
+    tauri::async_runtime::spawn_blocking(move || reload_engine(eng, stop, act))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Drops the engine, waiting for its search to end, and loads it again from the files now set.
+fn reload_engine(
+    engine: Arc<Mutex<Option<Engine>>>,
+    stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
+    activity: Arc<Mutex<Activity>>,
+) {
+    *engine.lock().unwrap() = None;
+    *stop.lock().unwrap() = None;
+    preload_engine(engine, stop, activity, || {});
 }
 
 #[tauri::command]
@@ -2233,6 +2247,7 @@ fn main() {
                 None
             };
             let tx = handle.tx.clone();
+            weights::start(app.handle());
             // Auto-accept would take games it cannot play, so no weights means no auto login.
             preload_engine(
                 st.engine.clone(),
@@ -2321,6 +2336,11 @@ fn main() {
             resource_status,
             pick_resource,
             set_resource,
+            weights::weights_status,
+            weights::weights_check,
+            weights::weights_download,
+            weights::weights_cancel,
+            weights::weights_folder,
             stop_search,
             think,
             apply_move,

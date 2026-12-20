@@ -317,15 +317,6 @@
    "y": 0,
    "page": "settings"
   },
-  "SettingsReset.dc.html": {
-   "expand": "fill",
-   "h": 800,
-   "title": "Settings · Reset to defaults confirmation",
-   "w": 1280,
-   "x": 8160,
-   "y": 0,
-   "page": "settings"
-  },
   "SettingsServer.dc.html": {
    "expand": "fill",
    "h": 800,
@@ -1333,6 +1324,114 @@
    "w": 1280,
    "x": 8160,
    "y": 920
+  },
+  "SettingsWeightsUpdate.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · Newer version",
+   "w": 1280,
+   "x": 27200,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsDownloading.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · Downloading",
+   "w": 1280,
+   "x": 28560,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsFailed.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · Download failed",
+   "w": 1280,
+   "x": 29920,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsNone.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · None yet",
+   "w": 1280,
+   "x": 31280,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsNoneDownloading.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · None yet, downloading",
+   "w": 1280,
+   "x": 34000,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsNoneOffline.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · None yet, offline",
+   "w": 1280,
+   "x": 35360,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsOwn.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · A folder",
+   "w": 1280,
+   "x": 23120,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsChecked.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · Checked, the newest",
+   "w": 1280,
+   "x": 24480,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsCheckFailed.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · Check failed",
+   "w": 1280,
+   "x": 25840,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsNoneChecking.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · None yet, looking",
+   "w": 1280,
+   "x": 32640,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsNoneRefused.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · None for this build",
+   "w": 1280,
+   "x": 36720,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsWeightsOwnOnly.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Weights · A folder, nothing downloaded",
+   "w": 1280,
+   "x": 38080,
+   "y": 0,
+   "page": "settings"
   }
  },
  "createdOnFiles": {
@@ -1776,7 +1875,6 @@
   "SettingsPlay.dc.html",
   "SettingsForm.dc.html",
   "SettingsDelete.dc.html",
-  "SettingsReset.dc.html",
   "SettingsServer.dc.html",
   "SettingsAi.dc.html",
   "SettingsAiClosed.dc.html",
@@ -1830,7 +1928,19 @@
   "SettingsTourneyNoOne.dc.html",
   "SettingsTourneyAny.dc.html",
   "TrendTentative.dc.html",
-  "TrendOverlap.dc.html"
+  "TrendOverlap.dc.html",
+  "SettingsWeightsUpdate.dc.html",
+  "SettingsWeightsDownloading.dc.html",
+  "SettingsWeightsFailed.dc.html",
+  "SettingsWeightsNone.dc.html",
+  "SettingsWeightsNoneDownloading.dc.html",
+  "SettingsWeightsNoneOffline.dc.html",
+  "SettingsWeightsOwn.dc.html",
+  "SettingsWeightsChecked.dc.html",
+  "SettingsWeightsCheckFailed.dc.html",
+  "SettingsWeightsNoneChecking.dc.html",
+  "SettingsWeightsNoneRefused.dc.html",
+  "SettingsWeightsOwnOnly.dc.html"
  ],
  "pages": [
   {

@@ -210,6 +210,7 @@ crates/
 ├── gui/               GUI (Tauri + Vite/TypeScript; kuroobi-gui)
 ├── mcp/               drives a running GUI from the shell or as an MCP server (kuroobi-mcp)
 ├── web/               the engine for the browser (wasm)
+├── weights/           weights releases: their manifest, download and publishing
 └── train/             training, self-play data, stage merge, MPC calibration, book generation
 web/                   the site
 docs/                  implementation notes (linked from this README)

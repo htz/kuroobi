@@ -183,6 +183,7 @@ crates/
 ├── gui/               GUI (Tauri + Vite/TypeScript、kuroobi-gui)
 ├── mcp/               起動中の GUI をシェルや MCP サーバとして操作する (kuroobi-mcp)
 ├── web/               ブラウザ版のエンジン (wasm)
+├── weights/           重みの Release: 一覧・ダウンロード・公開
 └── train/             学習・自己対局データ・stage 合成・MPC 較正・定石生成
 web/                   サイト
 docs/                  実装の解説 (この README から辿る)

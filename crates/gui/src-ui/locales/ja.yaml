@@ -456,12 +456,13 @@ err:
   ggs_session_not_started: "GGS セッションが起動していません"
   info_invalid: "自己紹介は改行なしの 1024 文字までです。"
   endgame_weights_missing: "終盤評価の重みを読み込めません ({path})。設定でファイルの場所を指定してください。"
+  endgame_weights_shape: "終盤評価の重み ({path}) はこのビルド用ではありません。このビルドに合うファイルを選んでください。"
   log_empty: "ログが空です"
   login_and_password_required: "ログイン名とパスワードを入力してください"
   password_spaces: "パスワードは空にできず、空白も使えません。"
   saved_password_missing: "保存したパスワードが見つかりません。入力してログインし直してください"
   eval_weights_missing: "評価の重みを読み込めません ({path})。設定でファイルの場所を指定してください。"
-  eval_weights_shape: "この 評価の重み ({path}) はこのビルドと形が合いません。重みファイルは自身の accumulator 幅と特徴集合を持っており、それが一致していません。このビルド向けのファイルを選んでください。"
+  eval_weights_shape: "評価の重み ({path}) はこのビルド用ではありません。このビルドに合うファイルを選んでください。"
   no_change_detail: "書き換えの明細が無いので戻せません"
   not_from_standard_start: "初期局面から始まった対局ではないため取り込みません"
   observe_failed: "{ids} を観戦できませんでした。対局がすでに終わっているか、参加できない対局です。"
@@ -477,6 +478,11 @@ err:
   td_join_no_one: "受ける相手を 1 つ以上選んでください"
   unknown_resource: "不明なリソースです ({name})"
   unsupported_verb: "対応していない対局コマンドです ({verb})"
+  weights_damaged: "届いたファイルが壊れています"
+  weights_disk: "保存できません"
+  weights_none: "このビルド用の重みは配布されていません"
+  weights_offline: "GitHub に接続できません"
+  weights_status: "GitHub がエラーを返しました"
 fs:
   bot_n: "ボット {n}"
   count: "{n} 対局"
@@ -1194,15 +1200,14 @@ settings:
     auto: "自分が下"
     black: "黒が下"
     white: "白が下"
+  book:
+    reset: "既定に戻す"
+    title: "定石"
   file:
-    book: "定石"
     book_missing: "見つかりません。実戦から育つ book_learn.txt だけを使います"
     choose: "選択…"
-    endgame: "終盤評価"
-    eval: "評価"
     loaded: "読み込み済み"
     unset: "未指定"
-    weights_missing: "見つかりません。KUROOBI は評価できません"
   files:
     title: "ファイル"
   flip:
@@ -1240,13 +1245,6 @@ settings:
     book_tolerance: "定石の揺らぎ"
     pick_book: "定石ファイルを指定"
   remove_ok: "削除"
-  reset:
-    body: "選んだ重みと定石の場所を忘れ、既定の探し方に戻します。ファイルそのものは消えません。"
-    button: "既定に戻す"
-    help: "選んだ重みと定石の場所を忘れ、既定の探し方に戻す。ファイルは消えない"
-    label: "ファイルの指定"
-    ok: "戻す"
-    title: "ファイルの指定を既定に戻しますか？"
   screen:
     title: "画面"
   search:
@@ -1310,6 +1308,19 @@ settings:
     remove: "削除"
   view:
     facing_help: "GGS の対局にも効く"
+  weights:
+    again: "もう一度"
+    cancel: "中止"
+    check: "更新を確認"
+    checking: "確認中…"
+    download: "ダウンロード"
+    newest: "最新"
+    progress: "{held} / {total}"
+    refused: "このビルド用の重みではありません"
+    release: "バージョン {version}"
+    reset: "既定に戻す"
+    title: "重み"
+    update: "バージョン {version} に更新"
 status:
   auto: "自動対局中"
   auto_title: "自動対局の条件を変える・止める"

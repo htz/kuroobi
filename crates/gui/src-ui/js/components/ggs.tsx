@@ -60,10 +60,12 @@ export function ggsNav(conn: Conn, badges?: Partial<Record<NavId, Pick<NavItem, 
   return base.map(i => ({ ...i, ...(badges?.[i.id] ?? {}) }));
 }
 
-export function Nav({ items, ggsItems, conn, active, onSelect, footer, sections = [] }: {
+export function Nav({ items, ggsItems, conn, active, onSelect, footer, sections = [], locked }: {
   items: NavItem[]; ggsItems: NavItem[]; conn: Conn;
   active: NavId; onSelect?: (id: NavId) => void; footer?: React.ReactNode;
   sections?: NavSection[];
+  /** Nothing but the footer can be pressed. */
+  locked?: boolean;
 }) {
   return (
     <nav className="k-nav" style={{
@@ -74,7 +76,7 @@ export function Nav({ items, ggsItems, conn, active, onSelect, footer, sections 
         <span aria-label="KUROOBI" dangerouslySetInnerHTML={{ __html: logo }} />
       </div>
       {/* The rows scroll when the window is too low for them; the logo and the footer stay put. */}
-      <div className="k-scroll" style={{ flex: 1, minHeight: 0 }}>
+      <div className="k-scroll" inert={locked} style={{ flex: 1, minHeight: 0, opacity: locked ? 0.4 : 1 }}>
       <div style={{ padding: 'var(--sp-1) var(--sp-2) 0', display: 'flex', flexDirection: 'column', gap: 1 }}>
         {items.map(i => <NavRow key={i.id} item={i} active={active === i.id} onSelect={onSelect} />)}
       </div>

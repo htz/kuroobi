@@ -15,6 +15,7 @@ import { ExportKifu, LoadKifu } from './Dialogs';
 import { EditBoard, EditDock, EditTools, boardText, useBoardEdit, useEditKeys } from './BoardEdit';
 import { Board, type Cell } from './components/board';
 import { EvalGraph, MoveScrub, ScoreRow, StoneDot, srcIsBook, srcLabel } from './components/data';
+import { useWeights, weightsDot } from './Weights';
 import { Nav, NavRow, navLocal, ggsNav, Toasts, NAV_IDS, type NavId, type NavItem, type NavSection } from './components/ggs';
 import { Button, Progress, Segmented, Select, Toggle } from './components/primitives';
 import { BookDock, BookPane, BookTree, useBookBrowse } from './BookScreen';
@@ -97,7 +98,10 @@ export function App() {
   const fs = useFs();
   const [navRaw, setNavRaw] = useState<NavId>('play');
   const conn = connOf(ggs?.conn);
-  const nav = reachable(navRaw, conn, fs);
+  const weights = useWeights();
+  // Nothing works without weights, so the app stays on the screen that gets them.
+  const locked = !!weights?.lack;
+  const nav = locked ? 'settings' : reachable(navRaw, conn, fs);
   const isFs = nav.startsWith('fs-');
   const study = nav === 'study';
   const isBook = nav === 'book';
@@ -164,12 +168,13 @@ export function App() {
   const ed = useBoardEdit();
   const closeEdit = ed.close;
   const setNav = useCallback((id: NavId) => {
+    if (locked) return;
     closeEdit();
     if (navRaw === 'ggs-chat' && id !== 'ggs-chat') markChatRead();
     if (navRaw === 'play' && id !== 'play' && playing) stop();
     setNavRaw(id);
     if (id === 'play' || id === 'study') setMode(id === 'study' ? 'study' : 'vs');
-  }, [setMode, navRaw, markChatRead, playing, stop, closeEdit]);
+  }, [locked, setMode, navRaw, markChatRead, playing, stop, closeEdit]);
 
   // Settings shows how much of the book was learned, so it reads the book too.
   const book = useBookBrowse(isBook || nav === 'settings');
@@ -313,7 +318,8 @@ export function App() {
   const sayNoEngine = useEffectEvent((e: unknown) => {
     setSettingsCat('engine');
     setNavRaw('settings');
-    g.say(tErr(e) + t('app.ggs.no_auto_login'));
+    // The weights' row says what is wrong with them.
+    if (!/^err\.(eval|endgame)_weights_/.test(String(e))) g.say(tErr(e) + t('app.ggs.no_auto_login'));
   });
   useEffect(() => { api.engineReady().catch(sayNoEngine); }, []);
   const screenFromControl = useEffectEvent((r: ControlRequest) => {
@@ -329,8 +335,8 @@ export function App() {
       setSettingsCat(r.category as SettingsCat);
     }
     setNav(r.menu as NavId);
-    // A menu out of reach (Login while online, a bot's page with no bot) shows another one.
-    return { menu: reachable(r.menu as NavId, conn, fs), category: r.category ?? null };
+    // A menu out of reach (Login while online, a bot's page with no bot, any without weights) shows another one.
+    return { menu: locked ? 'settings' : reachable(r.menu as NavId, conn, fs), category: r.category ?? null };
   });
   const runFromControl = useEffectEvent(async (
     command: string, args: Record<string, unknown>, run: () => Promise<unknown>,
@@ -583,8 +589,9 @@ export function App() {
       <Body>
 
       <Nav items={navLocal()} ggsItems={ggsNav(conn, navBadges(ggs, chatUnread))} conn={conn}
-           sections={[fsNav(fs)]} active={nav} onSelect={setNav}
-           footer={<NavRow item={{ id: 'settings', label: t('ggs.nav.settings'), icon: 'prefs', hint: keys('⌘,') }}
+           sections={[fsNav(fs)]} active={nav} onSelect={setNav} locked={locked}
+           footer={<NavRow item={{ id: 'settings', label: t('ggs.nav.settings'), icon: 'prefs', hint: keys('⌘,'),
+                                   dot: weightsDot(weights) && !isSettings ? 'gold' : undefined }}
                            active={isSettings} onSelect={setNav} />} />
 
       <Main inset={dockOpen && hasDock}>
@@ -662,7 +669,7 @@ export function App() {
           )}
       </Toolbar>}
 
-        {isSettings ? <SettingsScreen cat={settingsCat} onCat={setSettingsCat} prefs={prefs}
+        {isSettings ? <SettingsScreen weights={weights} cat={settingsCat} onCat={setSettingsCat} prefs={prefs}
                                        setPref={(k, v) => { setPref(k, v); markApplied(); }} snap={ggs}
                                        onLogin={() => setNav('ggs-login')}
                                        learn={{ on: g.learnOn, set: (on) => { setPref('learnLocal', on); markApplied(); },

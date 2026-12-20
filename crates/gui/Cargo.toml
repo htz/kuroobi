@@ -15,6 +15,7 @@ kuroobi = { path = "../..", default-features = false }
 ggs = { path = "../ggs" }
 flipsight = { path = "../flipsight" }
 play = { path = "../play" }
+weights = { path = "../weights", default-features = false }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"

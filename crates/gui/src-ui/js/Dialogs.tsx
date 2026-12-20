@@ -1,9 +1,9 @@
 import { sizeText } from './fs';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, emitApp, onApp, type ExportFormat, type HashView, type KifuPreview, type ThreadsView } from './api';
 import { TATAMI, type Prefs, type Theme } from './prefs';
 import { t, useLang, tErr } from './i18n';
-import { Caption, Confirm, FlashNote, Modal, Overlay, Section, useFlash } from './components/layout';
+import { Caption, FlashNote, Modal, Overlay, Section, useFlash } from './components/layout';
 import { Button, Segmented, Select, TextArea, TextField, Toggle } from './components/primitives';
 import { Board } from './components/board';
 import { markApplied } from './applied';
@@ -164,22 +164,12 @@ export function ExportKifu({ format, onFormat, names, onClose }: {
   );
 }
 
-const kinds = (): [string, string][] => [
-  ['eval', t('settings.file.eval')],
-  ['endgame', t('settings.file.endgame')],
-  ['book', t('settings.file.book')],
-];
-
 function fmtSize(n: number): string {
   if (n <= 0) return '';
   if (n < 1024) return n + ' ' + t('unit.b');
   if (n < 1024 * 1024) return Math.round(n / 1024) + ' ' + t('unit.kb');
   return (n / 1024 / 1024).toFixed(1) + ' ' + t('unit.mb');
 }
-
-const notFound = (kind: string): string =>
-  kind === 'book' ? t('settings.file.book_missing')
-  : t('settings.file.weights_missing');
 
 /** One setting: the label on the left, the control and a one-line help under it on the right. */
 export function SettingRow({ label, help, error, children }: {
@@ -219,6 +209,49 @@ export function SettingGroup({ title, aside, children }: { title: string; aside?
   );
 }
 
+export interface FileInfo { p: string; ok: boolean; size: number }
+
+/** The weights and book files as the engine finds them, by kind. */
+export function useFiles(): Map<string, FileInfo> {
+  const [files, setFiles] = useState(new Map<string, FileInfo>());
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void api.resourceStatus().then((v) => {
+        if (alive) setFiles(new Map(v.map(([n, p, ok, size]) => [n, { p, ok, size }])));
+      }).catch(() => { /* engine not initialized yet */ });
+    };
+    load();
+    const off = onApp('resources-changed', load);
+    return () => { alive = false; void off.then((f) => f()); };
+  }, []);
+  return files;
+}
+
+/** The book file: where it is, a button to pick another, and whether it was found. */
+export function BookRow({ info }: { info?: FileInfo }) {
+  const set = async (path: string | null) => {
+    await api.setResource('book', path);
+    emitApp('resources-changed');
+    markApplied();
+  };
+  return (
+    <SettingRow label={t('settings.book.title')}
+                help={info?.ok ? [t('settings.file.loaded'), fmtSize(info.size)].filter(Boolean).join(' · ') : undefined}
+                error={info && !info.ok ? t('settings.file.book_missing') : undefined}>
+      <span style={{ display: 'flex', gap: 'var(--sp-2)', width: '100%', maxWidth: 'var(--w-control)' }}>
+        <span style={{ flex: 1, minWidth: 0, display: 'flex' }}>
+          <TextField mono value={info?.p ?? ''} placeholder={t('settings.file.unset')} invalid={!!info && !info.ok} />
+        </span>
+        <Button onClick={() => void api.pickResource('book').then((p) => p ? set(p) : undefined)}>
+          {t('settings.file.choose')}
+        </Button>
+        <Button onClick={() => void set(null)}>{t('settings.book.reset')}</Button>
+      </span>
+    </SettingRow>
+  );
+}
+
 /** Learning from finished games: the switch, how much of the book it wrote, and the way to its log. */
 export interface LearnSetting {
   on: boolean; set: (on: boolean) => void;
@@ -227,24 +260,15 @@ export interface LearnSetting {
 
 export function EngineSettings({ learn }: { learn: LearnSetting }) {
   useLang();
-  const [reset, setReset] = useState(false);
-  const [status, setStatus] = useState<[string, string, boolean, number, string][]>([]);
   const [th, setTh] = useState<ThreadsView | null>(null);
   const [hash, setHash] = useState<HashView | null>(null);
-
-  const load = useCallback(async () => {
-    try { setStatus(await api.resourceStatus()); } catch { /* engine not initialized yet */ }
-  }, []);
 
   useEffect(() => {
     let alive = true;
     void (async () => {
       try {
-        const [st, threads, h] = await Promise.all([
-          api.resourceStatus(), api.localThreads(), api.hashSizes(),
-        ]);
+        const [threads, h] = await Promise.all([api.localThreads(), api.hashSizes()]);
         if (!alive) return;
-        setStatus(st);
         setTh(threads);
         setHash(h);
       } catch { /* engine not initialized yet */ }
@@ -255,20 +279,12 @@ export function EngineSettings({ learn }: { learn: LearnSetting }) {
   useEffect(() => {
     let alive = true;
     const off = onApp('resources-changed', () => {
-      void api.resourceStatus().then((v) => { if (alive) setStatus(v); }).catch(() => {});
       void api.localThreads().then((v) => { if (alive) setTh(v); }).catch(() => {});
       void api.hashSizes().then((v) => { if (alive) setHash(v); }).catch(() => {});
     });
     return () => { alive = false; void off.then((f) => f()); };
   }, []);
 
-  const byName = new Map(status.map(([n, p, ok, size, kind]) => [n, { p, ok, size, kind }]));
-  const change = async (kind: string, path: string | null) => {
-    await api.setResource(kind, path);
-    await load();
-    emitApp('resources-changed');
-    markApplied();
-  };
   const setThreads = async (n: number | null) => {
     try {
       await api.setLocalThreads(n);
@@ -282,32 +298,6 @@ export function EngineSettings({ learn }: { learn: LearnSetting }) {
 
   return (
     <>
-      <SettingGroup title={t('settings.files.title')}>
-        {kinds().map(([kind, label]) => {
-          const info = byName.get(kind);
-          return (
-            <SettingRow key={kind} label={label}
-                        help={info?.ok
-                          ? [t('settings.file.loaded'), fmtSize(info.size)].filter(Boolean).join(' · ')
-                          : undefined}
-                        error={info && !info.ok ? notFound(kind) : undefined}>
-              <span style={{ display: 'flex', gap: 'var(--sp-2)', width: '100%', maxWidth: 'var(--w-control)' }}>
-                <span style={{ flex: 1, minWidth: 0, display: 'flex' }}>
-                  <TextField mono value={info?.p ?? ''} placeholder={t('settings.file.unset')} invalid={!!info && !info.ok} />
-                </span>
-                <Button onClick={async () => {
-                  const p = await api.pickResource(kind);
-                  if (p) await change(kind, p);
-                }}>{t('settings.file.choose')}</Button>
-              </span>
-            </SettingRow>
-          );
-        })}
-        <SettingRow label={t('settings.reset.label')} help={t('settings.reset.help')}>
-          <Button onClick={() => setReset(true)}>{t('settings.reset.button')}</Button>
-        </SettingRow>
-      </SettingGroup>
-
       <SettingGroup title={t('settings.search.title')}>
         {th && (
           <SettingRow label={t('settings.threads.label')} help={t('settings.threads.note')}>
@@ -348,21 +338,6 @@ export function EngineSettings({ learn }: { learn: LearnSetting }) {
         </SettingRow>
       </SettingGroup>
 
-      {reset && (
-        <Confirm title={t('settings.reset.title')}
-                 body={t('settings.reset.body')}
-                 ok={t('settings.reset.ok')}
-                 onCancel={() => setReset(false)}
-                 onOk={() => {
-                   setReset(false);
-                   void (async () => {
-                     // Only the files, as the question says; the threads stay as chosen.
-                     for (const [kind] of kinds()) await api.setResource(kind, null);
-                     await load();
-                     emitApp('resources-changed');
-                   })();
-                 }} />
-      )}
     </>
   );
 }

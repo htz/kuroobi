@@ -9,6 +9,7 @@ default-members = [
     "crates/mcp",
     "crates/play",
     "crates/train",
+    "crates/weights",
 ]
 resolver = "2"
 

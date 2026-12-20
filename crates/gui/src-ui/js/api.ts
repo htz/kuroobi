@@ -26,6 +26,19 @@ export function onApp(name: string, fn: () => void): Promise<() => void> {
   return ev.listen(name, () => fn());
 }
 
+export interface WeightsRelease { version: string; created: string; bytes: number }
+
+export interface WeightsStatus {
+  /** The downloaded release in use; null while a folder's weights are. */
+  used: WeightsRelease | null;
+  /** Whether there are downloaded weights to go back to. */
+  downloaded: boolean;
+  offer: WeightsRelease | null; newest: boolean;
+  checking: boolean; held: number | null; error: string | null;
+  /** Why the engine cannot load its weights. */
+  lack: 'missing' | 'refused' | null;
+}
+
 /** The control socket that `kuroobi-mcp` (shell or MCP server) drives the app through. */
 export interface ControlInfo {
   enabled: boolean; active: boolean; forced_off: boolean; socket: string; ctl: string;
@@ -56,6 +69,12 @@ export const api = {
   themeOverride: () => call<string>('theme_override', {}),
   langOverride: () => call<string>('lang_override', {}),
   systemLang: () => call<string>('system_lang', {}),
+  weightsStatus: () => call<WeightsStatus>('weights_status', {}),
+  weightsCheck: () => call<void>('weights_check', {}),
+  weightsDownload: () => call<void>('weights_download', {}),
+  weightsCancel: () => call<void>('weights_cancel', {}),
+  /** A folder's weights, or with null the downloaded ones. */
+  weightsFolder: (path: string | null) => call<void>('weights_folder', { path }),
   resourceStatus: () => call<[string, string, boolean, number, string][]>('resource_status', {}),
   pickResource: (kind: string) => call<string | null>('pick_resource', { kind }),
   setResource: (kind: string, path: string | null) =>

@@ -177,6 +177,18 @@ rounded to i8, zstd-compressed.
 endnet_from_nnue <trained.bin> <endgame.zst>
 ```
 
+### release.sh
+
+`crates/weights/release.sh <weights dir>` publishes the folder's
+`eval.zst` and `endgame.zst` as the next version of the weights format
+this checkout reads: it loads them, copies them under names that carry
+their hash, writes `manifest.json` (format, version, sizes, SHA-256) and,
+once confirmed, creates the GitHub release the app downloads from. Needs
+`gh`, logged in. Tags starting with `weights-` are its own.
+
+Raise `weights_file::FORMAT` when the files' layout, the networks' sizes
+or the pattern set changes; versions start again at 1.
+
 ## Data and the book
 
 ### gendata

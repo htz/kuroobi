@@ -15,9 +15,18 @@ Display → Language). The build steps and the pitfalls are in
 `crates/gui/tools/bundle-app.sh arm64` (or `x86_64`) builds
 `target/bundle/<arch>/Kuroobi.app`, signed ad hoc, and a zip beside it.
 The Intel build needs AVX2 (any Intel Mac from 2013 on). The weights and
-the book are not inside: the first launch reports them missing until
-Settings → Engine points at their folder. The app writes nothing into
-itself; the GGS accounts and games go to `ggs_games/` in
+the book are not inside: until it has weights, the app stays on
+Settings → Engine, which downloads them or takes a folder that has them.
+The book is picked there too.
+
+Weights are published as GitHub releases of their own, tagged
+`weights-v<format>.<release>` (`weights-v1.3`), and the app takes only
+the newest of the format it was built for. They go to `weights/` in
+`~/Library/Application Support/kuroobi/`, the version before kept beside the one in use.
+Once a day at launch the app asks GitHub for a newer version and marks
+Settings when there is one; it downloads nothing by itself.
+
+The app writes nothing into itself; the GGS accounts and games go to `ggs_games/` in
 `~/Library/Application Support/kuroobi/`. Launched from a checkout instead, it uses
 `ggs_games/` and `weights/` found from the launch folder.
 

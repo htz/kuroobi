@@ -6,7 +6,7 @@ use crate::color::Color;
 use crate::pattern::Pattern;
 use crate::pattern_index::{PatternIndexer, PatternIndices, MAX_MASKS};
 use crate::position::Position;
-use crate::weights_file::{bad, read_array, read_words, write_words};
+use crate::weights_file::{bad, check_stamp, read_array, read_words, write_stamp, write_words};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[cfg(feature = "gpu")]
@@ -1051,6 +1051,8 @@ pub struct NnueOf<D: Dims> {
     n_masks: usize,
     mask_off: [u32; MAX_MASKS],
     n_features: usize,
+    /// [`crate::pattern::fingerprint`] of the set it reads.
+    fingerprint: u64,
 
     ft: Vec<f32>,
     ft_bias: Vec<f32>,
@@ -1124,6 +1126,7 @@ impl<D: Dims> NnueOf<D> {
             n_masks,
             mask_off,
             n_features,
+            fingerprint: crate::pattern::fingerprint(patterns),
             ft: vec![0.0; len(n_features * D::ACC)],
             ft_bias: vec![0.0; D::ACC],
             pa: vec![0.0; len(n_features * D::PA_BUCKETS * D::PA)],
@@ -1894,6 +1897,9 @@ impl<D: Dims> NnueOf<D> {
             self.pa = Vec::new();
             return self.read_rows_body(r);
         }
+        if &magic == OLD_ROWS_MAGIC {
+            return Err(bad("an older weights format"));
+        }
         if &magic != b"BBRVNN11" {
             return Err(bad("bad nnue magic"));
         }
@@ -1919,7 +1925,7 @@ impl<D: Dims> NnueOf<D> {
     /// The network as the engines load it: both feature tables as the i16 rows the search reads, everything
     /// else as [`Nnue::write_to`] writes it. Searches the same as the f32 file, at half its size.
     pub fn write_rows(&self, w: &mut impl std::io::Write) -> std::io::Result<()> {
-        w.write_all(ROWS_MAGIC)?;
+        write_stamp(w, ROWS_MAGIC, self.fingerprint)?;
         self.write_head(w)?;
         if self.ft.is_empty() {
             let (ft_b, pa_b) = self.sq.rows();
@@ -2086,6 +2092,7 @@ impl<D: Dims> NnueOf<D> {
 
     /// The integer-row file after its magic; leaves the f32 tables as they are.
     fn read_rows_body(&mut self, r: &mut impl std::io::Read) -> std::io::Result<()> {
+        check_stamp(r, self.fingerprint)?;
         self.read_head(r)?;
         let mut ft_b = Aligned::new(self.n_features * D::ACC);
         read_words(r, &mut ft_b, i16::from_le_bytes)?;
@@ -2150,7 +2157,9 @@ fn read_sizes(r: &mut impl std::io::Read, want: [(usize, &str); 5]) -> std::io::
 }
 
 /// Tags an engine file, whose two feature tables are the i16 rows the search reads instead of f32.
-const ROWS_MAGIC: &[u8; 8] = b"BBRVNNI1";
+const ROWS_MAGIC: &[u8; 8] = b"KUROEVAL";
+/// An engine file from before it carried its format.
+const OLD_ROWS_MAGIC: &[u8; 8] = b"BBRVNNI1";
 /// Tags a web model, whose two feature tables are i8 on [`web_grid`] instead of f32.
 const WEB_MAGIC: &[u8; 8] = b"BBRVWEB1";
 /// Steps either side of zero on the web grid: every i8 but `i8::MIN`.
@@ -2303,6 +2312,48 @@ mod tests {
         let mut again = Vec::new();
         rows.write_rows(&mut again).unwrap();
         assert!(again == bytes);
+    }
+
+    #[test]
+    fn an_engine_file_of_another_pattern_set_or_an_older_format_is_refused() {
+        let mut nn = Nnue::new(test_patterns());
+        nn.init_weights();
+        nn.quantize();
+        let mut bytes = Vec::new();
+        nn.write_rows(&mut bytes).unwrap();
+        let refusal = |bytes: &[u8]| {
+            Nnue::new(test_patterns())
+                .read_from(&mut &bytes[..])
+                .unwrap_err()
+                .to_string()
+        };
+        let mut other = bytes.clone();
+        other[12] ^= 1;
+        assert_eq!(refusal(&other), "trained on another pattern set");
+        other[8..12].copy_from_slice(&9u32.to_le_bytes());
+        let format = crate::weights_file::FORMAT;
+        let want = format!("weights format 9; this build reads {format}");
+        assert_eq!(refusal(&other), want);
+        bytes[..8].copy_from_slice(OLD_ROWS_MAGIC);
+        assert_eq!(refusal(&bytes), "an older weights format");
+    }
+
+    /// What the shipped files' bytes depend on. When this fails, raise [`crate::weights_file::FORMAT`] and record the new values.
+    #[cfg(not(any(feature = "nnue-web", target_arch = "wasm32")))]
+    #[test]
+    fn the_format_number_goes_up_with_the_files_shape() {
+        use crate::{endnet, pattern};
+        type D = MainDims;
+        let shape = (
+            crate::weights_file::FORMAT,
+            pattern::fingerprint(pattern::KUROOBI_PATTERNS_UNTIED),
+            [D::ACC, D::PA_BUCKETS, D::PA, D::SO_LEN],
+            [endnet::WIDTH, endnet::BUCKETS, endnet::PLIES],
+        );
+        assert_eq!(
+            shape,
+            (1, 0x9d4465614c6f7af9, [256, 6, 128, 393_660], [128, 3, 30])
+        );
     }
 
     #[test]
