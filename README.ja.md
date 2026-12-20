@@ -5,20 +5,20 @@
 **2×u64 ビットボードによるリバーシ (オセロ) エンジン。** Rust 実装で、エンジン本体は
 外部依存なし (`libc` は学習ツールのシグナル処理用、GPU 学習は任意、乱数と
 ベンチマークは開発時のみ)。探索は NNUE 評価 + ProbCut、終盤は読切。
-対局・検討・定石閲覧の GUI と、オンライン対戦サーバ (GGS) への接続を同梱している。
+対局・検討・定石閲覧の GUI を同梱している。
 
 > 「オセロ」は株式会社メガハウスの登録商標。
 
 | | |
 |---|---|
 | **実装** | Rust。エンジン本体に外部クレート依存なし |
-| **GUI** | Tauri + TypeScript。対局・検討・定石・GGS 接続 |
+| **GUI** | Tauri + TypeScript。対局・検討・定石 |
 
 ---
 
 ## 画面
 
-左の並びが行き先。**対局・検討・定石**と、GGS に接続すると開く 7 つの画面。
+左の並びが行き先。**対局・検討・定石**と、下に設定。
 狭くすると右の枠 → 左の文字 → 上の補助情報の順に畳み、盤を最後まで残す。
 
 ### 対局
@@ -59,20 +59,6 @@ KUROOBI の受け持ちを選んで始める (盤を押しても始まる)。右
 終局した対局は定石に書き戻される (設定 → エンジン)。取り込んだ対局の控えは
 「学習ログ」タブにあり、**対局 → 敗着 → 書き換えた手 (旧→新)** まで辿れる。
 おかしな対局を取り込んでしまったら対局単位で取り消せる。
-
-### オンライン対戦 (GGS)
-
-![GGS の通常対局](docs/img/gui-ggs.png)
-
-対局・観戦・ロビー・プレイヤー・結果・チャット・大会・生の通信を見る
-コンソールを内蔵し、自動対局は申し込みのシートから同じ相手に申し込み続ける。
-同期対局 (同じ開局を先後入れ替えて 2 局) は 2 面を並べ、KUROOBI から見た
-評価値のグラフ 1 本に各手の思考時間を棒で添える。終わった対局はレートの推移と
-一緒に残り、プレイヤーや対局の詳細は右から引き出しで開く。
-
-サーバーの実装を読んで決めた振る舞い (中断対局を自動で再開しない、
-ロスタイムを時計の跳ね上がりで検出する、レートのプールは 2 つだけ) は
-[GUI](docs/gui.md#what-ggs-taught-us) にまとめてある。
 
 ---
 
@@ -140,7 +126,8 @@ warm-up の最初の見積もりに使う。詳しくは [評価関数](docs/eva
 | [学習](docs/learning.md) | 学習データ、NNUE の学習、GPU のステップ |
 | [到達水準](docs/benchmarks.md) | 対局成績と FFO ベンチマーク |
 | [CLI ツール](docs/cli.md) | 学習・モデルの組み立て・定石生成・対戦のコマンド |
-| [GUI](docs/gui.md) | 対局・検討・定石・GGS、実戦からの定石学習 |
+| [GUI](docs/gui.md) | 対局・検討・定石、実戦からの定石学習 |
+| [開発者向けの機能](docs/developer.md) | 手元で作ったアプリだけにあるもの: GGS・FlipSight への接続、AI 連携、環境変数 |
 
 施策の採否はすべて実測に基づいており、**計測して効果がなかったものは
 採用していない**。
@@ -178,8 +165,8 @@ src/
 crates/
 ├── play/              持ち時間つき対局のエンジン担当 (全クライアント共通)
 ├── gtp/               GTP サーバ (kuroobi-gtp)
-├── ggs/               GGS クライアント (GUI と kuroobi-ggs が動かす)
-├── flipsight/         FlipSight (othelloclub.com) のボット (kuroobi-flipsight)
+├── ggs/               GGS クライアント (開発者向けの GUI と kuroobi-ggs が動かす)
+├── flipsight/         FlipSight (othelloclub.com) のボット (開発者向けの GUI と kuroobi-flipsight が動かす)
 ├── gui/               GUI (Tauri + Vite/TypeScript、kuroobi-gui)
 ├── mcp/               起動中の GUI をシェルや MCP サーバとして操作する (kuroobi-mcp)
 ├── web/               ブラウザ版のエンジン (wasm)
@@ -212,7 +199,7 @@ GUI は `crates/`)。ルートでの `cargo` は GUI と `crates/web` を含ま�
 バイナリは GUI も含めてすべて `target/release/` に出る。GUI を操作する
 `kuroobi-mcp` はルートの `cargo build` で作られ、`crates/gui/` での build には含まれない。
 `crates/gui/tools/bundle-app.sh arm64|x86_64` は `Kuroobi.app` とその zip
-を作る (重みは入れない) ([GUI](docs/gui.md#the-app-bundle))。
+を作る (重みと[開発者向けの機能](docs/developer.md)は入れない) ([GUI](docs/gui.md#the-app-bundle))。
 
 テストは perft による着手生成の網羅検証、差分パターンインデックスの全再計算
 との一致、確定石の対局不変性 (プロパティテスト)、探索の値等価性 (参照

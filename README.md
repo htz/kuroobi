@@ -7,8 +7,7 @@ with no external dependencies in the engine itself (`libc` serves one
 trainer's signal handler, the GPU trainer is optional, and random
 numbers and the benchmark harness are dev-only). The search uses an NNUE evaluation with
 ProbCut; the endgame is solved exactly. A GUI for playing, studying and
-browsing the opening book ships with it, along with a client for the
-online server GGS.
+browsing the opening book ships with it.
 
 > "Othello" is a registered trademark of MegaHouse Corporation.
 > The name KUROOBI is Japanese for "black belt".
@@ -16,14 +15,14 @@ online server GGS.
 | | |
 |---|---|
 | **Implementation** | Rust. The engine itself pulls in no external crates |
-| **GUI** | Tauri + TypeScript. Play, study, book, GGS |
+| **GUI** | Tauri + TypeScript. Play, study, book |
 
 ---
 
 ## Screens
 
-The left column is where you go: **Play, Study and Book**, plus the seven
-screens that open once you connect to GGS. As the window narrows it drops
+The left column is where you go: **Play, Study and Book**, and Settings
+at the bottom. As the window narrows it drops
 the right pane, then the labels, then the auxiliary readouts on top — the
 board is the last thing to shrink.
 
@@ -73,22 +72,6 @@ Finished games are written back into the book (Settings → Engine). The
 record of what was imported is in the Learning log tab, where you can
 follow **game → losing move → the rewrite (old to new)**, and a bad import
 can be reverted game by game.
-
-### Online play (GGS)
-
-![A standard game on GGS](docs/img/gui-ggs.png)
-
-Playing, observing, the lobby, players, results, chat, tournaments and
-the raw console are all built in, and auto match keeps asking the same
-opponent from the request sheet. Synchro matches (the same opening played
-twice with colours swapped) show both boards and one eval graph from
-KUROOBI's side, with each move's thinking time as bars. Finished games are
-kept with the rating history; player and game details open in a drawer.
-
-The behaviours that came out of reading the server's implementation — an
-adjourned game is not resumed automatically, lost time is detected from a
-jump in the clock, there are only two rating pools — are collected in
-[GUI](docs/gui.md#what-ggs-taught-us).
 
 ---
 
@@ -167,7 +150,8 @@ warm-up the first estimate there. Details in
 | [Learning](docs/learning.md) | Training data, NNUE training, the GPU step |
 | [Where it stands](docs/benchmarks.md) | Match results and FFO benchmarks |
 | [CLI tools](docs/cli.md) | Commands for self-play data, training, assembling a model, building the book and playing |
-| [GUI](docs/gui.md) | Play, study, book, GGS, and learning the book from real games |
+| [GUI](docs/gui.md) | Play, study, book, and learning the book from real games |
+| [Developer features](docs/developer.md) | What only the app built from a checkout has: the GGS and FlipSight clients, AI control, environment variables |
 
 Whether a change is adopted rests on measurement: **anything that
 measures no better is not adopted**.
@@ -205,8 +189,8 @@ src/
 crates/
 ├── play/              engine workers for games on a clock, shared by every client
 ├── gtp/               GTP server (kuroobi-gtp)
-├── ggs/               the GGS client, run by the GUI and by kuroobi-ggs
-├── flipsight/         the FlipSight (othelloclub.com) bot (kuroobi-flipsight)
+├── ggs/               the GGS client, run by the developer GUI and by kuroobi-ggs
+├── flipsight/         the FlipSight (othelloclub.com) bot, run by the developer GUI and by kuroobi-flipsight
 ├── gui/               GUI (Tauri + Vite/TypeScript; kuroobi-gui)
 ├── mcp/               drives a running GUI from the shell or as an MCP server (kuroobi-mcp)
 ├── web/               the engine for the browser (wasm)
@@ -241,7 +225,8 @@ fine and changes nothing). Every binary, the GUI's included, lands in
 `target/release/`; `kuroobi-mcp`, which drives the GUI, is built by the
 root `cargo build`, not by the one in `crates/gui/`.
 `crates/gui/tools/bundle-app.sh arm64|x86_64` builds `Kuroobi.app` and
-a zip of it, without the weights (see [GUI](docs/gui.md#the-app-bundle)).
+a zip of it, without the weights and without the
+[developer features](docs/developer.md) (see [GUI](docs/gui.md#the-app-bundle)).
 
 The tests include exhaustive move-generation checks via perft, agreement
 between incremental pattern indices and a full recount, invariance of
