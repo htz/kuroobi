@@ -15,7 +15,7 @@ mod pipe;
 mod weights;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
@@ -435,11 +435,21 @@ fn auto_pass(game: &mut Reversi) {
     }
 }
 
+/// A search that panicked poisons the engine: it is dropped, and the next use loads it again.
+fn lock_engine<T>(slot: &Mutex<Option<T>>) -> MutexGuard<'_, Option<T>> {
+    slot.lock().unwrap_or_else(|e| {
+        slot.clear_poison();
+        let mut guard = e.into_inner();
+        *guard = None;
+        guard
+    })
+}
+
 fn ensure_engine_in(
     engine_slot: &Arc<Mutex<Option<Engine>>>,
     stop_slot: &Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
 ) -> Result<(), String> {
-    if engine_slot.lock().unwrap().is_some() {
+    if lock_engine(engine_slot).is_some() {
         return Ok(());
     }
     // Built outside the lock: the weights take seconds to read, and everything that only looks at
@@ -447,7 +457,7 @@ fn ensure_engine_in(
     let built = Engine::new(engine_config()).map_err(setup_error);
     weights::loaded(&built.as_ref().map(|_| ()).map_err(String::clone));
     let engine = built?;
-    let mut guard = engine_slot.lock().unwrap();
+    let mut guard = lock_engine(engine_slot);
     if guard.is_none() {
         *stop_slot.lock().unwrap() = Some(engine.stop_handle());
         *guard = Some(engine);
@@ -509,7 +519,7 @@ async fn with_engine(
     let (eng, stop) = (app.engine.clone(), app.stop.clone());
     tauri::async_runtime::spawn_blocking(move || {
         ensure_engine_in(&eng, &stop)?;
-        f(eng.lock().unwrap().as_mut().ok_or("err.engine_not_ready")?);
+        f(lock_engine(&eng).as_mut().ok_or("err.engine_not_ready")?);
         Ok(())
     })
     .await
@@ -537,7 +547,7 @@ fn state(app: State<App>) -> GameView {
 fn new_game(app: State<App>) -> GameView {
     let mut game = app.game.lock().unwrap();
     *game = Reversi::new();
-    if let Some(e) = app.engine.lock().unwrap().as_mut() {
+    if let Some(e) = lock_engine(&app.engine).as_mut() {
         e.clear_tables();
     }
     view(&game)
@@ -657,7 +667,7 @@ async fn learn_undo(app: State<'_, App>, at: u64, kifu: String) -> Result<usize,
     let start = e.start.clone();
     let n = tauri::async_runtime::spawn_blocking(move || {
         ensure_engine_in(&eng, &stop)?;
-        let mut guard = eng.lock().unwrap();
+        let mut guard = lock_engine(&eng);
         let engine = guard.as_mut().ok_or("err.engine_not_ready")?;
         engine.undo_learn(
             (!start.is_empty()).then_some(start.as_str()),
@@ -772,7 +782,7 @@ async fn set_local_threads(app: State<'_, App>, n: Option<u32>) -> Result<(), St
     tauri::async_runtime::spawn_blocking({
         let eng = eng.clone();
         move || {
-            if let Some(e) = eng.lock().unwrap().as_mut() {
+            if let Some(e) = lock_engine(&eng).as_mut() {
                 e.set_threads(threads);
             }
         }
@@ -895,7 +905,7 @@ fn reload_engine(
     stop: Arc<Mutex<Option<kuroobi::stop::StopHandle>>>,
     activity: Arc<Mutex<Activity>>,
 ) {
-    *engine.lock().unwrap() = None;
+    *lock_engine(&engine) = None;
     *stop.lock().unwrap() = None;
     preload_engine(engine, stop, activity, || {});
 }
@@ -967,7 +977,7 @@ async fn think(app: State<'_, App>) -> Result<ThinkView, String> {
     };
     let (mv, secs, nodes, aborted) = tauri::async_runtime::spawn_blocking(move || {
         let _g = ActivityGuard::begin(&act, "thinking");
-        let mut guard = eng.lock().unwrap();
+        let mut guard = lock_engine(&eng);
         let t0 = std::time::Instant::now();
         let n0 = guard.as_ref().unwrap().nodes();
         let e = guard.as_mut().unwrap();
@@ -1030,7 +1040,7 @@ async fn analyze_live(app: State<'_, App>, handle: tauri::AppHandle) -> Result<(
     let stop = app.stop.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _g = ActivityGuard::begin(&act, "analyzing");
-        let mut guard = eng.lock().unwrap();
+        let mut guard = lock_engine(&eng);
         // Reset only once the engine is ours, or a search told to stop misses the flag and never lets go.
         if let Some(h) = stop.lock().unwrap().as_ref() {
             h.reset();
@@ -1069,7 +1079,7 @@ async fn eval_at(app: State<'_, App>, n: usize, depth: u32) -> Result<EvalPoint,
     let stop_in = stop.clone();
     let (value, exact, from_book, selective) = tauri::async_runtime::spawn_blocking(move || {
         let _g = ActivityGuard::begin(&act, "analyzing");
-        let mut guard = eng.lock().unwrap();
+        let mut guard = lock_engine(&eng);
         // As in analyze_live: clear the stop flag only after the engine is free of the last search.
         if let Some(h) = stop_in.lock().unwrap().as_ref() {
             h.reset();
@@ -1479,7 +1489,7 @@ fn load_kifu_text(app: State<App>, text: String) -> Result<GameView, String> {
 #[tauri::command(async)]
 fn load_board(app: State<App>, board: String) -> Result<GameView, String> {
     let loaded = board_game(&board)?;
-    if let Some(e) = app.engine.lock().unwrap().as_mut() {
+    if let Some(e) = lock_engine(&app.engine).as_mut() {
         e.clear_tables();
     }
     let mut game = app.game.lock().unwrap();
@@ -1535,7 +1545,7 @@ async fn book_node(app: State<'_, App>, kifu: String) -> Result<BookNodeView, St
     let player = game.player();
     let eng = app.engine.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = eng.lock().unwrap();
+        let mut guard = lock_engine(&eng);
         let e = guard.as_mut().ok_or("err.engine_not_ready")?;
         e.refresh_learned();
         let (moves, learned) = e.book_node(&b).unwrap_or((Vec::new(), false));
@@ -1758,6 +1768,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_engine_left_by_a_panicked_search_is_loaded_again() {
+        let slot = Arc::new(Mutex::new(Some(1)));
+        let held = slot.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock().unwrap();
+            panic!("search");
+        })
+        .join();
+        assert!(slot.is_poisoned());
+        assert!(lock_engine(&slot).is_none());
+        assert!(!slot.is_poisoned());
+        *lock_engine(&slot) = Some(2);
+        assert_eq!(*lock_engine(&slot), Some(2));
+    }
 
     #[test]
     fn clock_goes_back_with_the_record() {

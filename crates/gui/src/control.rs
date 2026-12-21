@@ -225,7 +225,7 @@ fn summary(app: &AppHandle) -> Result<Value, String> {
     let engine_loaded = match st.engine.try_lock() {
         Ok(e) => e.is_some(),
         Err(std::sync::TryLockError::WouldBlock) => true,
-        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().is_some(),
+        Err(std::sync::TryLockError::Poisoned(_)) => false,
     };
     let g = st.ggs.lock().unwrap();
     let s = g
