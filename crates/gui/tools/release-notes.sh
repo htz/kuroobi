@@ -37,4 +37,11 @@ cat <<'FILES'
 | `Kuroobi-windows-arm64.zip` | Windows on ARM |
 
 The app downloads its weights on first start.
+
+## Opening it the first time
+
+The app is not signed, so the system stops it the first time it is opened:
+
+- **macOS**: close the warning, then in System Settings → Privacy & Security, click **Open Anyway** beside "Kuroobi.app" and confirm.
+- **Windows**: on "Windows protected your PC", click **More info**, then **Run anyway**.
 FILES
