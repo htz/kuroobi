@@ -242,8 +242,8 @@ fn q8_pack(a: vec2<f32>, b: vec2<f32>, r: u32) -> u32 {{
         l2 = D::L2,
         outin = D::OUT_IN,
         nst = SO_STAGES,
-        tile_l1 = DENSE_TILE.0,
-        tile_l2 = DENSE_TILE.1,
+        tile_l1 = dense_tile::<D>().0,
+        tile_l2 = dense_tile::<D>().1,
         rec = D::REC,
         r_draw = D::R_DRAW,
         r_dpa = D::R_DPA,
@@ -1487,6 +1487,11 @@ impl Params {
 
 /// Output rows per thread in `K_DENSE_TILED`, L1 then L2: 4/8 and 16/32 were slower (1.2-1.35 ms against 1.0 per batch).
 const DENSE_TILE: (usize, usize) = (8, 16);
+
+/// `DENSE_TILE` cut to the layers' widths: a tile wider than its layer leaves no row group and divides by zero in the kernel.
+fn dense_tile<D: Dims>() -> (usize, usize) {
+    (DENSE_TILE.0.min(D::L1), DENSE_TILE.1.min(D::L2))
+}
 
 /// Bytes per read-back: the staging buffer is this size, not the largest table (2 GB).
 const RB_CHUNK: usize = 64 << 20;
@@ -2972,7 +2977,8 @@ impl<D: Dims> GpuTrainer<D> {
                 6,
                 &self.k_dense_tiled,
                 &bg.dense_tiled,
-                ((D::D_L1B - D::D_L1W) / DENSE_TILE.0 + (D::D_L2B - D::D_L2W) / DENSE_TILE.1)
+                ((D::D_L1B - D::D_L1W) / dense_tile::<D>().0
+                    + (D::D_L2B - D::D_L2W) / dense_tile::<D>().1)
                     .div_ceil(64),
             );
             run(7, &self.k_dense_grad, &bg.dense, n_dense_wg);
