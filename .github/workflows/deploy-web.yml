@@ -1,0 +1,158 @@
+name: Deploy web
+
+# The site (pages, scripts, the engine's wasm) and its model (web/model) whenever what they are built from changes on
+# main, in one run: the engine is checked against the model in the repository before anything goes up, and the model
+# goes up before the pages, so the engine served never meets a network it cannot read.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'crates/web/**'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/gui/src-ui/tokens.css'
+      - 'crates/gui/icons/**'
+      - '.github/workflows/deploy-web.yml'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # LFS bandwidth is metered: the model comes from the cache unless it changed.
+      - name: List the model's LFS objects
+        run: git lfs ls-files --long | cut -d' ' -f1 | sort > .lfs-ids
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-ids') }}
+      - name: Fetch the model
+        run: git lfs pull
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, wasm32-wasip1-threads
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: web
+        run: npm run check
+
+      - name: Build the engine and check it reads the model
+        working-directory: web
+        run: |
+          sh scripts/engine.sh --wasm
+          # An engine the page cannot start, or that cannot read the network, fails only in the reader's browser.
+          node ../crates/web/check_engine.mjs public/engine/kuroobi_ai.wasm public/engine/kuroobi_ai_mt.wasm model
+
+      - name: Build the site
+        working-directory: web
+        run: |
+          # The build fetches the fonts from Google, which now and then fails one file; a retry gets it.
+          for try in 1 2 3; do
+            npm run build && break
+            [ "$try" = 3 ] && exit 1
+            sleep 15
+          done
+
+      - name: Install brotli
+        run: sudo apt-get install -y --no-install-recommends brotli
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy
+        working-directory: web
+        env:
+          bucket: ${{ vars.KUROOBI_WEB_BUCKET }}
+          distribution: ${{ vars.KUROOBI_WEB_DISTRIBUTION_ID }}
+        shell: sh -eu {0}
+        run: |
+          dist=$PWD/dist
+          long='public, max-age=31536000, immutable'
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          before=$(aws s3 cp "s3://$bucket/engine/model.json" - 2>/dev/null || true)
+
+          # CloudFront compresses only up to 10 MB, so the model and the wasm go up brotli-compressed.
+          # Uploads model/$1.bin as engine/$1-<hash>.bin if it is not there yet; prints its model.json entry.
+          upload() {
+            model=model/$1.bin
+            [ -s "$model" ] || { echo "no $model" >&2; exit 1; }
+            hash=$(sha256sum "$model" | cut -c1-12)
+            name=$1-$hash.bin
+            # The index carries the real size, since a compressed response's length is not it, and the compressed one a reader downloads.
+            brotli -q 11 -c "$model" > "$stage/$1"
+            if ! aws s3api head-object --bucket "$bucket" --key "engine/$name" > /dev/null 2>&1; then
+              # Its progress goes to stderr: stdout is the entry the caller captures.
+              aws s3 cp "$stage/$1" "s3://$bucket/engine/$name" --content-encoding br \
+                --content-type application/octet-stream --cache-control "$long" >&2
+            fi
+            printf '"url":"/engine/%s","bytes":%s,"sent":%s' "$name" "$(wc -c < "$model" | tr -d ' ')" "$(wc -c < "$stage/$1" | tr -d ' ')"
+          }
+          net=$(upload eval)
+          order=$(upload endgame)
+          book=$(upload book)
+
+          # Every version of the wasm stays: a page still open asks for its own.
+          for f in "$dist"/engine/kuroobi_ai-*.wasm; do  # the single-threaded and the threaded (kuroobi_ai-mt-*) build
+            brotli -q 11 -c "$f" > "$stage/wasm"
+            aws s3 cp "$stage/wasm" "s3://$bucket/engine/$(basename "$f")" \
+              --content-encoding br --content-type application/wasm --cache-control "$long"
+          done
+
+          # New assets go up before the pages that name them, and old ones go only after.
+          aws s3 sync "$dist/_astro" "s3://$bucket/_astro" --cache-control "$long"
+          aws s3 sync "$dist" "s3://$bucket" --delete --exclude 'engine/*' --exclude '_astro/*' \
+            --cache-control 'public, max-age=0, must-revalidate'
+          aws s3 sync "$dist/_astro" "s3://$bucket/_astro" --delete --cache-control "$long"
+
+          # The index moves to the new model with the pages that read it.
+          printf '{%s,"order":{%s},"book":{%s}}\n' "$net" "$order" "$book" > "$stage/model.json"
+          aws s3 cp "$stage/model.json" "s3://$bucket/engine/model.json" \
+            --content-type application/json --cache-control 'no-cache'
+          aws cloudfront create-invalidation --distribution-id "$distribution" --paths '/*' --query Invalidation.Id --output text
+
+          # A page that read the index just before keeps the files it was told of; anything older goes.
+          keep=$(printf '%s\n%s\n' "$before" "$(cat "$stage/model.json")" | grep -o '/engine/[a-z]*-[0-9a-f]*\.bin' | sed 's|^/||')
+          # The files before eval.bin and endgame.bin were called nnue- and order-.
+          for prefix in engine/eval- engine/endgame- engine/book- engine/nnue- engine/order-; do
+            aws s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix" --query 'Contents[].Key' --output text | tr '\t' '\n' |
+              while read -r key; do
+                case "$key" in None | '') continue ;; esac
+                printf '%s\n' "$keep" | grep -qx "$key" || aws s3 rm "s3://$bucket/$key"
+              done
+          done
+
+      - name: Check the served site
+        working-directory: web
+        run: |
+          site=$(sed -n "s/.*site: *'\(https[^']*\)'.*/\1/p" astro.config.mjs)
+          node ../crates/web/check_engine.mjs public/engine/kuroobi_ai.wasm public/engine/kuroobi_ai_mt.wasm "$site"

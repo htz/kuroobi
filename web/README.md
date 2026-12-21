@@ -61,12 +61,12 @@ draws a position with a link to it in Study.
 The site is served from an S3 bucket through CloudFront; the infrastructure lives elsewhere. GitHub Actions
 deploys from `main`, and only from there:
 
-- `deploy-site.yml` (pages, scripts, the wasm), started by hand, builds the version given as `ref` and uploads it
-  once `crates/web/check_engine.mjs` finds that a page can start the engine and that it reads the model being served.
-  The default is the last version that passes: `main`'s engine needs a network retrained with the current patterns.
-- `deploy-model.yml` (`model/`, whenever it changes) uploads `eval.bin`, `endgame.bin` and `book.bin` and points `engine/model.json` at them.
+`deploy-web.yml` runs whenever the pages, the engine or `model/` change. It builds the wasm, stops before uploading
+anything unless `crates/web/check_engine.mjs` finds that a page can start the engine and that it reads `model/`, then
+uploads `eval.bin`, `endgame.bin` and `book.bin`, the wasm and the pages, points `engine/model.json` at the new model
+and checks the engine against what the site now serves. A new model is a commit to `model/`.
 
-Both assume a role through GitHub's OIDC and read the repository variables `AWS_REGION`,
+It assumes a role through GitHub's OIDC and read the repository variables `AWS_REGION`,
 `AWS_DEPLOY_ROLE_ARN`, `KUROOBI_WEB_BUCKET` and `KUROOBI_WEB_DISTRIBUTION_ID`.
 
 Every page needs `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`

@@ -5,7 +5,7 @@ import mdx from '@astrojs/mdx';
 import react from '@astrojs/react';
 import { defineConfig, fontProviders } from 'astro/config';
 
-/** The hashes of the two wasm scripts/engine.sh put in public/engine/; the model is deployed apart (deploy-model.yml). */
+/** The hashes of the two wasm scripts/engine.sh put in public/engine/; the model the page finds at run time (engine/model.json). */
 function engineFiles() {
   /** @param {string} name */
   const hash = (name) => {
