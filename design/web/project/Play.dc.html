@@ -158,7 +158,7 @@ body{margin:0}
 <div style="width: 100%; max-width: var(--c-max); margin: 0 auto; box-sizing: border-box; padding: 28px var(--gutter) 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 32px">
 <h2 id="rel-h" style="margin: 0; font-size: var(--t-small); font-weight: 700; color: var(--sub)">{{t.related}}</h2>
 <a href="Article.dc.html" class="w-more">{{t.noteTitle}}</a>
-<a href="Main.dc.html" class="w-more" style="margin-left: auto">{{t.appSoon}}</a>
+<a href="Main.dc.html" class="w-more" style="margin-left: auto">{{t.appLink}}</a>
 </div>
 </section>
 <dc-import name="SiteFooter" lang="{{lang}}" hint-size="100%,380px"></dc-import>
@@ -187,7 +187,7 @@ class Component extends DCLogic {
         toMove: (s) => s + '番', waiting: '評価関数の読み込み待ち', reading: '読んでいます', afterAnalysis: '分析が終わってから読みます', noMoves: '打てる手がありません',
         over: (b, w) => '終局 · 黒 ' + b + ' – ' + w + ' 白', last: (v, how) => '評価値 ' + v + ' · ' + how, depth: (n) => '深さ ' + n, solved: '読切', bookRead: '定石',
         candidatesAt: (how) => '候補の評価値 · ' + how, seconds: (x) => x + ' 秒',
-        related: 'このページの技術情報', noteTitle: '[記事のタイトル]', appSoon: 'デスクトップアプリ (準備中)',
+        related: 'このページの技術情報', noteTitle: '[記事のタイトル]', appLink: 'デスクトップアプリ',
         linkCopied: 'リンクをコピーしました', kifuCopied: '棋譜をコピーしました',
         view: '表示', cancel: 'キャンセル', menu: '対局のメニュー', bench: 'ベンチマーク',
         playFrom: 'この局面から対局', changeTitle: '対局の設定', change: '設定を変更', resume: '対局を続ける', startAt: '開始局面',
@@ -203,7 +203,7 @@ class Component extends DCLogic {
         toMove: (s) => s + ' to move', waiting: 'Waiting for the evaluation', reading: 'Reading', afterAnalysis: 'Read once the analysis is done', noMoves: 'No move to play',
         over: (b, w) => 'Game over · Black ' + b + ' – ' + w + ' White', last: (v, how) => 'Eval ' + v + ' · ' + how, depth: (n) => 'depth ' + n, solved: 'solved', bookRead: 'book',
         candidatesAt: (how) => 'Move evals · ' + how, seconds: (x) => x + ' s',
-        related: 'Notes on this page', noteTitle: '[Note title]', appSoon: 'Desktop app (coming soon)',
+        related: 'Notes on this page', noteTitle: '[Note title]', appLink: 'Desktop app',
         linkCopied: 'Link copied', kifuCopied: 'Record copied',
         view: 'View', cancel: 'Cancel', menu: 'Game menu', bench: 'Benchmark',
         playFrom: 'Play from this position', changeTitle: 'Game settings', change: 'Change settings', resume: 'Continue the game', startAt: 'Starting position',

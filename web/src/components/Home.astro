@@ -5,6 +5,7 @@ import { href, t, type Lang } from '../i18n';
 import { dateText, notesIn, slugOf } from '../lib/notes';
 import { legal, replay } from '../lib/othello';
 import { Board, BoardDefs } from './Board';
+import ExtIcon from './ExtIcon.astro';
 import Logo from './Logo.astro';
 import PlayApp from './PlayApp';
 
@@ -78,12 +79,13 @@ const features =[1, 2, 3].map((i) => ({ h: t(lang, `home.f${i}h`), p: t(lang, `h
   <section id="app" aria-labelledby="app-h" class="band">
     <div class="w-wrap split">
       <div class="stack">
-        <div class="app-label">
-          <span class="w-eyebrow">{t(lang, 'home.appLabel')}</span>
-          <span class="soon">COMING SOON</span>
-        </div>
+        <span class="w-eyebrow">{t(lang, 'home.appLabel')}</span>
         <h2 id="app-h" class="h2 w-keep">{t(lang, 'home.appH')}</h2>
         <p class="sub w-keep">{t(lang, 'home.appP')}</p>
+        <div class="app-get">
+          <a href="https://github.com/htz/kuroobi/releases/latest" class="w-btn w-btn-primary w-primary w-ext" target="_blank" rel="noopener">{t(lang, 'home.appCta')}<ExtIcon lang={lang} /></a>
+          <p class="app-note w-keep">{t(lang, 'home.appFor')}<br />{t(lang, 'home.appWeights')}</p>
+        </div>
       </div>
       <Image src={appShot} alt={t(lang, 'home.appAlt')} widths={[640, 1240]} sizes="(max-width: 860px) 100vw, 560px" class="app-shot" />
     </div>
@@ -163,11 +165,8 @@ const features =[1, 2, 3].map((i) => ({ h: t(lang, `home.f${i}h`), p: t(lang, `h
 
   #app { border-bottom: 0; }
   .how + #app { border-top: 0; }
-  .app-label { display: flex; align-items: center; gap: 12px; }
-  .soon {
-    padding: 3px 12px; border-radius: var(--r-pill); border: 1px solid var(--border);
-    font-size: var(--t-meta); font-weight: 700; letter-spacing: .08em; color: var(--sub);
-  }
+  .app-get { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+  .app-note { margin: 0; font-size: var(--t-meta); line-height: 1.8; color: var(--sub); }
   .app-shot {
     display: block; width: 100%; height: auto; aspect-ratio: 2064 / 1600; object-fit: cover;
     border-radius: var(--r-card); border: 1px solid var(--border); background: var(--panel);

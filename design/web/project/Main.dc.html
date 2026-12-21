@@ -72,12 +72,13 @@ body{margin:0}
 <section id="app" aria-labelledby="app-h">
 <div style="max-width: var(--c-max); margin: 0 auto; box-sizing: border-box; padding: var(--s-section) var(--gutter); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); align-items: center; gap: clamp(40px, 6vw, 72px)">
 <div style="display: flex; flex-direction: column; gap: 20px; min-width: 0">
-<div style="display: flex; align-items: center; gap: 12px">
 <span style="font-size: var(--t-meta); font-weight: 500; letter-spacing: .12em; color: var(--accent)">{{t.appLabel}}</span>
-<span style="padding: 3px 12px; border-radius: var(--r-pill); border: 1px solid var(--border); font-size: var(--t-meta); font-weight: 700; letter-spacing: .08em; color: var(--sub)">COMING SOON</span>
-</div>
 <h2 id="app-h" class="w-keep" style="margin: 0; font-size: var(--t-h1); line-height: var(--lh-head); font-weight: 700; text-wrap: balance">{{t.appH}}</h2>
 <p class="w-keep" style="margin: 0; font-size: var(--t-body); line-height: 1.9; color: var(--sub); text-wrap: pretty">{{t.appP}}</p>
+<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 12px">
+<a href="https://github.com/htz/kuroobi/releases/latest" target="_blank" rel="noopener" class="w-plain w-btn w-btn-primary" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--accent-dim); background: var(--accent-dim); color: var(--on-accent); font-size: var(--t-body); font-weight: 700">{{t.appCta}}<svg class="w-ext-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"></path><path d="M20 4l-9 9"></path><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg></a>
+<p class="w-keep" style="margin: 0; font-size: var(--t-meta); line-height: 1.8; color: var(--sub)">{{t.appFor}}<br>{{t.appWeights}}</p>
+</div>
 </div>
 <img src="app-play.png" alt="{{t.appAlt}}" style="display: block; width: 100%; height: auto; aspect-ratio: 2064 / 1600; object-fit: cover; border-radius: var(--r-card); border: 1px solid var(--border); background: var(--panel)">
 </div>
@@ -125,7 +126,8 @@ class Component extends DCLogic {
           ['終盤は\u200b最後まで\u200b読み切る', '残りが\u200b少なくなると、\u200b終局まで\u200b全部\u200b読んで\u200b最善の\u200b手を\u200b打ちます。'],
           ['一手ごとの\u200b良し悪しが\u200bわかる', 'どの手が\u200bどれだけ\u200b良いかを\u200b石差で\u200b示します。\u200b勝負の\u200b分かれ目に\u200bなった\u200b手も\u200b一目で\u200bわかります。'],
         ],
-        appLabel: 'アプリ', appH: 'デスクトップアプリ', appP: '対局・検討・定石を、\u200bひとつの窓で。', appAlt: '開発中のアプリの対局画面',
+        appLabel: 'アプリ', appH: 'デスクトップアプリ', appP: '対局・検討・定石を、\u200bひとつの窓で。', appAlt: 'アプリの対局画面',
+        appCta: 'GitHub でダウンロード', appFor: 'macOS (Apple シリコン)・Windows (Intel・AMD・ARM)', appWeights: '無料。\u200b初回の起動時に\u200b重み (約 730 MB) を\u200bダウンロードします。',
         notesH: '技術情報', notesAll: 'すべての記事', summary: '[概要]', date: '[日付]',
         notes: [['Web', 'ブラウザ用の評価関数を小さくする'], ['評価関数', '評価関数 (NNUE) の構成'], ['探索', '終盤の読切と手の並べ替え'], ['定石', '定石の学習']],
       },
@@ -140,7 +142,8 @@ class Component extends DCLogic {
           ['Endgames read to the end', 'Once few squares are left, it reads every line to the finish and plays the best move.'],
           ['See how good each move was', 'Every move is scored in discs, so the move that decided the game stands out.'],
         ],
-        appLabel: 'App', appH: 'Desktop app', appP: 'Play, study and the opening book, in one window.', appAlt: 'The game screen of the app in development',
+        appLabel: 'App', appH: 'Desktop app', appP: 'Play, study and the opening book, in one window.', appAlt: 'The game screen of the app',
+        appCta: 'Download on GitHub', appFor: 'macOS (Apple silicon), Windows (Intel, AMD or ARM)', appWeights: 'Free. On first start it downloads its weights (about 730 MB).',
         notesH: 'Notes', notesAll: 'All notes', summary: '[Summary]', date: '[Date]',
         notes: [['Web', 'Shrinking the evaluation for the browser'], ['Evaluation', 'How the NNUE evaluation is built'], ['Search', 'Endgame solving and move ordering'], ['Book', 'Learning the opening book']],
       },

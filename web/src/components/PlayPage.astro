@@ -27,7 +27,7 @@ const related = (await notesIn(lang)).filter((n) => n.data.tags.includes('web'))
         <div class="w-wrap rel-in">
           <h2 id="rel-h">{t(lang, 'play.related')}</h2>
           {related.map((n) => <a href={href(lang, `/notes/${slugOf(n)}/`)} class="w-more">{n.data.title}</a>)}
-          <a href={href(lang, '/') + '#app'} class="w-more rel-app">{t(lang, 'play.appSoon')}</a>
+          <a href={href(lang, '/') + '#app'} class="w-more rel-app">{t(lang, 'play.appLink')}</a>
         </div>
       </section>
     )
