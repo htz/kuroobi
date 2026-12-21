@@ -21,7 +21,6 @@ jobs:
         include:
           - { variant: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
           - { variant: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
-          # Profiled on the runner, so it needs one whose CPU has AVX-512.
           - { variant: windows-x64-avx512, os: windows-latest, target: x86_64-pc-windows-msvc }
           - { variant: windows-arm64, os: windows-11-arm, target: aarch64-pc-windows-msvc }
     defaults:

@@ -35,14 +35,14 @@ home=$(native "$HOME")
 # Joined to the target's own flags in .cargo/config.toml, which a RUSTFLAGS variable would replace.
 # TOML literal strings, so a Windows path's backslashes stay as they are.
 flags="'--remap-path-prefix=$root=kuroobi','--remap-path-prefix=$cargo_home=cargo','--remap-path-prefix=$home=home'"
-[ -n "$cpu" ] && flags="$flags,'-Ctarget-cpu=$cpu'"
 build() { # <target dir> <extra flags> <cargo arguments>...
   local dir=$1 extra=$2
   shift 2
-  cargo build --release -p gui --target "$triple" --no-default-features --target-dir "$dir" \
+  cargo build --release --color never -p gui --target "$triple" --no-default-features --target-dir "$dir" \
     --config "target.$triple.rustflags=[$flags$extra]" "$@"
 }
-profdata() { "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata$exe" "$@"; }
+tools=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin
+profdata() { "$tools/llvm-profdata$exe" "$@"; }
 
 (cd crates/gui && node tools/licenses.mjs && npm run build:release)
 
@@ -52,16 +52,19 @@ if [ -n "$weights" ]; then
   raw=target/pgo/$variant/raw
   rm -rf "$raw"
   mkdir -p "$raw"
-  build target/pgo/gen ",'-Cprofile-generate=$(native "$PWD/$raw")'" --bin kuroobi-pgo --features tauri/custom-protocol,pgo
-  if ! "target/pgo/gen/$triple/release/kuroobi-pgo$exe" "$weights" problems/calib1030.obf; then
-    if [ -n "$cpu" ]; then echo "this CPU may lack what $cpu needs" >&2; fi
-    exit 1
-  fi
+  # Profiled at the target's own level: the runners have no AVX-512, and only the functions whose code
+  # differs at x86-64-v4 (the vector kernels) go without the profile.
+  link=
+  # The MSVC linker for ARM64 pads the profile's names apart, and every profile then reads as "symbol name is empty".
+  [ "$triple" = aarch64-pc-windows-msvc ] && link=",'-Clinker=$(native "$tools/rust-lld.exe")','-Clinker-flavor=lld-link'"
+  build target/pgo/gen ",'-Cprofile-generate=$(native "$PWD/$raw")'$link" --bin kuroobi-pgo --features tauri/custom-protocol,pgo
+  "target/pgo/gen/$triple/release/kuroobi-pgo$exe" "$weights" problems/calib1030.obf
   profile=target/pgo/$variant.profdata
   profdata merge -o "$profile" "$raw"/*.profraw
   use=",'-Cprofile-use=$(native "$PWD/$profile")','-Cllvm-args=-pgo-warn-missing-function'"
 fi
 log=target/pgo/$variant-build.log
+[ -n "$cpu" ] && use="$use,'-Ctarget-cpu=$cpu'"
 build target/handout "$use" --bin kuroobi-gui --features tauri/custom-protocol > "$log" 2>&1 \
   || { grep -v 'no profile data available' "$log" >&2; exit 1; }
 bin=target/handout/$triple/release/kuroobi-gui$exe
@@ -75,15 +78,20 @@ if [ -n "$use" ]; then
     echo "the profile does not name the engine built into the app (${crate:-no name})" >&2
     exit 1
   fi
-  echo "profile applied: $(grep -c '^warning: kuroobi\..*no profile data available' "$log" || true) engine functions without it"
+  echo "functions without the profile, by crate:"
+  sed -nE 's/^warning: ([a-z_0-9]+)\.[^:]*: no profile data available.*/\1/p' "$log" | sort | uniq -c
+  echo "profile mismatches: $(grep -c 'control flow change\|hash mismatch\|out of date' "$log" || true)"
 fi
 
-# Two letters or more: on x86_64 the book's `KUROOBI_BOOK_` is compared in code, eight bytes at a time, the next opcode reads as "H".
-left=$( { LC_ALL=C grep -aoE "KUROOBI_[A-Z_]{2,}|\b([a-z]+_)*(ggs|flipsight|skatgame|kuroobi_js|no-control)[a-z_]*|[a-z_.]*\.sock" "$bin" | grep -v '^KUROOBI_BOOK_'
-  for p in "$root" "$cargo_home" "$home" "$PWD" "$HOME"; do LC_ALL=C grep -aoF "$p" "$bin" | head -1; done; } | sort | uniq -c || true)
+# Code reads as text now and then, so a name is looked for only where it is long or joined to another
+# word: on x86_64 the book's `KUROOBI_BOOK_` is compared eight bytes at a time and the next opcode reads
+# as "H", and the bytes 67 67 73 of an instruction read as "ggs".
+names='KUROOBI_[A-Z_]{2,}|\b([a-z]+[_-])+ggs[a-z_]*|\bggs_[a-z_]+|\b([a-z]+_)*(flipsight|skatgame|kuroobi_js|no-control)[a-z_]*|[a-z_.]*\.sock'
+left=$( { LC_ALL=C grep -aboE "$names" "$bin" | grep -v ':KUROOBI_BOOK_'
+  for p in "$root" "$cargo_home" "$home" "$PWD" "$HOME"; do LC_ALL=C grep -aboF "$p" "$bin" | head -1; done; } || true)
 js=$(grep -oE '`(ggs|fs)_[a-z_]+`|js_log|control_(info|reply)|env_overrides|(theme|lang)_override' crates/gui/ui-release/assets/*.js | sort | uniq -c || true)
 if [ -n "$left$js" ]; then
-  printf 'what only developers use is in the app:\n%s\n%s\n' "$left" "$js" >&2
+  printf 'what only developers use is in the app (byte offset:text):\n%s\n%s\n' "$left" "$js" >&2
   exit 1
 fi
 

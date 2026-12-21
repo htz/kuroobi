@@ -4,22 +4,25 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const gui = join(dirname(new URL(import.meta.url).pathname), '..');
+const gui = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(gui, '../..');
 const TARGETS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc', 'x86_64-unknown-linux-gnu'];
 const RULE = '='.repeat(40);
 const LICENCE_FILE = /^(licen[cs]e|copying|notice|unlicense)/i;
 
+// Line ends as LF, so a checkout with CRLF (Windows) writes the same file.
+const read = (path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
 
 const tree = run('cargo', ['tree', '-p', 'gui', '--no-default-features', '--features', 'tauri/custom-protocol',
-  '-e', 'normal', '--prefix', 'none', ...TARGETS.flatMap((t) => ['--target', t])]);
+  '-e', 'normal,no-proc-macro', '--prefix', 'none', ...TARGETS.flatMap((t) => ['--target', t])]);
 const used = new Set(tree.split('\n').map((l) => l.split(' (')[0].trim()).filter(Boolean));
 const meta = JSON.parse(run('cargo', ['metadata', '--format-version', '1']));
 
 const files = (dir) => readdirSync(dir).filter((f) => LICENCE_FILE.test(f) && statSync(join(dir, f)).isFile()).sort()
-  .map((f) => readFileSync(join(dir, f), 'utf8').trim());
+  .map((f) => read(join(dir, f)).trim());
 
 const parts = [];
 for (const p of meta.packages) {
@@ -63,7 +66,7 @@ const block = (names, texts) => [RULE, names.join(', '), RULE, '', texts.join('\
 const byName = (x, y) => x.localeCompare(y);
 const sorted = [...blocks.values()].map((b) => ({ ...b, names: b.names.sort(byName) })).sort((a, b) => byName(a.names[0], b.names[0]));
 const version = JSON.parse(readFileSync(join(gui, 'tauri.conf.json'), 'utf8')).version;
-const out = [block([`kuroobi ${version}`], [readFileSync(join(root, 'LICENSE'), 'utf8').trim()]),
+const out = [block([`kuroobi ${version}`], [read(join(root, 'LICENSE')).trim()]),
   ...sorted.map((b) => block(b.names, b.texts))].join('\n');
 writeFileSync(join(gui, 'licenses.txt'), out);
 console.log(`licenses.txt: ${parts.length} components, ${blocks.size} texts, ${out.length} bytes`);

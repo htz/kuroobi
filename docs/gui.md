@@ -32,8 +32,8 @@ A tag `v<version>` (the version in `tauri.conf.json`) runs `.github/workflows/re
 builds `macos-arm64` and the three Windows variants with `--pgo` on the newest weights and attaches
 the zips to the tag's release. Its notes (`crates/gui/tools/release-notes.sh`) list the subjects of
 the `feat`, `fix` and `perf` commits since the tag before that touch the engine or the app's crates,
-so those subjects are written for the app's users. The AVX-512 variant is profiled on the runner, so it fails on one
-without AVX-512; re-running that job attaches it later.
+so those subjects are written for the app's users. The AVX-512 variant is profiled at x86-64-v3, which every runner runs, and
+built at x86-64-v4: only the vector kernels, whose code differs, go without the profile.
 
 The weights and the book are not inside: until it has weights, the app stays on
 Settings → Engine, which downloads them or takes a folder that has them.
