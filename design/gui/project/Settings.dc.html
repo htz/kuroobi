@@ -165,10 +165,6 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">サイト</span>
 <div style="flex: 1; min-width: 0; min-height: var(--h-ctrl); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap"><a href="#" style="text-decoration: none">kuroobi.h2z.dev</a></div>
 </div>
-<div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
-<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">ソースコード</span>
-<div style="flex: 1; min-width: 0; min-height: var(--h-ctrl); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap"><a href="#" style="text-decoration: none">github.com/htz/kuroobi</a></div>
-</div>
 </div>
 </x-import>
 <x-import style="display: contents" component-from-global-scope="KuroobiUI.Section" title="ライセンス">
@@ -531,8 +527,8 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <!-- Change password: current, new, new again. A field's error replaces its note (wrong current password, spaces, mismatch); a failure of the whole change shows below the fields; while the server answers, the button reads "Changing…" -->
 <sc-if value="{{licenses}}" hint-placeholder-val="{{false}}">
 <x-import component-from-global-scope="KuroobiUI.Overlay" on-close="{{noop}}">
-<x-import component-from-global-scope="KuroobiUI.Modal" title="ライセンス" width="var(--w-modal-wide)" on-close="{{noop}}">
-<div class="k-scroll" style="height: 440px; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-3); background: var(--card); font: var(--fs-6)/1.6 var(--ff-mono); white-space: pre-wrap; user-select: text">{{noticeText}}</div>
+<x-import component-from-global-scope="KuroobiUI.Modal" title="ライセンス" width="min(760px, calc(100vw - 80px))" scroll="{{yes}}" on-close="{{noop}}">
+<div class="k-sel" style="font: var(--fs-6)/1.6 var(--ff-mono); white-space: pre-wrap; overflow-wrap: anywhere">{{noticeText}}</div>
 </x-import>
 </x-import>
 </sc-if>

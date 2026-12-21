@@ -1188,8 +1188,6 @@ settings:
     platform: "{os} · {arch}"
     site: "Website"
     site_url: "kuroobi.h2z.dev"
-    source: "Source code"
-    source_url: "github.com/htz/kuroobi"
     version: "Version"
   account:
     account: "Account"

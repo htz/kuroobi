@@ -18,7 +18,7 @@ function platform(os: string, arch: string): string {
   });
 }
 
-function Link({ page, children }: { page: 'site' | 'source'; children: string }) {
+function Link({ page, children }: { page: 'site'; children: string }) {
   const [error, setError] = useState('');
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', lineHeight: 'var(--h-ctrl)' }}>
@@ -36,12 +36,8 @@ function Licenses({ onClose }: { onClose: () => void }) {
   useEffect(() => { void api.licenses().then(setText).catch(() => {}); }, []);
   return (
     <Overlay onClose={onClose}>
-      <Modal title={t('settings.about.licenses')} width="var(--w-modal-wide)" onClose={onClose}>
-        <div className="k-scroll k-sel" style={{
-          height: 'min(440px, 60vh)', padding: 'var(--sp-3) var(--sp-4)',
-          border: '1px solid var(--border)', borderRadius: 'var(--r-3)', background: 'var(--card)',
-          font: 'var(--fs-6)/1.6 var(--ff-mono)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
-        }}>{text}</div>
+      <Modal title={t('settings.about.licenses')} width="min(760px, calc(100vw - 80px))" scroll onClose={onClose}>
+        <div className="k-sel" style={{ font: 'var(--fs-6)/1.6 var(--ff-mono)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>
       </Modal>
     </Overlay>
   );
@@ -67,7 +63,6 @@ export function AboutSettings({ weights }: { weights: WeightsStatus | null }) {
       </SettingGroup>
       <SettingGroup title={t('settings.about.links')}>
         <SettingRow label={t('settings.about.site')}><Link page="site">{t('settings.about.site_url')}</Link></SettingRow>
-        <SettingRow label={t('settings.about.source')}><Link page="source">{t('settings.about.source_url')}</Link></SettingRow>
       </SettingGroup>
       <SettingGroup title={t('settings.about.licenses')}>
         <SettingRow label="KUROOBI"><span style={{ lineHeight: 'var(--h-ctrl)' }}>{t('settings.about.kuroobi_license')}</span></SettingRow>

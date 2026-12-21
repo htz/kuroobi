@@ -628,7 +628,6 @@ fn licenses() -> &'static str {
 fn open_page(page: String) -> Result<(), String> {
     let url = match page.as_str() {
         "site" => "https://kuroobi.h2z.dev",
-        "source" => "https://github.com/htz/kuroobi",
         _ => return Err("err.open_page".into()),
     };
     let opener = if cfg!(target_os = "macos") {
@@ -638,11 +637,16 @@ fn open_page(page: String) -> Result<(), String> {
     } else {
         "xdg-open"
     };
-    std::process::Command::new(opener)
+    let status = std::process::Command::new(opener)
         .arg(url)
-        .spawn()
-        .map(drop)
-        .map_err(|_| "err.open_page".into())
+        .status()
+        .map_err(|_| "err.open_page")?;
+    // explorer exits with 1 even when it opened the page.
+    if status.success() || cfg!(windows) {
+        Ok(())
+    } else {
+        Err("err.open_page".into())
+    }
 }
 
 #[tauri::command(async)]

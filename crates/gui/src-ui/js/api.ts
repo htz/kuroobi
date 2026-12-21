@@ -67,7 +67,7 @@ export const api = {
   about: () => call<{ version: string; os: string; arch: string }>('about', {}),
   licenses: () => call<string>('licenses', {}),
   /** One of KUROOBI's own pages, in the browser. */
-  openPage: (page: 'site' | 'source') => call<void>('open_page', { page }),
+  openPage: (page: 'site') => call<void>('open_page', { page }),
   weightsStatus: () => call<WeightsStatus>('weights_status', {}),
   weightsCheck: () => call<void>('weights_check', {}),
   weightsDownload: () => call<void>('weights_download', {}),

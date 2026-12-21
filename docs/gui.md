@@ -229,8 +229,8 @@ Settings is a screen of its own; changes apply at once.
 - **Display** — theme, language, and the board:
   coordinates, the grain of the tatami, the disc flip (None / Fast /
   Slow), orientation (Black at bottom / White at bottom / You at bottom) and the mat color.
-- **About** — the version and build, the weights' version, links to the
-  website and the source code, and **Licenses**: KUROOBI's license and
+- **About** — the version and build, the weights' version, a link to the
+  website, and **Licenses**: KUROOBI's license and
   those of every open-source component the app is built with.
 
 The settings are kept in the OS config directory.
