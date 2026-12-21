@@ -30,7 +30,9 @@ into `target/bundle/<variant>/` and zips it as `Kuroobi-<variant>.zip`:
 graph so the engine's functions carry the names the app's do; the script stops when they do not.
 A tag `v<version>` (the version in `tauri.conf.json`) runs `.github/workflows/release.yml`, which
 builds `macos-arm64` and the three Windows variants with `--pgo` on the newest weights and attaches
-the zips to the tag's release. The AVX-512 variant is profiled on the runner, so it fails on one
+the zips to the tag's release. Its notes (`crates/gui/tools/release-notes.sh`) list the subjects of
+the `feat`, `fix` and `perf` commits since the tag before that touch the engine or the app's crates,
+so those subjects are written for the app's users. The AVX-512 variant is profiled on the runner, so it fails on one
 without AVX-512; re-running that job attaches it later.
 
 The weights and the book are not inside: until it has weights, the app stays on

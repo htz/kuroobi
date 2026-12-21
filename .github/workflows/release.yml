@@ -82,6 +82,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The whole history, for the notes to reach back to the tag before.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -92,16 +97,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls dist/*.zip
-          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "Kuroobi ${GITHUB_REF_NAME#v}" --notes "$(cat <<'NOTES'
-          | File | For |
-          |---|---|
-          | `Kuroobi-macos-arm64.zip` | Mac with Apple silicon |
-          | `Kuroobi-windows-x64.zip` | Windows on Intel or AMD |
-          | `Kuroobi-windows-x64-avx512.zip` | Windows on Intel or AMD with AVX-512 (faster; does not start without it) |
-          | `Kuroobi-windows-arm64.zip` | Windows on ARM |
-
-          The app downloads its weights on first start.
-          NOTES
-          )"
-          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber -R "$GITHUB_REPOSITORY"
+          crates/gui/tools/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          cat notes.md
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "Kuroobi ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
