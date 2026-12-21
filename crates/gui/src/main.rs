@@ -601,6 +601,50 @@ async fn set_book_tolerance(app: State<'_, App>, discs: f32) -> Result<(), Strin
     with_engine(&app, move |e| e.set_book_tolerance(discs)).await
 }
 
+#[derive(Serialize)]
+struct About {
+    version: String,
+    os: &'static str,
+    arch: &'static str,
+}
+
+#[tauri::command(async)]
+fn about(app: tauri::AppHandle) -> About {
+    About {
+        version: app.package_info().version.to_string(),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+    }
+}
+
+/// KUROOBI's licence, then every component's: `tools/licenses.mjs` writes it.
+#[tauri::command(async)]
+fn licenses() -> &'static str {
+    include_str!("../licenses.txt")
+}
+
+/// Opens one of KUROOBI's own pages in the browser; the screens name the page, never a URL.
+#[tauri::command(async)]
+fn open_page(page: String) -> Result<(), String> {
+    let url = match page.as_str() {
+        "site" => "https://kuroobi.h2z.dev",
+        "source" => "https://github.com/htz/kuroobi",
+        _ => return Err("err.open_page".into()),
+    };
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|_| "err.open_page".into())
+}
+
 #[tauri::command(async)]
 fn system_lang() -> String {
     sys_locale::get_locale().unwrap_or_default()
@@ -1694,6 +1738,9 @@ fn main() {
             engine_ready,
             book_node,
             system_lang,
+            about,
+            licenses,
+            open_page,
             resource_status,
             pick_resource,
             set_resource,

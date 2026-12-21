@@ -11,17 +11,18 @@ import { Button, Checks, Dot, Segmented, Select, TextField } from './components/
 import { Tag } from './components/ggs';
 import { EngineSettings, SettingGroup, SettingRow, SettingToggle, ViewSettings, type LearnSetting } from './Dialogs';
 import { FilesSettings, weightsDot } from './Weights';
+import { AboutSettings } from './About';
 import { FormulaField } from './GgsScreens';
 import { openNewLogin } from './ggs/Login';
 import { markApplied } from './applied';
 import { whenFull } from './when';
 import { bookTolOptions } from './bookTol';
 
-export const SETTINGS_CATS = ['engine', 'view', 'ai', 'ggs-me', 'ggs-account', 'ggs-play', 'ggs-form', 'ggs-tourney'] as const;
+export const SETTINGS_CATS = ['engine', 'view', 'about', 'ai', 'ggs-me', 'ggs-account', 'ggs-play', 'ggs-form', 'ggs-tourney'] as const;
 export type SettingsCat = typeof SETTINGS_CATS[number];
 
 const groups = (): { title: string; items: [SettingsCat, string][] }[] => [
-  { title: t('settings.group.app'), items: [['engine', t('settings.tab.engine')], ['view', t('settings.tab.view')],
+  { title: t('settings.group.app'), items: [['engine', t('settings.tab.engine')], ['view', t('settings.tab.view')], ['about', t('settings.tab.about')],
     ...(__DEVELOPER__ ? [['ai', t('settings.tab.ai')] as [SettingsCat, string]] : [])] },
   ...(__DEVELOPER__ ? [{
     title: 'GGS', items: [
@@ -76,6 +77,7 @@ export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLo
           {cat === 'engine' && <FilesSettings weights={weights} />}
           {cat === 'engine' && <EngineSettings learn={learn} />}
           {cat === 'view' && <ViewSettings prefs={prefs} setPref={setPref} />}
+          {cat === 'about' && <AboutSettings weights={weights} />}
           {__DEVELOPER__ && <>
           {cat === 'ai' && <AiSettings />}
           {cat === 'ggs-me' && (snap && snap.conn === 'online' ? <GgsMeSettings snap={snap} /> : <Offline />)}

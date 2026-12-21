@@ -458,6 +458,7 @@ err:
   endgame_weights_shape: "終盤評価の重み ({path}) はこのビルド用ではありません。このビルドに合うファイルを選んでください。"
   log_empty: "ログが空です"
   login_and_password_required: "ログイン名とパスワードを入力してください"
+  open_page: "ページを開けませんでした"
   password_spaces: "パスワードは空にできず、空白も使えません。"
   saved_password_missing: "保存したパスワードが見つかりません。入力してログインし直してください"
   eval_weights_missing: "評価の重みを読み込めません ({path})。設定でファイルの場所を指定してください。"
@@ -1143,6 +1144,27 @@ results:
   win_rate: "勝率"
   wld: "勝 / 負 / 分"
 settings:
+  about:
+    arch:
+      aarch64: "ARM64"
+      mac_aarch64: "Apple Silicon"
+      mac_x86_64: "Intel"
+      x86_64: "x64"
+    build: "ビルド"
+    kuroobi_license: "MIT License · © 2026 htz"
+    licenses: "ライセンス"
+    links: "リンク"
+    open_source: "オープンソース"
+    os:
+      linux: "Linux"
+      macos: "macOS"
+      windows: "Windows"
+    platform: "{os} · {arch}"
+    site: "サイト"
+    site_url: "kuroobi.h2z.dev"
+    source: "ソースコード"
+    source_url: "github.com/htz/kuroobi"
+    version: "バージョン"
   account:
     account: "アカウント"
     add_here: "＋ このサーバーにアカウントを追加"
@@ -1275,6 +1297,7 @@ settings:
     save: "保存"
     test: "テスト"
   tab:
+    about: "情報"
     ai: "AI 連携"
     engine: "エンジン"
     view: "表示"

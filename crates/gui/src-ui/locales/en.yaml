@@ -466,6 +466,7 @@ err:
   endgame_weights_shape: "The endgame network ({path}) was not made for this build. Pick the file that was."
   log_empty: "The log is empty"
   login_and_password_required: "Enter a login name and a password"
+  open_page: "Could not open the page"
   password_spaces: "A password cannot be empty or contain spaces."
   saved_password_missing: "The saved password was not found; type it and log in again"
   eval_weights_missing: "Cannot load the evaluation weights ({path}). Set the file location in the settings."
@@ -1169,6 +1170,27 @@ results:
   win_rate: "Win rate"
   wld: "W / L / D"
 settings:
+  about:
+    arch:
+      aarch64: "ARM64"
+      mac_aarch64: "Apple Silicon"
+      mac_x86_64: "Intel"
+      x86_64: "x64"
+    build: "Build"
+    kuroobi_license: "MIT License · © 2026 htz"
+    licenses: "Licenses"
+    links: "Links"
+    open_source: "Open source"
+    os:
+      linux: "Linux"
+      macos: "macOS"
+      windows: "Windows"
+    platform: "{os} · {arch}"
+    site: "Website"
+    site_url: "kuroobi.h2z.dev"
+    source: "Source code"
+    source_url: "github.com/htz/kuroobi"
+    version: "Version"
   account:
     account: "Account"
     add_here: "+ Add Account"
@@ -1301,6 +1323,7 @@ settings:
     save: "Save"
     test: "Test"
   tab:
+    about: "About"
     ai: "AI control"
     engine: "Engine"
     view: "Display"

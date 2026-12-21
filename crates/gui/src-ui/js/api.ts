@@ -64,6 +64,10 @@ export const api = {
   engineReady: () => call<void>('engine_ready', {}),
   bookNode: (kifu: string) => call<BookNode>('book_node', { kifu }),
   systemLang: () => call<string>('system_lang', {}),
+  about: () => call<{ version: string; os: string; arch: string }>('about', {}),
+  licenses: () => call<string>('licenses', {}),
+  /** One of KUROOBI's own pages, in the browser. */
+  openPage: (page: 'site' | 'source') => call<void>('open_page', { page }),
   weightsStatus: () => call<WeightsStatus>('weights_status', {}),
   weightsCheck: () => call<void>('weights_check', {}),
   weightsDownload: () => call<void>('weights_download', {}),

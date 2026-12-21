@@ -11,7 +11,7 @@ case $arch in
   x86_64) triple=x86_64-apple-darwin ;;
   *) echo "unknown architecture: $arch (arm64 or x86_64)" >&2; exit 1 ;;
 esac
-(cd crates/gui && npm run build:release)
+(cd crates/gui && node tools/licenses.mjs && npm run build:release)
 # Joined to the target's own flags in .cargo/config.toml, which a RUSTFLAGS variable would replace.
 remap="\"--remap-path-prefix=$PWD=kuroobi\",\"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo\",\"--remap-path-prefix=$HOME=home\""
 cargo build --release -p gui --target "$triple" --no-default-features --features tauri/custom-protocol \
@@ -20,7 +20,7 @@ bin=target/handout/$triple/release/kuroobi-gui
 
 # Two letters or more: on x86_64 the book's `KUROOBI_BOOK_` is compared in code, eight bytes at a time, the next opcode reads as "H".
 left=$(strings -a "$bin" | grep -v KUROOBI_BOOK_ \
-  | grep -oE "$HOME|KUROOBI_[A-Z_]{2,}|[a-z_]*(ggs|flipsight|skatgame|kuroobi_js|no-control)[a-z_]*|[a-z_.]*\.sock" | sort | uniq -c || true)
+  | grep -oE "$HOME|KUROOBI_[A-Z_]{2,}|\b([a-z]+_)*(ggs|flipsight|skatgame|kuroobi_js|no-control)[a-z_]*|[a-z_.]*\.sock" | sort | uniq -c || true)
 js=$(grep -oE '`(ggs|fs)_[a-z_]+`|js_log|control_(info|reply)|env_overrides|(theme|lang)_override' crates/gui/ui-release/assets/*.js | sort | uniq -c || true)
 if [ -n "$left$js" ]; then
   printf 'what only developers use is in the app:\n%s\n%s\n' "$left" "$js" >&2
