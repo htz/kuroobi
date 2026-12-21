@@ -14,6 +14,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let t0 = std::time::Instant::now();
+    eprintln!("reading {input}");
     let mut bytes = Vec::new();
     let written = if order {
         order_web(input, &mut bytes)
@@ -24,11 +26,16 @@ fn main() -> ExitCode {
         eprintln!("{input}: {e}");
         return ExitCode::FAILURE;
     }
+    eprintln!("writing {output}");
     if let Err(e) = std::fs::write(output, &bytes) {
         eprintln!("{output}: {e}");
         return ExitCode::FAILURE;
     }
-    println!("{output}: {} bytes", bytes.len());
+    println!(
+        "{output}: {} bytes in {:.1}s",
+        bytes.len(),
+        t0.elapsed().as_secs_f64()
+    );
     ExitCode::SUCCESS
 }
 

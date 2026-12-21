@@ -206,6 +206,13 @@ and code alike (the server's own names in the last column):
 | 決着 (how a match or board was decided) | 終わり方 | Decided by | `ending` |
 | 石差 (GGS's figure for a match — a synchro pair's is the mean of its two boards, except in a tournament's game list, which shows their sum — or for one board) | 合計, 平均 | Disc diff | `my_diff`, `disc_diff` |
 
+## Progress output
+
+**Every tool and script that can run longer than a few seconds prints
+its progress** (done / total, elapsed, time left) while it runs, not
+only a line at the start and a result at the end. A new tool gets it
+from the start; one found without it is fixed before it is run again.
+
 ## Comments
 
 **A comment says only what the code cannot**: a measured constant, a

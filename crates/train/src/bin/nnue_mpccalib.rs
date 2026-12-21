@@ -231,10 +231,13 @@ fn measure(
     );
 
     let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let start = std::time::Instant::now();
+    let total = boards.len();
     Ok(std::thread::scope(|s| {
         let handles: Vec<_> = (0..*threads)
             .map(|_| {
-                let (next, boards, depths) = (&next, &boards, depths);
+                let (next, done, boards, depths) = (&next, &done, &boards, depths);
                 let nn = nn.clone();
                 s.spawn(move || {
                     let mut search = ClockSearch::new(nn, 20, 1, None);
@@ -255,6 +258,18 @@ fn measure(
                             })
                             .collect();
                         out.push((empties, vals));
+                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n % 10 == 0 || n == total {
+                            let secs = start.elapsed().as_secs();
+                            let eta = secs * (total - n) as u64 / n as u64;
+                            eprintln!(
+                                "  {n}/{total} positions  {}m{:02}s elapsed, ~{}m{:02}s left",
+                                secs / 60,
+                                secs % 60,
+                                eta / 60,
+                                eta % 60
+                            );
+                        }
                     }
                     out
                 })

@@ -132,6 +132,8 @@ fn main() -> ExitCode {
         eprintln!("FULL_PLY and MIN_LINES are numbers");
         return ExitCode::FAILURE;
     };
+    let t0 = std::time::Instant::now();
+    eprintln!("reading {input}");
     let recs = match read(input) {
         Ok(r) => r,
         Err(e) => {
@@ -151,16 +153,19 @@ fn main() -> ExitCode {
         eprintln!("{input}: no opening position");
         return ExitCode::FAILURE;
     };
+    eprintln!("walking {} positions", recs.len());
     w.node(start, root);
+    eprintln!("writing {output}");
     if let Err(e) = std::fs::write(output, &w.out) {
         eprintln!("{output}: {e}");
         return ExitCode::FAILURE;
     }
     eprintln!(
-        "{} of {} positions, {} bytes",
+        "{} of {} positions, {} bytes in {:.1}s",
         w.seen.len(),
         recs.len(),
-        w.out.len()
+        w.out.len(),
+        t0.elapsed().as_secs_f64()
     );
     ExitCode::SUCCESS
 }

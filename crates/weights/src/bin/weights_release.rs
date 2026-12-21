@@ -30,11 +30,13 @@ fn release(dir: &Path, version: &str, created: &str, out: &Path) -> Result<Strin
         endgame: dir.join(Role::Endgame.file_name()),
         ..Default::default()
     };
+    eprintln!("loading {} to check it", dir.display());
     kuroobi::engine::EngineAssets::load(&config)?;
     std::fs::create_dir(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut files = Vec::new();
     for role in Role::ALL {
         let from = dir.join(role.file_name());
+        eprintln!("hashing and copying {}", from.display());
         let at = |e: std::io::Error| format!("{}: {e}", from.display());
         let file = File::describe(role, &from).map_err(at)?;
         let to = out.join(&file.name);

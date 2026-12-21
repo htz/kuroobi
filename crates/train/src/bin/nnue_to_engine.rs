@@ -10,15 +10,19 @@ fn main() -> ExitCode {
         eprintln!("usage: nnue_to_engine IN.bin OUT.zst");
         return ExitCode::FAILURE;
     };
+    let t0 = std::time::Instant::now();
+    eprintln!("reading {input}");
     let mut nn = kuroobi::nnue::Nnue::new(kuroobi::pattern::KUROOBI_PATTERNS_UNTIED);
     if let Err(e) = nn.load(Path::new(input)) {
         eprintln!("{input}: {e}");
         return ExitCode::FAILURE;
     }
+    eprintln!("writing {output}");
     let written = train::write_shipped(Path::new(output), |mut w| nn.write_rows(&mut w));
     if let Err(e) = written {
         eprintln!("{output}: {e}");
         return ExitCode::FAILURE;
     }
+    eprintln!("done in {:.1}s", t0.elapsed().as_secs_f64());
     ExitCode::SUCCESS
 }
