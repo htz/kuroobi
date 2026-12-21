@@ -24,9 +24,9 @@ pub fn stage(board: &Board) -> usize {
 
 #[cfg(not(feature = "nnue-web"))]
 pub const H: usize = 128;
-/// Kuroobi for web's network: 92 MB of i8 tables before compression.
+/// Kuroobi for web's network: 52 MB of i8 tables before compression.
 #[cfg(feature = "nnue-web")]
-pub const H: usize = 64;
+pub const H: usize = 32;
 
 pub const ACC_DIMS: usize = 2 * H;
 
