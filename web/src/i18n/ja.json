@@ -86,8 +86,6 @@
     "analysisDepth": "分析の強さ",
     "analyzeAll": "棋譜を分析",
     "stop": "止める",
-    "related": "このページの技術情報",
-    "appLink": "デスクトップアプリ",
     "showEvals": "盤に評価値を表示",
     "afterAnalysis": "分析が終わってから読みます",
     "analyzingShort": "分析中",

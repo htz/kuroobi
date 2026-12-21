@@ -110,7 +110,7 @@ from the built bundle as `window.KuroobiWeb`.
 | `Panel` | A titled box on the right of the play screen: `panel` ground, `border`, 20px padding, heading `t-body` 700; a `note` (`t-meta` `sub`) at the heading's right |
 | `Scoreboard` | Both sides' disc counts above the board, one card each, Black left: 28px stone and a 32px `ff-code` 700 count; no names (the panel says which colour is yours). The side to move stands out: its card raised (`card` ground, `border` edge) and its stone ringed in `accent` with a 3px gap; the other side's stone at half strength and its count in `sub`, on a `border-weak` card. While KUROOBI thinks its ring breathes and `Busy` sits at the right. A card under 260px wide (a phone) sits closer (10px gaps, 12px sides) and keeps only Busy's dot, the words left to screen readers, so the card never wraps. Once the game is over the same two cards, at the same 72px, say who won at that same right, so the stone and the count never move, coming in with a short rise: the winner's card raised with Win (`t-body` 700, `t-small` on a phone), the other's back as an idle side's with Loss in `sub`; a draw raises both with Draw. A card too narrow for that (under 166px, a small phone) puts it under the count. In a game the player's own card carries the tone: a win fills it in `accent-dim` with `on-accent` text, a loss gives it a `bad` edge and a `bad` Loss; study stays neutral. The full `result` (You win / KUROOBI wins / Draw; in study Black wins / White wins / Draw) with the count is the status screen readers hear |
 | `Toast` (`.w-toast`) | That something was done (copied): a 44px `card` pill with an `accent` check, at the foot of the screen, centred, for 2 seconds |
-| `.w-more` (class) | A link that stands on its own (all notes, open in Study, the related notes): `t-small` 500, a 44px target |
+| `.w-more` (class) | A link that stands on its own (all notes, open in Study): `t-small` 500, a 44px target |
 | `.tag` (class) | A label on a card or an article (Web, Search): a pill, `t-meta` 500, `sub` on `panel` |
 | `Board` | The board, as the app draws it, with web text: coordinates and eval values never under 13px on screen; an eval circle shows the value only, the best in `mark-*-best` and bold. A move is shown being played: the placed stone grows in (200ms), each stone it turns narrows to nothing and opens in its new colour (320ms), nearer ones first, 60ms apart; until they settle the board shows no legal marks and takes no clicks. With reduced motion there is no movement; `marks` outlines squares in `accent` (2.5px on screen), as `FigBoard`'s `hi` |
 | `CandidateList` | The moves of a position, best first: square (`ff-code`), value; 40px rows, `t-small` |
@@ -254,8 +254,7 @@ language and a Copy button in a bar over it, and copying shows a `Toast`;
 tables sit in a bordered, scrolling frame. The contents list does not follow
 the scroll and marks the first section until another comes into view. An
 article has at least one tag; the first is its breadcrumb. The top page leaves
-out its notes section, and the play page its related notes, while there are
-none. The 404 page answers every missing path in both languages, so it says
+out its notes section while there are none. The 404 page answers every missing path in both languages, so it says
 everything in both.
 
 A link out of the site opens in a new window and says so: an arrow leaving a
