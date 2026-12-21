@@ -13,17 +13,34 @@ Display → Language). The build steps and the pitfalls are in
 
 ## The app bundle
 
-`crates/gui/tools/bundle-app.sh arm64` (or `x86_64`) builds
-`target/bundle/<arch>/Kuroobi.app`, signed ad hoc, and a zip beside it.
-The Intel build needs AVX2 (any Intel Mac from 2013 on). The weights and
-the book are not inside: until it has weights, the app stays on
+`crates/gui/tools/bundle-app.sh <variant>` builds the app for one platform
+into `target/bundle/<variant>/` and zips it as `Kuroobi-<variant>.zip`:
+
+| Variant | Runs on | Inside the zip |
+|---|---|---|
+| `macos-arm64` | Mac with Apple silicon | `Kuroobi.app`, signed ad hoc |
+| `macos-x64` | Intel Mac with AVX2 (2013 on) | `Kuroobi.app`, signed ad hoc |
+| `windows-x64` | Windows, x64 with AVX2 | `Kuroobi\Kuroobi.exe` |
+| `windows-x64-avx512` | Windows, x64 with AVX-512 | `Kuroobi\Kuroobi.exe` |
+| `windows-arm64` | Windows on ARM | `Kuroobi\Kuroobi.exe` |
+
+`--pgo <weights dir>` optimizes it with a profile: `kuroobi-pgo` (`crates/gui/tools/pgo.rs`, the
+`pgo` feature) plays games at fixed levels and on a clock, analyzes, and solves
+`problems/calib1030.obf` (10 to 30 empties) on those weights, built from the app's own dependency
+graph so the engine's functions carry the names the app's do; the script stops when they do not.
+A tag `v<version>` (the version in `tauri.conf.json`) runs `.github/workflows/release.yml`, which
+builds `macos-arm64` and the three Windows variants with `--pgo` on the newest weights and attaches
+the zips to the tag's release. The AVX-512 variant is profiled on the runner, so it fails on one
+without AVX-512; re-running that job attaches it later.
+
+The weights and the book are not inside: until it has weights, the app stays on
 Settings → Engine, which downloads them or takes a folder that has them.
 The book is picked there too.
 
 Weights are published as releases of their own repository,
 [kuroobi-weights](https://github.com/htz/kuroobi-weights), tagged
 `v<format>.<release>` (`v1.3`), and the app takes only the newest of the format it was built for. They go to `weights/` in
-`~/Library/Application Support/kuroobi/`, the version before kept beside the one in use.
+`~/Library/Application Support/kuroobi/` (`%APPDATA%\kuroobi\` on Windows), the version before kept beside the one in use.
 Once a day at launch the app asks GitHub for a newer version and marks
 Settings when there is one; it downloads nothing by itself.
 

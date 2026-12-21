@@ -1,26 +1,86 @@
 #!/bin/bash
-# Builds Kuroobi.app for one Mac architecture, without the weights and the developers' features, and zips it.
-#   usage: crates/gui/tools/bundle-app.sh <arm64|x86_64> [out dir]
+# Builds the app handed out for one platform, without the weights and the developers' features, and zips it.
+# With --pgo it is optimized with the profile of tools/pgo.rs, run on the weights in <weights dir>.
+#   usage: crates/gui/tools/bundle-app.sh <variant> [--pgo <weights dir>] [out dir]
+#   variants: macos-arm64, macos-x64, windows-x64, windows-x64-avx512, windows-arm64
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
-arch=${1:?usage: bundle-app.sh <arm64|x86_64> [out dir]}
-out=${2:-target/bundle/$arch}
-case $arch in
-  arm64) triple=aarch64-apple-darwin ;;
-  x86_64) triple=x86_64-apple-darwin ;;
-  *) echo "unknown architecture: $arch (arm64 or x86_64)" >&2; exit 1 ;;
+usage="usage: bundle-app.sh <macos-arm64|macos-x64|windows-x64|windows-x64-avx512|windows-arm64> [--pgo <weights dir>] [out dir]"
+variant=${1:?$usage}
+shift
+weights=
+if [ "${1:-}" = --pgo ]; then
+  weights=${2:?$usage}
+  shift 2
+fi
+out=${1:-target/bundle/$variant}
+cpu=
+case $variant in
+  macos-arm64) triple=aarch64-apple-darwin ;;
+  macos-x64) triple=x86_64-apple-darwin ;;
+  windows-x64) triple=x86_64-pc-windows-msvc ;;
+  windows-x64-avx512) triple=x86_64-pc-windows-msvc cpu=x86-64-v4 ;;
+  windows-arm64) triple=aarch64-pc-windows-msvc ;;
+  *) echo "$usage" >&2; exit 1 ;;
 esac
-(cd crates/gui && node tools/licenses.mjs && npm run build:release)
+exe=
+case $triple in *windows*) exe=.exe ;; esac
+
+# The paths as rustc sees them: on Windows, not Git Bash's /c/... but C:\...
+native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
+root=$(native "$PWD")
+cargo_home=$(native "${CARGO_HOME:-$HOME/.cargo}")
+home=$(native "$HOME")
 # Joined to the target's own flags in .cargo/config.toml, which a RUSTFLAGS variable would replace.
-remap="\"--remap-path-prefix=$PWD=kuroobi\",\"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo\",\"--remap-path-prefix=$HOME=home\""
-cargo build --release -p gui --target "$triple" --no-default-features --features tauri/custom-protocol \
-  --target-dir target/handout --config "target.$triple.rustflags=[$remap]"
-bin=target/handout/$triple/release/kuroobi-gui
+# TOML literal strings, so a Windows path's backslashes stay as they are.
+flags="'--remap-path-prefix=$root=kuroobi','--remap-path-prefix=$cargo_home=cargo','--remap-path-prefix=$home=home'"
+[ -n "$cpu" ] && flags="$flags,'-Ctarget-cpu=$cpu'"
+build() { # <target dir> <extra flags> <cargo arguments>...
+  local dir=$1 extra=$2
+  shift 2
+  cargo build --release -p gui --target "$triple" --no-default-features --target-dir "$dir" \
+    --config "target.$triple.rustflags=[$flags$extra]" "$@"
+}
+profdata() { "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata$exe" "$@"; }
+
+(cd crates/gui && node tools/licenses.mjs && npm run build:release)
+
+mkdir -p target/pgo
+use=
+if [ -n "$weights" ]; then
+  raw=target/pgo/$variant/raw
+  rm -rf "$raw"
+  mkdir -p "$raw"
+  build target/pgo/gen ",'-Cprofile-generate=$(native "$PWD/$raw")'" --bin kuroobi-pgo --features tauri/custom-protocol,pgo
+  if ! "target/pgo/gen/$triple/release/kuroobi-pgo$exe" "$weights" problems/calib1030.obf; then
+    if [ -n "$cpu" ]; then echo "this CPU may lack what $cpu needs" >&2; fi
+    exit 1
+  fi
+  profile=target/pgo/$variant.profdata
+  profdata merge -o "$profile" "$raw"/*.profraw
+  use=",'-Cprofile-use=$(native "$PWD/$profile")','-Cllvm-args=-pgo-warn-missing-function'"
+fi
+log=target/pgo/$variant-build.log
+build target/handout "$use" --bin kuroobi-gui --features tauri/custom-protocol > "$log" 2>&1 \
+  || { grep -v 'no profile data available' "$log" >&2; exit 1; }
+bin=target/handout/$triple/release/kuroobi-gui$exe
+
+# The profile counts only if the engine in the app has the names it was taken under: built with other
+# features, the crate gets another name and every function in it goes without.
+if [ -n "$use" ]; then
+  crate=$(grep -oE 'Cs[0-9A-Za-z]+_7kuroobi' "$log" | sort -u)
+  profdata show --all-functions "$profile" > "target/pgo/$variant-functions.txt"
+  if [ "$(printf '%s\n' "$crate" | wc -l)" -ne 1 ] || ! grep -q "$crate" "target/pgo/$variant-functions.txt"; then
+    echo "the profile does not name the engine built into the app (${crate:-no name})" >&2
+    exit 1
+  fi
+  echo "profile applied: $(grep -c '^warning: kuroobi\..*no profile data available' "$log" || true) engine functions without it"
+fi
 
 # Two letters or more: on x86_64 the book's `KUROOBI_BOOK_` is compared in code, eight bytes at a time, the next opcode reads as "H".
-left=$(strings -a "$bin" | grep -v KUROOBI_BOOK_ \
-  | grep -oE "$HOME|KUROOBI_[A-Z_]{2,}|\b([a-z]+_)*(ggs|flipsight|skatgame|kuroobi_js|no-control)[a-z_]*|[a-z_.]*\.sock" | sort | uniq -c || true)
+left=$( { LC_ALL=C grep -aoE "KUROOBI_[A-Z_]{2,}|\b([a-z]+_)*(ggs|flipsight|skatgame|kuroobi_js|no-control)[a-z_]*|[a-z_.]*\.sock" "$bin" | grep -v '^KUROOBI_BOOK_'
+  for p in "$root" "$cargo_home" "$home" "$PWD" "$HOME"; do LC_ALL=C grep -aoF "$p" "$bin" | head -1; done; } | sort | uniq -c || true)
 js=$(grep -oE '`(ggs|fs)_[a-z_]+`|js_log|control_(info|reply)|env_overrides|(theme|lang)_override' crates/gui/ui-release/assets/*.js | sort | uniq -c || true)
 if [ -n "$left$js" ]; then
   printf 'what only developers use is in the app:\n%s\n%s\n' "$left" "$js" >&2
@@ -28,17 +88,22 @@ if [ -n "$left$js" ]; then
 fi
 
 conf=crates/gui/tauri.conf.json
-field() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$conf" "$1"; }
+field() { node -p "require('./$conf').$1"; }
 name=$(field productName)
 version=$(field version)
 identifier=$(field identifier)
+mkdir -p "$out"
+zip=$out/$name-$variant.zip
+rm -f "$zip"
 
-app=$out/$name.app
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/$name"
-cp crates/gui/icons/icon.icns "$app/Contents/Resources/icon.icns"
-cat > "$app/Contents/Info.plist" <<PLIST
+case $triple in
+  *apple*)
+    app=$out/$name.app
+    rm -rf "$app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp "$bin" "$app/Contents/MacOS/$name"
+    cp crates/gui/icons/icon.icns "$app/Contents/Resources/icon.icns"
+    cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -57,10 +122,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --deep --sign - "$app"
-
-zip=$out/$name-$arch.zip
-rm -f "$zip"
-ditto -c -k --keepParent "$app" "$zip"
-echo "$app"
+    codesign --force --deep --sign - "$app"
+    ditto -c -k --keepParent "$app" "$zip"
+    echo "$app"
+    ;;
+  *)
+    dir=$out/$name
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    cp "$bin" "$dir/$name.exe"
+    (cd "$out" && powershell -NoProfile -Command "Compress-Archive -Path '$name' -DestinationPath '$name-$variant.zip'")
+    echo "$dir/$name.exe"
+    ;;
+esac
 echo "$zip"

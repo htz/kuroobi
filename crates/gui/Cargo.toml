@@ -10,6 +10,12 @@ default-run = "kuroobi-gui"
 name = "kuroobi-gui"
 path = "src/main.rs"
 
+# The engine run for the profile the handed-out app is optimized with (`tools/bundle-app.sh`).
+[[bin]]
+name = "kuroobi-pgo"
+path = "tools/pgo.rs"
+required-features = ["pgo"]
+
 [features]
 default = ["developer"]
 # What only KUROOBI's developers use: GGS, FlipSight, the control socket and the environment variables.
@@ -21,6 +27,7 @@ developer = [
     "kuroobi/developer",
     "play/developer",
 ]
+pgo = []
 
 [dependencies]
 kuroobi = { path = "../..", default-features = false }

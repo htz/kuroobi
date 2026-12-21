@@ -1,0 +1,107 @@
+name: Release
+
+# A tag v<version> builds the app handed out for every platform, optimized with the engine's
+# profile, and attaches the zips to the GitHub release of that tag. Run by hand, it builds
+# them as artifacts only.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { variant: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          # Profiled on the runner, so it needs one whose CPU has AVX-512.
+          - { variant: windows-x64-avx512, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { variant: windows-arm64, os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag is the app's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(node -p "require('./crates/gui/tauri.conf.json').version")
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "tag $GITHUB_REF_NAME, app version $v"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: llvm-tools
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/gui/package-lock.json
+
+      - name: Install the frontend's packages
+        working-directory: crates/gui
+        run: npm ci
+
+      # The newest release, as the app downloads it.
+      - name: Download the weights
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R htz/kuroobi-weights -p 'eval-*.zst' -p 'endgame-*.zst' -D weights
+          mv weights/eval-*.zst weights/eval.zst
+          mv weights/endgame-*.zst weights/endgame.zst
+
+      - name: CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name
+        if: runner.os == 'Windows'
+
+      - name: Build
+        run: crates/gui/tools/bundle-app.sh ${{ matrix.variant }} --pgo weights dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.variant }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # Attaches what was built even when a platform failed; re-running a failed job runs this again.
+  release:
+    needs: build
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls dist/*.zip
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "Kuroobi ${GITHUB_REF_NAME#v}" --notes "$(cat <<'NOTES'
+          | File | For |
+          |---|---|
+          | `Kuroobi-macos-arm64.zip` | Mac with Apple silicon |
+          | `Kuroobi-windows-x64.zip` | Windows on Intel or AMD |
+          | `Kuroobi-windows-x64-avx512.zip` | Windows on Intel or AMD with AVX-512 (faster; does not start without it) |
+          | `Kuroobi-windows-arm64.zip` | Windows on ARM |
+
+          The app downloads its weights on first start.
+          NOTES
+          )"
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber -R "$GITHUB_REPOSITORY"

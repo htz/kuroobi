@@ -238,4 +238,4 @@ jobs:
       # The script fails when a developers' feature is left in the app.
       - name: Build the app handed out
         if: matrix.name == 'macOS'
-        run: crates/gui/tools/bundle-app.sh arm64
+        run: crates/gui/tools/bundle-app.sh macos-arm64
