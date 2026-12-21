@@ -246,6 +246,7 @@ book:
     expand: "Expand"
 book_tol:
   discs: "{n} discs"
+  discs_one: "{n} disc"
   none: "None"
 chat:
   empty_help: "Send the first message from the box below."
