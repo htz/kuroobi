@@ -14,7 +14,7 @@ alpha-beta + transposition table + ProbCut**, add three things that pay off next
 
 | # | Addition | What improves | Measured effect |
 | --- | --- | --- | --- |
-| 1 | Let ProbCut work inside the reduced searches too | Depth reached in the same time | The decisions' reduced searches are pruned too, so fewer nodes |
+| 1 | Let ProbCut work inside the reduced searches too | Depth reached in the same time | Depth finished in 1 s 25.0 → 36.0 |
 | 2 | Look the margin up in a measured table, widen it when there is time | Values hold up with nesting | Drift from the search without pruning 0.78 → 0.66 discs (depth 17, 25 empties) |
 | 3 | Stop early on settled moves, extend the ones in doubt | What the time is spent on | All 185 moves stopped early were the same move as the search without stopping |
 
@@ -25,6 +25,7 @@ The skeleton of the search stays as it is. Only "where to settle for a shallow r
 
 - Apple Silicon Mac, NNUE eval, 8 threads unless stated otherwise. Go by the ratios
 - Numbers compare before and after each addition
+- Addition 1 is measured on 40 positions with 44–46 empties (nodes at depth 22 on 20 of them) and 60 positions with 30 empties, clearing the transposition table for each
 
 ## The overall shape
 
@@ -102,13 +103,27 @@ fn search(position, depth, alpha, beta):
 
 The reduced searches run for the decisions are pruned too, so the same time reads deeper.
 
-### As is, values break near the end of the game
+| Search | Nodes at depth 22 | Depth finished in 1 s |
+| --- | --- | --- |
+| Standard (off in reduced searches) | ×1.00 | 25.0 |
+| Nested | **×0.36** | **36.0** |
 
-The deep search reaches close to the end, where the final disc difference is an exact value,
-and prunes there on an estimate. σ was measured with reduced searches that did not prune, so
-it does not hold the drift the pruning inside them adds either.
+11 plies deeper in the same 1 s, and the same move as the standard form in 38 of 40 positions.
 
-KUROOBI keeps the nesting and makes up for it in the margin (addition 2).
+### Win the nesting's drift back in the margin
+
+σ was measured with reduced searches that did not prune, so it does not hold the drift the
+pruning inside them adds. Compare against the exact value at 30 empties, where the search can
+read to the end.
+
+| Setting (30 empties to depth 30, margin 1.5σ) | Error vs. exact solve | Time |
+| --- | --- | --- |
+| Standard | 0.72 discs | 0.92 s |
+| Nested | 0.80 discs | 0.10 s |
+| Nested, σ × 1.17 (addition 2) | **0.50 discs** | **0.21 s** |
+
+- Nesting adds +0.08 ± 0.09 discs of error, within the noise
+- Widening σ makes it 0.22 ± 0.11 discs more accurate than the standard form, in under a quarter of the time
 
 ### How to check it
 
