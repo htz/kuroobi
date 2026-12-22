@@ -12,8 +12,48 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # Which jobs a change can affect; a manual run, a new branch or this file changing runs them all.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      engine: ${{ steps.f.outputs.engine }}
+      web_engine: ${{ steps.f.outputs.web_engine }}
+      site: ${{ steps.f.outputs.site }}
+      gui: ${{ steps.f.outputs.gui }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: f
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          jobs="engine web_engine site gui"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -z "$BASE" ] \
+            || [ "$BASE" = 0000000000000000000000000000000000000000 ] \
+            || ! git fetch -q --depth=1 origin "$BASE"; then
+            for j in $jobs; do echo "$j=true" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE" HEAD)
+          printf '%s\n' "$files"
+          ci='^\.github/workflows/ci\.yml$'
+          cargo='^(\.cargo/|Cargo\.(toml|lock)$)'
+          # crates/mcp and crates/ggs include the GUI's en.yaml.
+          engine="$ci|$cargo|\.rs$|^(src|tests|benches|problems)/|^crates/(ggs|flipsight|gtp|mcp|play|train|weights)/|^crates/gui/src-ui/locales/"
+          web_engine="$ci|$cargo|^(src|crates/web)/"
+          site="$ci|^(web|crates/web|crates/gui/icons)/|^crates/gui/src-ui/tokens\.css$"
+          gui="$ci|$cargo|^(src|crates/(gui|ggs|flipsight|play|weights))/"
+          for j in $jobs; do
+            if printf '%s\n' "$files" | grep -Eq "${!j}"; then v=true; else v=false; fi
+            echo "$j=$v" | tee -a "$GITHUB_OUTPUT"
+          done
+
   lint:
     name: Format and clippy
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -35,6 +75,8 @@ jobs:
   # needing them are #[ignore]d, so they do not run here.
   os:
     name: OS / ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -62,6 +104,8 @@ jobs:
   # build scripts are not built for a CPU the runner may not be.
   cpu:
     name: CPU / ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -98,6 +142,8 @@ jobs:
   # binary built with it), so the root job never reaches it.
   web-engine:
     name: Kuroobi for web engine (clippy / test / wasm build)
+    needs: changes
+    if: needs.changes.outputs.web_engine == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -134,6 +180,8 @@ jobs:
 
   site:
     name: Site (typecheck / build)
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -158,6 +206,8 @@ jobs:
 
   gui-ui:
     name: GUI frontend (typecheck / lint / build)
+    needs: changes
+    if: needs.changes.outputs.gui == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -187,8 +237,9 @@ jobs:
 
   gui-app:
     name: GUI app / ${{ matrix.name }}
+    needs: [changes, gui-ui]
+    if: needs.changes.outputs.gui == 'true'
     runs-on: ${{ matrix.os }}
-    needs: gui-ui
     strategy:
       fail-fast: false
       matrix:

@@ -49,7 +49,7 @@ FFO60-79 on 8 threads only. Best in bold.
 |---|---|
 | CPU / RAM | Apple M1 Max (8 performance + 2 efficiency cores) / 64 GB |
 | OS | macOS 26.5.1 |
-| KUROOBI | 2026-12-01, `endgame.bin`, Rust 1.100.0, `cargo build --release` with PGO; main table 2^25 entries (1.07 GB), cleared per problem outside the timed region |
+| KUROOBI | 2026-12-01, with the endgame network of that date, Rust 1.100.0, `cargo build --release` with PGO; main table 2^25 entries (1.07 GB), cleared per problem outside the timed region |
 | Edax | 4.7, `6c6991b`, PGO build for armv8.5-a with the `thrd_create` fix above, `-level 60 -n <threads> -h 26` |
 | Egaroucid | 7.8.4 for Console, `3b1c6ad`, Generic (Clang) build, `-l 60 -nobook -t <threads>` |
 | neural-reversi | 6.4.0, `9d2e13e`, native release build, `solve --exact --threads <threads> --hash-size 2048` |
