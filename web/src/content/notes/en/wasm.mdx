@@ -237,7 +237,7 @@ It scales up to the performance cores (8) and hardly at all from the 9th thread,
 ### Memory
 
 The shared memory's limit is set at build time and the browser **reserves it up front.** The default 1 GB is too much for a phone.
-KUROOBI uses about 250 MB (two 32 MB transposition tables), so the limit is 512 MB.
+KUROOBI uses about 260 MB (two 32 MB transposition tables), so the limit is 512 MB.
 
 ```toml
 [target.wasm32-wasip1-threads]
@@ -250,8 +250,8 @@ In the browser too, the midgame eval and ordering in the solve use NNUE, with tw
 
 | | Role | Shipped file | After brotli |
 | --- | --- | ---: | ---: |
-| **Main** | Midgame eval; ordering in solves at 21 or more empties; selective pruning in solves at any number of empties | 43.7 MB | 25.1 MB |
-| **Ordering** | Ordering in solves at 20 or fewer empties | 2.0 MB | 1.4 MB |
+| **Main** | Midgame eval; ordering in solves at 21 or more empties; selective pruning in solves at any number of empties | 52.1 MB | 29.7 MB |
+| **Ordering** | Ordering in solves at 20 or fewer empties | 3.9 MB | 2.3 MB |
 
 ### Input patterns
 
@@ -262,8 +262,8 @@ The input is the 32 indices of [KUROOBI's patterns](/en/notes/patterns/).
 
 | | Main | Ordering |
 | --- | --- | --- |
-| Table layout | Separate per orientation (32 tables) | Shared by symmetric orientations (9 tables) |
-| Features (rows) | 297,432 | 80,919 |
+| Table layout | Separate per orientation (32 tables) | Shared by symmetric orientations (8 tables) |
+| Features (rows) | 641,520 | 160,380 |
 
 ### The main network
 
@@ -273,13 +273,13 @@ The input is the 32 indices of [KUROOBI's patterns](/en/notes/patterns/).
   steps={[
     { n: '32 features' },
     { par: [
-      [{ n: 'Feature table', sub: '297,432 rows × 128', role: 'approx' }, { n: 'first 64 × last 64', sub: '→ 64', label: 'sum 32 rows' }],
-      [{ n: 'Phase table', sub: '297,432 rows × 16', role: 'approx' }, { n: 'clip to 0–1, square', sub: '→ 16', label: 'sum 32 rows' }],
+      [{ n: 'Feature table', sub: '641,520 rows × 64', role: 'approx' }, { n: 'first 32 × last 32', sub: '→ 32', label: 'sum 32 rows' }],
+      [{ n: 'Phase table', sub: '641,520 rows × 16', role: 'approx' }, { n: 'clip to 0–1, square', sub: '→ 16', label: 'sum 32 rows' }],
     ] },
-    { n: '80' },
-    { n: 'L1', sub: '81 → 16', role: 'main', from: { n: 'mobility of the side to move' } },
+    { n: '48' },
+    { n: 'L1', sub: '49 → 16', role: 'main', from: { n: 'mobility of the side to move' } },
     { n: 'L2', sub: '32 → 64', role: 'main', label: 'squared and plain, clipped to 0–1: 32' },
-    { n: 'Output', sub: '144 → 1', role: 'main', label: 'clip to 0–1, square', from: { n: '80', role: 'ref', label: 'as is', dashed: true } },
+    { n: 'Output', sub: '112 → 1', role: 'main', label: 'clip to 0–1, square', from: { n: '48', role: 'ref', label: 'as is', dashed: true } },
     { n: 'Disc difference', role: 'ok' },
   ]}
 />
@@ -292,11 +292,11 @@ The size is set almost entirely by the two tables. **Only the row width shrinks*
 
 | | Native main | Browser main |
 | --- | --- | --- |
-| Feature table width | 256 (128 after the product) | 128 (64 after the product) |
+| Feature table width | 256 (128 after the product) | 64 (32 after the product) |
 | Phase table | width 128 × 6 sets (10 stages each) | width 16 × 1 set (shared by all stages) |
 | L1 / L2 | 16 / 64 | 16 / 64 |
 | Sets per stage | 60 | 60 |
-| Tables in 16 bits (2 sides to move) | 1.2 GB | 171 MB |
+| Tables in 16 bits (2 sides to move) | 2.6 GB | 205 MB |
 
 Indices are in black's view, so a side with black and white swapped is kept for white to move, and each look-up stays single. **Only one side is shipped**; the other is built at load time.
 
@@ -306,11 +306,11 @@ The structure is the main network's; only the widths differ.
 
 | | Main | Ordering |
 | --- | ---: | ---: |
-| Feature table width | 128 (64 after the product) | 16 (8 after the product) |
+| Feature table width | 64 (32 after the product) | 16 (8 after the product) |
 | Phase table width | 16 | 8 |
-| L1 | 81 → 16 | 17 → 4 |
+| L1 | 49 → 16 | 17 → 4 |
 | L2 | 32 → 64 | 8 → 16 |
-| Output | 144 → 1 | 32 → 1 |
+| Output | 112 → 1 | 32 → 1 |
 
 - **Trained only on 14–22 empties** — it is used at 20 or fewer, with a little beyond the boundary
 - **Initial tables** — the main network's leading columns, averaged over the orientations that share a table

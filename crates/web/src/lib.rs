@@ -17,7 +17,7 @@ use kuroobi::engine::{Engine, EngineAssets, EngineConfig, MoveEval};
 use kuroobi::nnue::Nnue;
 use kuroobi::pattern::{KUROOBI_PATTERNS, KUROOBI_PATTERNS_UNTIED};
 
-/// 32 MB each; with the model's integer tables an instance stays near 250 MB.
+/// 32 MB each; with the model's integer tables an instance stays near 260 MB.
 const MIDGAME_TABLE_BITS: u32 = 20;
 const SOLVER_TABLE_BITS: u32 = 20;
 

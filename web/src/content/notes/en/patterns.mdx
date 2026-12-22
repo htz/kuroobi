@@ -1,6 +1,6 @@
 ---
 title: KUROOBI's patterns
-summary: The 9 shapes, 32 with their orientations, that every KUROOBI evaluation function reads the board through. Their shapes and indices, three ways of laying out the tables, and which layout the GUI, the browser build and the CodinGame bot each use.
+summary: The 8 shapes, 32 with their orientations, that every KUROOBI evaluation function reads the board through. Their shapes and indices, two ways of laying out the tables, and which layout the GUI and the browser build each use.
 date: 2026-12-05
 tags: [eval]
 ---
@@ -15,34 +15,33 @@ Every KUROOBI evaluation function reads the board through **the same 32 patterns
 ## Shapes
 
 <FigMasks
-  caption="KUROOBI's patterns (9 shapes, 32 with their orientations)"
+  caption="KUROOBI's patterns (8 shapes, 32 with their orientations)"
   keys={['Orientation drawn', 'Other orientations']}
   masks={[
-    ['Inner 2×4', '8 squares × 4', '..........2222...122221..11..11..11..11..111111...1111..........'],
-    ['Main diagonal', '8 squares × 2', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
-    ['Center 2×4 (horizontal)', '8 squares × 1', '..........................2222....2222..........................'],
-    ['Center 2×4 (vertical)', '8 squares × 1', '...................22......22......22......22...................'],
-    ['Edge', '8 squares × 4', '222222221......11......11......11......11......11......111111111'],
-    ['Edge 2×4', '8 squares × 8', '.222211.1222211111....1111....1111....1111....1111111111.111111.'],
+    ['Corner 2×4', '8 squares × 8', '222211112222111111....1111....1111....1111....111111111111111111'],
+    ['Edge + X', '10 squares × 4', '2222222212....211......11......11......11......111....1111111111'],
     ['Corner 3×3', '9 squares × 4', '222..111222..111222..111................111..111111..111111..111'],
-    ['Near-center 3×3', '9 squares × 4', '.........222111..222111..222111..111111..111111..111111.........'],
+    ['Main diagonal', '8 squares × 2', '2......1.2....1...2..1.....21......12.....1..2...1....2.1......2'],
     ['Diagonal 7', '7 squares × 4', '.2....1.1.2..1.1.1.21.1...1121....1112...1.11.2.1.1..1.2.1....1.'],
+    ['Bell', '10 squares × 4', '...22.....2222...122221.111..111111..111.111111...1111.....11...'],
+    ['Center 2×4', '8 squares × 2', '...................11.....2222....2222.....11...................'],
+    ['Diagonal 6', '6 squares × 4', '..2..1.....21...1..12..1.11..21..11..12.1..11..2...11.....1..1..'],
   ]}
 />
 
 | Shape | Squares | Orientations | Rows per table |
 | --- | ---: | ---: | ---: |
-| Inner 2×4 | 8 | 4 | 6,561 |
-| Main diagonal | 8 | 2 | 6,561 |
-| Center 2×4 (horizontal, vertical) | 8 | 1 each | 6,561 |
-| Edge | 8 | 4 | 6,561 |
-| Edge 2×4 | 8 | 8 | 6,561 |
+| Corner 2×4 | 8 | 8 | 6,561 |
+| Edge + X | 10 | 4 | 59,049 |
 | Corner 3×3 | 9 | 4 | 19,683 |
-| Near-center 3×3 | 9 | 4 | 19,683 |
+| Main diagonal | 8 | 2 | 6,561 |
 | Diagonal 7 | 7 | 4 | 2,187 |
+| Bell | 10 | 4 | 59,049 |
+| Center 2×4 | 8 | 2 | 6,561 |
+| Diagonal 6 | 6 | 4 | 729 |
 
 - **Every position yields exactly 32** indices
-- **No shape has more than 9 squares.** The network behind the tables learns how shapes combine, so no
+- **No shape has more than 10 squares.** The network behind the tables learns how shapes combine, so no
   single shape has to grow
 
 ## Indices
@@ -58,16 +57,13 @@ Each square of a shape is **a base-3 digit**, and the digits in a row make the i
 
 ## Table layouts
 
-The same 32 indices look up tables laid out in three ways. The more is shared, the smaller the tables.
+The same 32 indices look up tables laid out in two ways. Sharing makes the tables smaller.
 
 | Layout | Tables | Rows |
 | --- | ---: | ---: |
-| One table per orientation | 32 | 297,432 |
-| Symmetric orientations share a table | 9 | 80,919 |
-| The horizontal and vertical center 2×4 also share, and symmetric arrangements within a table share a row | 8 | 39,771 |
+| One table per orientation | 32 | 641,520 |
+| Symmetric orientations share a table | 8 | 160,380 |
 
-- **Symmetric arrangements share a row** — indices that become the same when the board is turned, such as an
-  edge read from the other end, use one row
 - **Sharing raises the error.** When there is room, keep one table per orientation and give symmetry through
   the training data ([Training the evaluation function](/en/notes/training/#board-symmetry))
 
@@ -81,7 +77,7 @@ The same 32 indices look up tables laid out in three ways. The more is shared, t
   ]}
 />
 
-## The GUI, the browser build and CodinGame compared
+## The GUI and the browser build compared
 
 The shapes are the same everywhere; **the table layout and width are chosen to fit the room the weights have.**
 
@@ -89,15 +85,13 @@ The shapes are the same everywhere; **the table layout and width are chosen to f
 | --- | --- |
 | GUI | No limit (whatever fits in the machine's memory) |
 | Browser build | Within 30 MB, what a page should fetch |
-| CodinGame bot | One source file of 100,000 characters, with the weights embedded as text |
 
 | Used by | Table layout | Row width | Weights |
 | --- | --- | --- | ---: |
-| The GUI's NNUE | One per orientation (32 tables) | 256, phase table 128 × 6 buckets | 611 MB |
-| The GUI's endgame network | One per orientation (32 tables) | 128 × 3 buckets (i8) | 114 MB |
-| The browser's main network | One per orientation (32 tables) | 128, phase table 16 | 43.7 MB |
-| The browser's ordering network | Shared by symmetric orientations (9 tables) | 16, phase table 8 | 2.0 MB |
-| The CodinGame bot | Symmetric arrangements shared too (8 tables) | 8, plus 1 value added straight to the output | 55,584 characters |
+| The GUI's NNUE | One per orientation (32 tables) | 256, phase table 128 × 6 buckets | 1.3 GB |
+| The GUI's endgame network | One per orientation (32 tables) | 128 × 3 buckets (i8) | 246 MB |
+| The browser's main network | One per orientation (32 tables) | 64, phase table 16 | 52.1 MB |
+| The browser's ordering network | Shared by symmetric orientations (8 tables) | 16, phase table 8 | 3.9 MB |
 
 - **The GUI's NNUE and the browser's main network differ only in row width.** The layout is the same, so
   incremental updates and the search carry over unchanged ([Running in the browser (wasm)](/en/notes/wasm/#evaluation-models))
@@ -105,8 +99,6 @@ The shapes are the same everywhere; **the table layout and width are chosen to f
   tables start from the main network's first columns, averaged over the orientations that share a table
 - **The GUI's endgame network keeps the indices seen from Black and from White side by side.** It needs no
   swap for White
-- **The CodinGame bot packs its tables before turning them into text.** Row values are rounded to integers,
-  and behind the tables is a small network with 96 hidden units
 
 ## Guidelines for building one
 
