@@ -154,17 +154,6 @@ At depths 20–34 every node runs a probe of depth 8–10. Splitting each of the
   ]}
 />
 
-## Results
-
-Values at the time each went in (all but the endgame σ in the NNUE midgame search).
-
-| Step | Effect |
-| --- | --- |
-| Add it to the NNUE search | 57,695 → 24,610 nodes/move at depth 8 (−57%), time ratio 1.68× → 0.56× |
-| Make it multi-stage | 4.13× → 0.74× at level 15 |
-| Prune inside the probe | Nodes at depth 22 ×0.231, depth reached in 10 s 25.3 → 30.4 |
-| Measure the endgame σ | Selective search **2.15×** faster |
-
 ## Widening the margin into the exact solve
 
 Games with a clock do not switch searches by the number of empties. Once at full depth, **the same search repeats with a

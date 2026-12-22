@@ -84,7 +84,7 @@ built at the leaf.**
 **Fixing the sum on every move** touches about 50 cache lines: both views, old and new rows, overlapping masks.
 
 <FigBars
-  caption="Time of an 8-ply full-width search, linear eval = 1 (measured on an older version with width 16 and 64 masks)"
+  caption="Time of an 8-ply full-width search, linear eval = 1"
   unit="×"
   digits={2}
   rows={[
@@ -193,7 +193,7 @@ positions. The value depends only on the board and the weights, so a hit equals 
 | i32 | 41.033 | 5.4 times |
 | **i16** | 41.072 | **1.5 times** |
 
-Measured on an older version with width 16. **i16 loses about 0.1%, and the tables are i16
+**i16 loses about 0.1%, and the tables are i16
 today.** **Rows in i8 were not adopted:** leaves got faster, but the MSE worsened from 36.148 to
 36.632, and that speed cannot be won back in strength.
 

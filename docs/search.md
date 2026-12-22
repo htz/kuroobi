@@ -38,14 +38,12 @@ completes.
 rounded and clamped to ±64; past 60 discs on the board the rest is
 searched exactly without a table. ProbCut applies at null-window nodes
 from depth 2: the probe depth comes from `PROBE_DEPTH` (none from depth
-35 up), the margin is the model's σ(empties, depth, probe depth) from the
-weights file times the pass's half-sigmas, and a probe that fails inside
-the margin hands its best move to the ordering. Where the weights carry
-the game search's own table, its σ replaces the fitted one, widened by
-`TABLE_SPREAD` because probes run inside probes and their errors add up,
-and the probe's window moves down by its mean μ (deep minus probe,
-rounded to a disc).
-A model with neither searches without ProbCut.
+35 up), the margin is the σ the weights file's table gives for the
+empties and depth, widened by `TABLE_SPREAD` because probes run inside
+probes and their errors add up, times the pass's half-sigmas; the probe's
+window moves down by the table's mean μ (deep minus probe, rounded to a
+disc), and a probe that fails inside the margin hands its best move to the
+ordering. A model without the table searches without ProbCut.
 
 **Ordering.** The table's (or the probe's) move first. The rest are sorted
 only once it has not cut. From depth 2 the key is the opponent's mobility
@@ -135,7 +133,7 @@ searches held-out positions without ProbCut, deepened on one table per
 position as a game's passes are, and writes the result into the weights
 file it was given (`--write`): for each empties
 count and depth, the mean and σ of that depth's value minus its probe's,
-as measured, with no fitted form. The search reads the nearest cell; past
+as measured. The search reads the nearest cell; past
 the deepest measured depth, the deepest. Weights without a table search
 without ProbCut.
 
@@ -151,7 +149,7 @@ depth left.
 
 | Empties | Strategy |
 |---|---|
-| 13 or more | PVS + the main transposition table, with ETC (at 13 on null windows, against the private cache `nw`), evaluation-based ordering from 14 and splitting across threads from 16 (from 13 with a worker asleep) |
+| 13 or more | PVS + the main transposition table, with ETC (at 13 on null windows, against the private cache `nw`), evaluation-based ordering, and splitting across threads from 16 (from 13 with a worker asleep) |
 | 6-12 | null windows run `null_window` on a private cache (`nw`); 12 empties also share the main table. Wider windows run ordered αβ, with the main table at 11-12 and a private cache (`l78`) at 7-10 |
 | 5 (and 6 in a wider window) | plain αβ over five move classes + a private cache (`l56`) |
 | 4 | a private cache (`l4`) in front of `last4` (specialised search in quadrant-parity order) |
@@ -178,28 +176,29 @@ a result is exact on every one.
 
 | Empties | Ordering |
 |---|---|
-| 29 or more | evaluation + **2-ply lookahead** (with pruning) |
-| 20-28 | evaluation + **1-ply lookahead** |
+| 27 or more | evaluation + **3-ply lookahead** (with pruning) |
+| 21-26 | evaluation + **2-ply lookahead** |
+| 20 | evaluation + **1-ply lookahead** |
 | 16-19 | evaluation (0 ply) |
-| 14-15 | evaluation of the three moves mobility puts first; the rest keep mobility order behind them |
-| below 14 | static: opponent mobility, then corner-anchored stable discs, then an odd region, then square value |
+| 13-15 | evaluation of the three moves mobility puts first; the rest keep mobility order behind them |
+| below 13 | static: opponent mobility, then corner-anchored stable discs, then an odd region, then square value |
 
 With the evaluation the key is (smaller first)
 
     eval × 8
-    + opponent replies × (24, 16, 15 for a lookahead of 0, 1, 2 plies)
+    + opponent replies × (24, 16, 10, 15 for a lookahead of 0, 1, 2, 3 plies)
     + potential mobility × 8
-    − corner-anchored stable discs × 8
+    − corner-anchored stable discs × 12
 
 A reply onto a corner counts twice; potential mobility is the empties
-beside the mover's discs, where the opponent may come to play. Below 14
+beside the mover's discs, where the opponent may come to play. Below 13
 empties an odd region is a quadrant with an odd number of empties.
 
 The evaluation is the [endgame network](eval.md#the-endgame-network-endnetrs)
 at 30 empties and fewer and the NNUE above. The lookahead is not full
 width: it uses `shallow_search` with pruning and caps the value with the
 node's alpha (its sign flipped, as it runs from the child's point of
-view). Its leaves add 0.3 disc per reply of their mover
+view). Its leaves add 0.5 disc per reply of their mover
 (`LEAF_MOBILITY_WEIGHT`). Its nodes, the children the ordering scores and
 the children ETC probes all count as nodes.
 
@@ -347,7 +346,7 @@ n times).
 ### Entry layout (32 bytes)
 
 ```
-black ^ data u64 | white ^ data.rotl(32) u64 | data u64: lower i8 | upper i8 | depth u8 | best u8 | flags u8 | date u8 | pad[2]
+black ^ data u64 | white ^ data.rotl(32) u64 | data u64: lower i8 | upper i8 | depth u8 | best u8 | flags u8 | date u8 | pad[2] | (alignment to 32 bytes)
 ```
 
 - **No hash key is stored**. `(black, white, player)` identifies the

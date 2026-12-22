@@ -110,7 +110,7 @@ early in the game one with a close rival gets a larger budget. The
 solve is just the last pass, so it runs on the same budget and a cut
 solve leaves the last full-depth move in place. Nothing is measured per
 machine: a slower machine reaches less depth in the same time. The
-details are in [Search](docs/search.md#search-on-a-clock-clockrs).
+details are in [Search](docs/search.md#search-clockrs).
 
 ### The board moves by bit operations
 
@@ -171,7 +171,7 @@ src/
 ├── zobrist.rs         position hashing (CRC32C)
 ├── pattern.rs         evaluation pattern definitions
 ├── pattern_index.rs   incremental pattern indices
-├── endnet.rs          endgame network (i8 tables, NEON / AVX2)
+├── endnet.rs          endgame network (i8 tables, NEON / AVX2 / AVX-512)
 ├── nnue.rs            NNUE evaluation (i16 tables + i8 stack, NEON / AVX2 / AVX-512)
 ├── record.rs          training record format
 ├── wthor.rs           WTHOR archive reader (.wtb)
@@ -195,13 +195,13 @@ crates/
 ├── mcp/               drives a running GUI from the shell or as an MCP server (kuroobi-mcp)
 ├── web/               the engine for the browser (wasm)
 ├── weights/           weights releases: their manifest, download and publishing
-└── train/             training, self-play data, stage merge, MPC calibration, book generation
+└── train/             training, self-play data, MPC calibration, book generation
 web/                   the site
 docs/                  implementation notes (linked from this README)
 tests/                 perft coverage, solver integration tests, time to stop
 benches/               micro-benchmarks (criterion)
-problems/              reference positions (OBF) for solver benchmarks and σ calibration
-.github/workflows/     CI (format, clippy, tests, builds) and the site's deploys
+problems/              reference positions (OBF) for solver benchmarks and the app's PGO profile
+.github/workflows/     CI (format, clippy, tests, builds), the site's deploys and the app's release
 CLAUDE.md              how to work in this repository
 weights/ logs/ train_data/   trained weights, logs, training data (not in git)
 ```
@@ -241,7 +241,7 @@ value (`SOLVER_CHAOS` makes aborts dense on purpose). Details in
 CI runs on push and pull request: the engine (format, clippy, tests,
 per-feature builds), the web engine (clippy, tests, wasm build), the site
 (typecheck, build) and the GUI (typecheck, lint, frontend build, clippy,
-tests, app build).
+tests). The app itself is built only for a release, on a `v*` tag.
 
 Trained weights are not in git, for size, so the tests that need them and
 the strength measurements do not run in CI. Those are run locally.

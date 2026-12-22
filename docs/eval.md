@@ -43,32 +43,27 @@ Recomputing every mask's index at each evaluation would dominate the
 search, so the indices are **updated incrementally as moves are played**
 (`pattern_index.rs`), for both networks.
 
-The core trick is to **hold the indices in absolute colors (0 = black,
-1 = white, 2 = empty)**. That makes them independent of the side to move,
-so an update does not have to care about it. Only when evaluating from
-White's point of view is the index mapped through a precomputed
-**digit-swap table** (`swap_tables[size]`, an involution that exchanges
-digits 0 and 1).
+**Both sides' views are kept**: `PatternIndices` holds each mask's index
+as Black reads it and as White reads it, so an evaluation reads the side
+to move's half and nothing is swapped. Updating both costs less than a
+table lookup per mask at each evaluation.
 
 Implementation notes:
 
-- The update table is dense: `dense_pow3[sq][mask]` holds the digit
+- The update table is dense: `weight[sq][mask]` holds the digit
   weight `3^k`, or 0 where the mask does not contain the square, so one
   square's update is a single sweep across the mask slots
-- The update is a `wrapping_add` of `digit_diff.wrapping_mul(pow3)`. The
-  difference is two's complement, but since the true result always fits in
-  `0..3^size` the wrapping arithmetic is exactly correct
-- `PatternIndices` is a `Copy` type of `[u16; 32]` (64 bytes). x86-64 builds
-  with AVX2 keep the colour-swapped indices beside it (128 bytes): updating
-  both costs less than a swap-table lookup per mask at each evaluation. A child's
+- A move takes two digit weights at the placed square and one per flipped
+  square off the mover's view, and one at the placed square off, one per
+  flip onto, the other's. The arithmetic wraps, but since the true result
+  always fits in `0..3^size` it is exactly correct
+- `PatternIndices` is a `Copy` type of two `[u16; 32]` (128 bytes). A child's
   indices are a copy of the parent's with the move applied, never an
   undo: copying is fewer instructions than walking the flips back, and it
   breaks the dependency chain an undo would form
 
 The endgame solver carries the endgame network's indices down its tree the
-same way, from both colours' sides at once: its 32 masks, taken with the
-colours exchanged, fill the second half of the 64 lanes, so a reader
-chooses a half and nothing is swapped.
+same way.
 
 ---
 
@@ -147,7 +142,8 @@ the time for no measurable accuracy; i16 loses about 0.1% of MSE.
 
 ### Choosing H (the accumulator width)
 
-The width is **H = 128**, a constant in `nnue.rs`; a weights file records
+The width is **H = 128** (32 in the browser's build, the `nnue-web`
+feature), a constant in `nnue.rs`; a weights file records
 its own width, so another width means editing that constant and training
 from scratch.
 

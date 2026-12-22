@@ -292,8 +292,8 @@ Scoring one move in ordering cost **KUROOBI 22.5 ns, Edax 7.5 ns** (267.3M nodes
 | Hold 1–4 empties as two boards (side to move, opponent) | −1.7% (FFO 40–44) |
 | Lay out the flipping input once per node | −0.7% (FFO 40–59) |
 
-**Each is a few % alone, but most nodes pass here, so they add up.** They were measured at
-different points, so they cannot be summed.
+**Each is a few % alone, but most nodes pass here, so they add up.** Each is its own before/after
+comparison, so they cannot be summed.
 
 <FigBars
   caption="FFO 40–49 time as the changes stack (51.14 s measured before the move-generation change)"

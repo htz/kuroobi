@@ -25,8 +25,7 @@ split with YBWC.
 
 Apple M1 Max (8 performance cores, 2 efficiency cores). Measured on the FFO endgame problems (ranges
 by number) and on sets of positions with a fixed number of empties. Small differences are shown as the
-range over alternating runs. Apart from "Where it stands", most numbers come from KUROOBI before its
-ordering and pruning took their current form.
+range over alternating runs.
 
 ## Endgame YBWC
 
@@ -225,26 +224,14 @@ leaves threads over.
 ### Keep the siblings open
 
 When siblings go to whoever is idle at the moment, a sibling turned down is read by the parent and never
-handed out again. At 8 threads 4.5 cores ran, 46% of thread time was idle, and for 20% of the elapsed
-time only one thread worked.
+handed out again. Adding threads does not add busy cores.
 
 So **unread siblings are left open at the node**, and free threads and the parent alike take from
 **the open node closest to the root**. A node where every child is expected to fail low opens from the start.
 
-<FigBars
-  caption="Speed against 1 thread (156.0 s) (48 positions with 36–48 empties, depth 26)"
-  series={['Hand out at the moment', 'Keep open']}
-  rows={[
-    ['2 threads', 1.69, 1.85],
-    ['4 threads', 2.37, 2.91],
-    ['8 threads', 3.08, 4.02],
-  ]}
-  unit="×"
-/>
-
-- Nodes rose from 470 million → 526 million. The gain is **more cores running, 4.5 → 6.2**
-- Opening every null-window node first makes 2.2× the nodes, slower at 56 → 83 s
-- A waiting parent helps only under itself, as in the endgame (against helping anywhere, 37.8 → 35.3 s)
+- Nodes go up. The gain is **more cores running**
+- Opening every null-window node first adds too many nodes and is slower
+- A waiting parent helps only under itself, as in the endgame: helping elsewhere delays the cut it is about to return
 
 **What remains is "idle time", not "per-core efficiency".** Cache-line alignment, spinning before
 sleeping and tuning the condition variable were all within noise. Break down the CPU time before choosing
@@ -266,7 +253,7 @@ threads near the core count stops helping.
   ]}
 />
 
-8 threads at depth 21: 1.842 → 1.747 s (4 and 6 threads the same). Only the midgame search takes work over; keeping siblings open is shared with the endgame.
+Only the midgame search takes work over; keeping siblings open is shared with the endgame.
 
 ### The game, fixed-depth and analysis search
 
@@ -278,16 +265,13 @@ the same search, with the same split conditions.
 - A helper starts from a copy of the parent's history heuristic
 - When the parent takes over a sibling, it reads it alone: helpers that joined the copy's splits only repeated work (depth 22: 4 threads 1.108 → 1.062 s, 8 threads 0.771 → 0.696 s)
 
-<FigBars
-  caption="Lower limit of remaining depth for splitting (8 threads, depth 24)"
-  rows={[
-    ['7', 2.03],
-    ['8', 1.87],
-    ['10', 1.89],
-  ]}
-  unit=" s"
-  digits={2}
-/>
+**Nodes near the leaves split only while a thread has no work.** Splitting them always floods the list
+of open nodes, and threads fight over the stop flags and the list. Splitting on condition lets the split
+depth go lower.
+
+| Always at 9+ remaining depth → also at 7+ and 5+ on condition (Ryzen 9 9950X3D2) | 8 threads | 16 threads |
+| --- | ---: | ---: |
+| Game search, depth 22 / 23 | 1.015 → 0.952 s | 1.331 → 1.045 s |
 
 **Everyone reading the same tree and deferring moves others are searching was rejected.** All 8 threads
 enter the first move at every node, so at depth 24 the nodes are 2.2× those of 1 thread and the speed-up

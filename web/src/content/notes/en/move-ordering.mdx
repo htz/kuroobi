@@ -173,8 +173,7 @@ A pruned search grows several times with every extra ply, so doubling the depth 
   ]}
 />
 
-**More nodes, yet 25% less time.** On FFO40-49 the two are even (this section was measured when
-ordering used a linear eval).
+**More nodes, yet 25% less time.** On FFO40-49 the two are even.
 
 **Where each lookahead depth starts depends on the eval used for ordering.**
 
@@ -226,7 +225,6 @@ difference in the corner term can outweigh one reply.
 | Moves into a quadrant with an odd number of empties | 2^8 |
 | Square value (corner 18 to X 2) | 1 |
 
-- The odd-quadrant term, with the leaf weights revised, gave nodes -3.8% on FFO33-51 and -1.2% on FFO40-59
 - Null windows at 6–12 empties are read by a dedicated function with the same key. **A move that leaves the opponent 1 reply or fewer is read on the spot, before scoring the rest**
 
 ## Warming the table with selective reading
@@ -285,8 +283,6 @@ potential mobility from 9595M to 9029M nodes.
 | Corner-first order in the lookahead | **Time -9 to -11%** |
 | Opponent's mobility and eval as keys in the game search | **6.1 → 5.0 s** |
 | ETC in the game search | Time -2.0% |
-
-The endgame numbers were measured when ordering used a linear eval.
 
 ## Guidelines for building one
 

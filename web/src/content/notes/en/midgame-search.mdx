@@ -6,7 +6,7 @@ tags: [search]
 ---
 
 import { FigFlow } from '../../../components/notes/FigFlow';
-import { FigBars, FigRange } from '../../../components/notes/FigBars';
+import { FigRange } from '../../../components/notes/FigBars';
 
 The endgame is settled by exact solving. Strength beyond that depends on **how deep, and how
 wisely, the search reads the midgame it cannot solve**. On top of **iterative deepening +
@@ -14,7 +14,7 @@ alpha-beta + transposition table + ProbCut**, add three things that pay off next
 
 | # | Addition | What improves | Measured effect |
 | --- | --- | --- | --- |
-| 1 | Let ProbCut work inside the reduced searches too | Depth reached in the same time | Depth 25.3 → 30.4 in 10 s |
+| 1 | Let ProbCut work inside the reduced searches too | Depth reached in the same time | The decisions' reduced searches are pruned too, so fewer nodes |
 | 2 | Look the margin up in a measured table, widen it when there is time | Values hold up with nesting | Drift from the search without pruning 0.78 → 0.66 discs (depth 17, 25 empties) |
 | 3 | Stop early on settled moves, extend the ones in doubt | What the time is spent on | All 185 moves stopped early were the same move as the search without stopping |
 
@@ -24,8 +24,7 @@ The skeleton of the search stays as it is. Only "where to settle for a shallow r
 ## Measurement conditions
 
 - Apple Silicon Mac, NNUE eval, 8 threads unless stated otherwise. Go by the ratios
-- Numbers are before/after at the point each addition went in
-- Depth reached in 10 s is measured on positions with 44–46 empties
+- Numbers compare before and after each addition
 
 ## The overall shape
 
@@ -101,34 +100,13 @@ fn search(position, depth, alpha, beta):
         ...
 ```
 
-| Search | Nodes at depth 22 | Depth reached in 10 s |
-| --- | --- | --- |
-| Standard (off in reduced searches) | ×1.00 | 25.3 |
-| Nested | **×0.231** | **30.4** |
-
-5 plies deeper in the same 10 s, and the same move as the standard form in 98.3% of 120
-positions.
+The reduced searches run for the decisions are pruned too, so the same time reads deeper.
 
 ### As is, values break near the end of the game
 
 The deep search reaches close to the end, where the final disc difference is an exact value,
 and prunes there on an estimate. σ was measured with reduced searches that did not prune, so
 it does not hold the drift the pruning inside them adds either.
-
-| Setting | Error vs. exact solve at 30 empties | Depth reached in 10 s |
-| --- | --- | --- |
-| Standard | 1.03 discs | 25.3 |
-| Always nested | **6.41 discs** | 30.4 |
-
-<FigBars
-  caption="Error vs. exact solve at 30 empties (discs, lower is better)"
-  unit=" discs"
-  digits={2}
-  rows={[
-    ['Standard', 1.03],
-    ['Always nested', 6.41],
-  ]}
-/>
 
 KUROOBI keeps the nesting and makes up for it in the margin (addition 2).
 
@@ -141,7 +119,7 @@ KUROOBI keeps the nesting and makes up for it in the margin (addition 2).
 | Values are not broken | At empties you can solve exactly (around 30), compare the error vs. the exact value |
 | It got stronger | In games with the same clock, look at the mean disc difference and the t value |
 
-Skip the first, and the 6.41-disc breakage looks like a success: fewer nodes, more depth.
+Skip the first, and broken values look like a success: fewer nodes, more depth.
 
 ## Addition 2 — look the margin up in a measured table, widen it when there is time
 

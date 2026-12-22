@@ -24,8 +24,7 @@ exactly**. This note covers what KUROOBI added to solve endgame problem sets fas
 | Transposition table | The shared table holds 2^25 entries (1.07 GB), cleared for each problem (clearing time not measured) |
 | Nodes | Every position the search touches (children scored for ordering, lookahead, children peeked at by ETC, shallow searches for pruning) |
 
-Each change's effect is **the value on KUROOBI at the time it went in**; move ordering and the
-transposition table differ from today's (today's values are in the table under
+Each change's effect compares before and after it went in (today's values are in the table under
 [A network for the endgame only](#a-network-for-the-endgame-only)).
 
 **The values are exact, so the node count tells changes apart.**
@@ -274,7 +273,7 @@ target = α + max(0, t × empties / 16 × σ − mean)
   ([Selective search (ProbCut, MPC)](/en/notes/probcut/#use-in-the-exact-solves-run-up))
 - **The margin widens with the empties** — a wrong cut higher up reaches the root more often
 - **A static value screens first** — nodes far from the target skip the 2-ply search
-- **The eval is the endgame network at 30 empties and below, NNUE at 31 and above**
+- **The cut's eval is the endgame network at 20 empties and below, NNUE at 21 and above**
 
 | | Run-up | Solve whose answer is the value |
 | --- | --- | --- |

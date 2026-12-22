@@ -101,7 +101,7 @@ The right panel's **Strength** chooses between:
   (0:01 to 99:59, see below; 0 would mean playing by level). Custom
   starts from the choice selected just before it; the first default is
   10 minutes. KUROOBI plans each move from its
-  remaining time (see [Search](search.md#search-on-a-clock-clockrs)), and
+  remaining time (see [Search](search.md#search-clockrs)), and
   you get the same clock. Once the game starts the two times left
   replace the choice.
 

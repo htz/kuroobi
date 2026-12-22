@@ -90,7 +90,7 @@ KUROOBI の受け持ちを選んで始める (盤を押しても始まる)。右
 手を指す。深さ 20 からは、ほかの手を大きく引き離した最善手はすぐ指し、序盤では
 競る手があれば予算を増やす。読み切りは最後の反復にすぎないので同じ予算で走り、切れたら直前の
 全深さの手が残る。機械ごとに測るものはない — 遅い機械は同じ時間で浅くなる
-だけ。詳しくは [探索](docs/search.md#search-on-a-clock-clockrs)。
+だけ。詳しくは [探索](docs/search.md#search-clockrs)。
 
 ### 盤面はビット演算で動く
 
@@ -147,7 +147,7 @@ src/
 ├── zobrist.rs         局面ハッシュ (CRC32C)
 ├── pattern.rs         評価パターン定義
 ├── pattern_index.rs   差分パターンインデックス
-├── endnet.rs          終盤用の網 (i8 の表、NEON / AVX2)
+├── endnet.rs          終盤用の網 (i8 の表、NEON / AVX2 / AVX-512)
 ├── nnue.rs            NNUE 評価関数 (i16 の表 + i8 の層、NEON / AVX2 / AVX-512)
 ├── record.rs          学習レコード形式
 ├── wthor.rs           WTHOR 棋譜書庫 (.wtb) の読み取り
@@ -171,13 +171,13 @@ crates/
 ├── mcp/               起動中の GUI をシェルや MCP サーバとして操作する (kuroobi-mcp)
 ├── web/               ブラウザ版のエンジン (wasm)
 ├── weights/           重みの Release: 一覧・ダウンロード・公開
-└── train/             学習・自己対局データ・stage 合成・MPC 較正・定石生成
+└── train/             学習・自己対局データ・MPC 較正・定石生成
 web/                   サイト
 docs/                  実装の解説 (この README から辿る)
 tests/                 perft 網羅・ソルバ統合テスト・停止までの時間
 benches/               マイクロベンチ (criterion)
-problems/              ソルバのベンチマークと σ 較正の基準局面 (OBF)
-.github/workflows/     CI (書式・clippy・テスト・ビルド) とサイトのデプロイ
+problems/              ソルバのベンチマークとアプリの PGO プロファイルの基準局面 (OBF)
+.github/workflows/     CI (書式・clippy・テスト・ビルド)、サイトのデプロイ、アプリのリリース
 CLAUDE.md              作業の手順と決まりごと
 weights/ logs/ train_data/   学習済み重み・ログ・教師データ (git 管理外)
 ```
@@ -211,8 +211,8 @@ negamax との一致)、停止を立ててから探索が抜けるまでの時�
 
 CI は push と pull request で、エンジン (書式・clippy・テスト・feature 別
 ビルド)、ブラウザ版エンジン (clippy・テスト・wasm のビルド)、サイト (型検査・
-ビルド)、対局 GUI (型検査・lint・フロントのビルド・clippy・テスト・アプリの
-ビルド) を回す。
+ビルド)、対局 GUI (型検査・lint・フロントのビルド・clippy・テスト) を回す。
+アプリ本体はリリースのとき (`v*` タグ) だけビルドする。
 
 学習済みの重みは容量の都合で git に入れていないため、それを要するテストと
 棋力の測定は CI では走らせない。手元で行う。

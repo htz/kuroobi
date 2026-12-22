@@ -133,9 +133,10 @@ data, one epoch went from 2.88 → 2.07 hours.
 
 ## Move whatever touches every row out of the sparse update
 
-Lookahead (folding into "slow weights" every 6 steps with factor 0.5) lived inside the step
-kernel, so **on its period the whole table went back to the dense path**. Split the fold out
-into its own sweep.
+Lookahead (folding into "slow weights" every 6 steps with factor 0.5) touches every row of a
+table. Put it in the same kernel as the row updates, and **on its period the batch walks the whole
+table**. The fold is its own sweep (`la_fold`), and on the sparse tables it folds **only the rows
+updated since the last fold**; every other row has equal fast and slow weights.
 
 <FigBars
   caption="Time per batch"
@@ -143,8 +144,8 @@ into its own sweep.
   digits={1}
   rows={[
     ['Ordinary batch', 3.9],
-    ['Lookahead period (inside step)', 26.8],
-    ['Lookahead period (split out)', 9.1],
+    ['Lookahead period (in the row-update kernel)', 26.8],
+    ['Lookahead period (its own sweep)', 9.1],
   ]}
 />
 
@@ -208,7 +209,6 @@ segments at once**: 4 for the feature table (width 256), 8 for the phase table (
 | --- | --- |
 | Make the mask count a shader constant | 12.96 vs 12.91 ms, no difference |
 | Read rows as vec4 | 8.56 → **9.76 ms**. Three quarters of the threads sit idle |
-| Split gather into its own kernel and read as vec4 | 13.0 → **17.9 ms**. The round trip through an intermediate buffer outweighs the saved reads |
 | Build the list of touched rows by sorting | 0.77 → **1.09 s**. Estimated from the ratio of counts, but the work per item differed |
 | Turn off Lookahead | 40.3 → **46.4 s**, and val got worse (6.5951 → 6.7784) |
 
@@ -217,8 +217,8 @@ Only reading less, or training fewer symmetries, shrinks it.
 
 ## Kernel time is not a substitute for wall-clock time
 
-**Stopping a step kernel that took 52% of total kernel time outright (turning off Lookahead)
-did not move epoch wall-clock time.** Each pass is buried in submission and waiting.
+**Stopping a kernel that takes half of total kernel time outright may not move epoch
+wall-clock time.** Each pass is buried in submission and waiting.
 **Decide by epoch time.**
 
 When profiling, every 32nd batch splits into one pass per kernel to take timestamps (normally

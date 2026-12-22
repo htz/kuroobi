@@ -36,9 +36,7 @@ used in games with a clock.
 
 Measurements are on an Apple Silicon Mac (8 performance and 2 efficiency cores). Games with a
 clock pit the side that reads ahead against the same build with only reading ahead turned off,
-with equal transposition tables, in pairs of two games with colors swapped. **Every number
-was measured on KUROOBI before it took its current form** (the table above: before the way
-parallel search splits work and the solve changed).
+with equal transposition tables, in pairs of two games with colors swapped.
 
 ## Choosing the method
 
@@ -79,9 +77,6 @@ ahead.
 | (4) Mixed | +0.18 plies | — |
 | Control (neither reads ahead) | +0.20 plies | −0.17 plies |
 
-Measured before games with a clock were played by one search, on the midgame search of the
-time. (1) is in its form before [passing the deadline in](#pass-the-deadline-and-the-stop-into-the-search).
-
 **(1) is 8 times the noise; (2) and (4) cannot be told from it.**
 
 ### Why (2) does not work
@@ -112,8 +107,6 @@ move** (the only prediction (1) can actually use).
 | --- | ---: | ---: | ---: |
 | Same strength (14 games, 353 moves) | 82.7% | 70.2% | **58.1%** |
 | Much weaker (12 games, 302 moves) | 83.4% | 63.9% | **53.3%** |
-
-Measured before games with a clock were played by one search.
 
 - **The opponent's strength matters little** (4 points lower against a much weaker one)
 - **No prediction in the endgame.** The solve uses a table separate from the midgame's, so the
@@ -322,7 +315,7 @@ opponent's turn, so there is less of it.
 
 This reads one predicted move on the midgame search (KUROOBI no longer reads ahead at fixed
 depth). 1 thread, no book, two runs from the same random seed, with our own turns' search time
-summed per game. Measured before games with a clock were played by one search.
+summed per game.
 
 <FigBars
   caption="Total search time on our own turns at fixed depth (games with matching records, 1 thread)"
