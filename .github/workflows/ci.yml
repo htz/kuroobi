@@ -227,15 +227,6 @@ jobs:
         working-directory: crates/gui
         run: cargo test --release
 
-      - name: Build the app
-        working-directory: crates/gui
-        run: cargo build --release
-
       - name: clippy (the app handed out)
         working-directory: crates/gui
         run: cargo clippy --all-targets --no-default-features -- -D warnings
-
-      # The script fails when a developers' feature is left in the app.
-      - name: Build the app handed out
-        if: matrix.name == 'macOS'
-        run: crates/gui/tools/bundle-app.sh macos-arm64

@@ -11,7 +11,9 @@ text of the design systems and canvases.
 
 Any engine change must pass all three. CI runs them too, along with the
 `nnue-scalar` build, `crates/web` (clippy, tests, wasm builds), the site,
-the GUI frontend and the GUI app.
+the GUI frontend and the GUI app's clippy and tests. The app itself is
+built only by the release workflow (`release.yml`), whose
+`bundle-app.sh` also fails when a developers' feature is left in it.
 
 ```sh
 cargo fmt --all
