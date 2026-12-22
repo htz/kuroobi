@@ -67,7 +67,7 @@ built at the leaf.**
   caption="Updating on each move, evaluating at the leaf"
   legend={[['table look-up', 'approx'], ['output', 'ok']]}
   steps={[
-    { n: "Parent's indices", sub: '2 B × 80 (32 used)' },
+    { n: "Parent's indices", sub: '2 B × 32 × both views' },
     { n: "Child's indices", sub: 'no undo', label: 'copy' },
     { n: 'Square played, squares flipped', sub: 'index += diff × 3^digit', label: 'one multiply-add per square' },
     { n: 'Leaf', dec: true },
@@ -76,10 +76,10 @@ built at the leaf.**
   ]}
 />
 
-- **Indices are kept in colors, independent of the side to move** (black 0, white 1, empty 2). White's indices come from a table that swaps the 0 and 1 digits
+- **Indices are kept in two sets, as black and as white read the board** (reader's disc 0, opponent's 1, empty 2). Both are updated incrementally, and the side to move looks up rows with its own set directly
 - **A per-square table adds a column for every mask at once.** It holds the square's digit in each mask as a power of 3 (0 if absent), so one square is one vector multiply-add. Indices stay in registers and are written back at the end
 - The difference can be negative, but the result stays within `0 to 3ⁿ−1`, so wrapping addition is exact
-- **Children are made from a copy of the parent.** Copying 160 bytes takes fewer instructions than flipping discs back, with no dependency chain
+- **Children are made from a copy of the parent.** Copying 128 bytes takes fewer instructions than flipping discs back, with no dependency chain
 
 **Fixing the sum on every move** touches about 50 cache lines: both views, old and new rows, overlapping masks.
 
@@ -139,23 +139,23 @@ cycling through 1,500 positions). M1 Max, before the speed-ups below.
 | wasm SIMD | 8 lanes at a time ([Running in the browser (wasm)](/en/notes/wasm/#writing-simd)) | weights repacked two inputs at a time, `i32x4_dot_i16x8` |
 | Others | scalar | scalar |
 
-### Duplicating the table for white to move
+### One level of loads for white too
 
-**With white to move, swapping the index and then looking up the row makes two levels of
-dependent loads.** A second, pre-swapped table makes it one. i16 is half of f32, so **two copies
-take the space of one f32 copy**.
+**With only black's indices, white to move swaps the digits and then looks up the row: two levels
+of dependent loads.** Keeping white's indices too, updated incrementally, makes it one, with a
+single table.
 
 <FigLanes
   caption="Reaching the row with white to move"
   lanes={[
-    { head: 'One table', note: '2 levels', steps: [
+    { head: "Black's indices only", note: '2 levels', steps: [
       { n: 'Index' },
       { n: 'Digit-swap table', role: 'bad' },
       { n: 'Row' },
     ] },
-    { head: 'A table for white too', note: '1 level', strong: true, steps: [
-      { n: 'Index' },
-      { n: "Row of white's table", role: 'ok' },
+    { head: "White's indices too", note: '1 level', strong: true, steps: [
+      { n: "White's index" },
+      { n: 'Row', role: 'ok' },
     ] },
   ]}
 />
@@ -185,19 +185,6 @@ positions. The value depends only on the board and the weights, so a hit equals 
   yLabel="Seconds"
 />
 
-### Scoring siblings in pairs
-
-**Children of one parent share the side to move and the stage, and 17.9 of their 32 rows on
-average.** Two are evaluated together, reading the shared rows and the weights from L1 on once.
-The values are bit-identical to computing them separately.
-
-| Where | How |
-| --- | --- |
-| Ordering | All children are scored, so in pairs |
-| One ply above the leaves | The first child cuts 70% of the time, so it goes alone and the rest in pairs |
-
-It is NEON only, used by the fixed-depth and analysis searches. The game search scores one at a time.
-
 ## How far precision can be lowered
 
 | Accumulator | Validation MSE | Time (linear = 1) |
@@ -215,7 +202,6 @@ today.** **Rows in i8 were not adopted:** leaves got faster, but the MSE worsene
 | Check | Compares |
 | --- | --- |
 | Vector vs scalar | Bit-identical values at every position of a game |
-| Pairs vs one at a time | Bit-identical values for every pair of children |
 | Incremental vs rebuilt | The same indices through a whole game |
 | Integer vs f32 | With trained weights, relative difference under 0.1 (measured 0.088) |
 
@@ -227,14 +213,13 @@ falls far outside the tolerance.
 
 | Search | Eval used |
 | --- | --- |
-| Games | NNUE, rounded to an integer disc difference within ±64 |
-| Fixed depth, analysis | NNUE, a continuous disc difference |
+| Games, fixed depth, analysis | NNUE, rounded to an integer disc difference within ±64 |
 | Solve ordering | Endgame network at 30 or fewer empties, NNUE above |
 | Solve selective pruning | Shallow search with the endgame network at 20 or fewer, NNUE at 21 or more |
 
 - **After loading weights, build the integer tables and the eval cache before evaluating.** Without them it looks up empty tables and crashes
 - **A weights file starts with its format and dimensions**, and loading stops if they do not match
-- **ProbCut's σ and coefficient α go into the weights file.** Both describe "how far a shallow search with this eval is off". Without σ, ProbCut stops, and a comparison measures having ProbCut or not ([Selective search (ProbCut, MPC)](/en/notes/probcut/), [Making the midgame search stronger](/en/notes/midgame-search/))
+- **ProbCut's table goes into the weights file.** Per empties count and depth, it holds the mean and σ of a deep search's value minus a shallow one's: "how far a shallow search with this eval is off". Without the table, ProbCut stops, and a comparison measures having ProbCut or not ([Selective search (ProbCut, MPC)](/en/notes/probcut/), [Making the midgame search stronger](/en/notes/midgame-search/))
 
 ### The endgame network
 
@@ -264,7 +249,6 @@ measured before the midgame transposition table took its current form).
 | Prefetch the lower half of the rows too | 423.7 → 408.4 ns | 90.5 → 85.3 ns |
 | Prefetch in 128-byte steps, split L1's sum into 4 | 408.7 → 372.2 ns | 93.1 → 81.0 ns |
 | Eval cache | 368.5 → 351.3 ns | 84.2 → 74.7 ns |
-| Score siblings in pairs | 349.2 → 332.8 ns | 69.5 → 66.8 ns |
 
 <FigBars
   caption="Time per node on 1 thread, adding the changes from the top down (lower is better)"
@@ -275,7 +259,6 @@ measured before the midgame transposition table took its current form).
     ['+ row prefetch', 408.4],
     ['+ 128 B stride, split L1', 372.2],
     ['+ eval cache', 351.3],
-    ['+ siblings in pairs', 332.8],
   ]}
 />
 
@@ -286,14 +269,13 @@ measured before the midgame transposition table took its current form).
 ## Guidelines for building one
 
 - **Keep the pattern eval's indices and incremental updates.** Choose the shapes for the network
-- **Keep indices in colors, and make children from a copy of the parent**
+- **Keep indices from both views, and make children from a copy of the parent**
 - **Build the sums at the leaves**
 - **Add a product**
 - **Choose scales from the value ranges of the later layers**
 - **Check with "vector == scalar" and "incremental == rebuilt".** Only quantization error gets a tolerance
-- **Cache evals of the same board, and score siblings together**
-- **Spend the space quantization frees on per-view copies of the tables**
-- **Keep ProbCut's σ with the weights, and remeasure it when they change**
+- **Cache evals of the same board**
+- **Keep ProbCut's table (mean and σ) with the weights, and remeasure it when they change**
 
 ## Related
 
@@ -301,5 +283,5 @@ measured before the midgame transposition table took its current form).
 - [Training the evaluation function](/en/notes/training/) — data, optimization and validation
 - [Faster training on the GPU](/en/notes/gpu-training/) — updating sparse tables
 - [Running in the browser (wasm)](/en/notes/wasm/) — a narrower NNUE and wasm SIMD
-- [Selective search (ProbCut, MPC)](/en/notes/probcut/) — σ and α
+- [Selective search (ProbCut, MPC)](/en/notes/probcut/) — the table of mean and σ
 - [Exact endgame solving](/en/notes/endgame-solve/) — where the endgame network is used

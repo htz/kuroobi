@@ -23,14 +23,13 @@ table's biases).
 
 | Sparse table | Rows | Width |
 | --- | ---: | ---: |
-| Feature table (shared by all stages) | 297K | 256 |
-| Phase table (6 sets, 10 stages each) | 1.78M | 128 |
+| Feature table (shared by all stages) | 642K | 256 |
+| Phase table (6 sets, 10 stages each) | 3.85M | 128 |
 
 ## Decide how to measure first
 
-- **Switch between old and new in the same executable.** An environment variable forces the
-  old dense update; measure both ways on the same data and the same random seed. Comparing
-  separate builds mixes in the machine's thermal swings
+- **Switch between old and new in the same executable.** Measure both ways on the same data
+  and the same random seed. Comparing separate builds mixes in the machine's thermal swings
 - **The metric is epoch wall-clock time.** The per-kernel breakdown is for reference
   ([below](#kernel-time-is-not-a-substitute-for-wall-clock-time))
 - **The control is the val loss.** The difference between two runs of the same setup (0.006)
@@ -40,41 +39,43 @@ table's biases).
 
 <FigFlow
   caption="The order of work in one batch"
-  legend={[['CPU stage', 'ref'], ['Stage that took two thirds of GPU time', 'bad']]}
+  legend={[['CPU stage', 'ref'], ['Adam on the sparse tables', 'main']]}
   steps={[
     { n: 'Build features and the CSR of touched rows', sub: 'CPU', role: 'ref' },
     { n: 'Upload' },
-    { n: '`fwd_bwd`', sub: 'forward + backward per example' },
-    { n: '`row_grad`', sub: 'gather gradients per row' },
-    { n: '`row_finish`', sub: 'join rows split across workgroups' },
-    { n: '`bias_part` / `dense_grad` / `finalize`', sub: 'dense gradients and gradient norm' },
-    { n: '`step`', sub: 'Adam update', role: 'bad' },
-    { n: '`stamp`', sub: 'record the last update step on touched rows' },
+    { n: '`gather`', sub: "sum each example's 32 rows of both tables" },
+    { n: '`dense_t` / `dense_fb`', sub: 'forward + backward from L1 on, pack the table gradients' },
+    { n: '`row_step`', sub: "gather gradients per row, then Adam right away (the previous step's clip factor)", role: 'main' },
+    { n: '`row_finish`', sub: 'join rows split across segments, then Adam', role: 'main' },
+    { n: '`bias_part` / `dense_tiled` / `dense_grad` / `finalize`', sub: 'dense gradients and gradient norm' },
+    { n: '`stamp_rows`', sub: 'record the last update step on touched rows' },
+    { n: '`step_dense`', sub: 'Adam on the dense vector' },
     { n: '`la_fold`', sub: 'only on the Lookahead period' },
   ]}
 />
 
-The CSR is, per table row, the list of examples that used it. At first, **47% of a batch was
-waiting for the GPU, and two thirds of that was step**.
+The CSR is, per table row, the list of examples that used it. The gradient norm is not known
+until every row is gathered, so table rows are updated with the previous step's clip factor.
+With a dense update, which runs Adam over the whole table, **47% of a batch was waiting for
+the GPU, and two thirds of that was the Adam update**.
 
 ## Update sparse tables sparsely
 
-**Step walked all 1.78M rows of the phase table every batch.** Only 196K (11%) were touched;
-the other 89% were read and written back with zero gradient. That is 5.5 GB per batch.
-Bandwidth was there at 158 GB/s (the limit is 400 GB/s): **a problem of volume, not
-bandwidth**.
+**A dense update walks every row of the phase table every batch.** Only about 11% are
+touched; the other 89% or so are read and written back with zero gradient. Bandwidth was there
+at 158 GB/s (the limit is 400 GB/s): **a problem of volume, not bandwidth**.
 
 <FigLanes
   caption="The dense update walks every row, the sparse update only the touched rows"
   lanes={[
     { head: 'Dense update', steps: [
-      { n: 'All 1.78M rows', role: 'bad' },
+      { n: 'All rows', role: 'bad' },
       { n: 'Read' },
       { n: 'Update' },
       { n: 'Write' },
     ] },
     { head: 'Sparse update', steps: [
-      { n: '196K touched rows', role: 'ok' },
+      { n: 'The ~11% touched rows', role: 'ok' },
       { n: 'Read' },
       { n: 'Decay the missed steps at once' },
       { n: 'Update' },
@@ -84,32 +85,44 @@ bandwidth**.
 />
 
 **Adam's moments keep decaying, and weight decay keeps applying, while a row is absent.**
-Each row keeps the step number it last moved at; the next time it is touched, the steps in
-between are applied in order.
+Each row keeps the step number it last moved at; the next time it is touched, what it missed
+in between is paid at once.
 
-- **Once the moment collapses to 0, stop replaying and apply the remaining weight decay with
-  one power.** The cut-off is per cell (one element of a row)
-- **Write the last update step in a kernel separate from step.** Step splits a row across as
-  many threads as its width, and all of them read that value. Written in the same kernel, the
-  missed-step math depends on scheduling
-- The CPU reference implementation was sparse from the start. When porting, **find out why
-  it has that shape before writing**
+| Implementation | Paying for missed steps |
+| --- | --- |
+| GPU | One power each for the decay of m and v and for weight decay. The missed updates are one geometric-series sum, with v's denominator taken at the series' center of weight |
+| CPU reference | Replays one step at a time; once every m in the row is at most 1e-12, stops and applies the remaining weight decay with one power |
+
+- **Write the last update step in a kernel separate from `row_step`.** `row_step` splits a row
+  across width ÷ 4 threads (4 cells per thread), and all of them read that value. Written in
+  the same kernel, the missed-step math depends on scheduling
 
 ```wgsl
-loop {
-    if (k >= miss || abs(mm) <= 1e-12) { break; }
-    // one missed step: decay m and v, and update with that moment
+let fn_ = f32(P.t_now - lastv - 1u);
+let p1 = pow(P.b1, f32(lastv));
+let p2 = pow(P.b2, f32(lastv));
+c.b1r = pow(P.b1, fn_);
+c.b2r = pow(P.b2, fn_);
+c.wdr = pow(1.0 - P.wd * P.lr, fn_);
+let mid = min(0.5 * (fn_ + 1.0), P.b1 / (1.0 - P.b1));
+let b1m = pow(P.b1, mid);
+c.b2m = pow(P.b2, mid);
+c.inv_c2 = 1.0 / sqrt(1.0 - p2 * c.b2m);
+c.gain = (P.lr / (1.0 - p1 * b1m)) * (P.b1 * (1.0 - c.b1r) / (1.0 - P.b1));
+// per cell
+if (abs(mm) > 1e-12) {
+    ww = ww - cu.gain * mm / (sqrt(vv * cu.b2m) * cu.inv_c2 + P.eps);
 }
-if (k < miss && P.wd != 0.0) {
-    ww = ww * pow(1.0 - P.wd * P.lr, f32(miss - k));
-}
+mm = mm * cu.b1r;
+vv = vv * cu.b2r;
+ww = ww * cu.wdr;
 ```
 
 <FigBars
   caption="Time for one epoch (6 million examples × 8 symmetries, 1 shard)"
   rows={[
-    { label: 'Dense `step`', values: 41.3, text: '41.3 s (1.16M positions/s)' },
-    { label: 'Sparse `step`', values: 29.8, text: '29.8 s (1.61M positions/s)' },
+    { label: 'Dense update', values: 41.3, text: '41.3 s (1.16M positions/s)' },
+    { label: 'Sparse update', values: 29.8, text: '29.8 s (1.61M positions/s)' },
   ]}
   unit=" s"
   digits={1}
@@ -141,37 +154,43 @@ from the reference.
 
 ## Reorder the batch
 
-- One batch reads the feature table's 82K rows **2.1 million times** (25 per row on average).
-  Examples that read the same row land in cache if they sit close together
+- One batch reads the feature table **2.1 million times**. Examples that read the same row
+  land in cache if they sit close together
 - Sort examples by "stage of the position → index of the first 3 patterns" before sending.
   **0.45 ms saved**
 - Order within a batch does not change the gradient (it is summed). The sort fits in CPU idle
   time (the GPU runs 90% of the epoch)
 
-## Carry gradients at half width
+## Carry gradients in one byte
 
-Row_grad reads a gradient once per "example × feature" pair (2.1 million per batch). **Even if
+`row_step` reads a gradient once per "example × feature" pair (2.1 million per batch). **Even if
 every read hit cache, only 2.06 ms of 4.97 ms would go away**, so the volume read has to shrink.
 
-**Pack the feature table's gradients as two half floats per word.** The forward kernel holds
-the pair, `h` and `h + 128`, in the same thread: **one instruction, zero barriers**.
+For both tables, **each gradient is rounded stochastically to the top byte of a half float,
+four to a word.** It rounds up with the probability of the dropped low byte, so sums over
+examples stay unbiased. The forward + backward kernel holds each pair of columns (`h` and
+`h + 128` in the feature table, `j` and `j + 64` in the phase table) in the same thread:
+**zero barriers**.
 
 ```wgsl
-rec[rb + R_DRAW + h] = bitcast<f32>(pack2x16float(vec2<f32>(d0, d1)));
+fn q8_pack(a: vec2<f32>, b: vec2<f32>, r: u32) -> u32 {
+    let x = pack2x16float(a);
+    let y = pack2x16float(b);
+    let a0 = (((x & 0xffffu) + (r & 0xffu)) >> 8u) & 0xffu;
+    let a1 = (((x >> 16u) + ((r >> 8u) & 0xffu)) >> 8u) & 0xffu;
+    let b0 = (((y & 0xffffu) + ((r >> 16u) & 0xffu)) >> 8u) & 0xffu;
+    let b1 = (((y >> 16u) + (r >> 24u)) >> 8u) & 0xffu;
+    return a0 | (a1 << 8u) | (b0 << 16u) | (b1 << 24u);
+}
 ```
 
-| Table | The pair lives in | Result |
-| --- | --- | --- |
-| Feature table | The same thread | Gather **4.98 → 3.68 ms**, biases **0.40 → 0.33 ms** |
-| Phase table | Different threads | Barrier to pair them 2.49 ms > reads saved 1.1 ms. **Not used** |
+- **Sums are f32**: `row_step` unpacks the four and adds them in f32
 
-- **Sums stay in f32**, so half precision never reaches step
-- Val is within one epoch's noise (before 6.5990–6.6016, after 6.6012)
+## Several segments per workgroup
 
-## Process narrow tables two segments at a time
-
-The phase table is 128 wide. A 256-thread workgroup on one row **leaves half idle**, so
-process **2 segments (2 rows) at once**. **2.95 → 2.09 ms.**
+A thread takes one gradient word (4 cells), so a segment (one row) is width ÷ 4 threads. A
+256-thread workgroup on one row **leaves the rest idle**, so process **256 ÷ (width ÷ 4)
+segments at once**: 4 for the feature table (width 256), 8 for the phase table (width 128).
 
 | Choice | Alternative | Difference |
 | --- | --- | --- |
@@ -179,18 +198,9 @@ process **2 segments (2 rows) at once**. **2.95 → 2.09 ms.**
 | Width and segment count as compile-time constants | Read from a uniform | The uniform is 0.30 ms slower, even on paths that skip the branch |
 
 - `subgroupAdd` assumes a subgroup is narrower than a segment and never spans two
-- Networks of other widths (the endgame one and others) **load as many segments as the width
-  divides evenly into**. Only tables under 64 wide, where a subgroup can span segments, sum
-  with the tree
-
-## How the kernel breakdown changed
-
-| Kernel (ms) | Initial | After reordering | After packing and two segments |
-| --- | ---: | ---: | ---: |
-| Forward + backward | 12.99 | 12.87 | 12.87 |
-| Feature table gather | 5.25 | 4.97 | **3.68** |
-| Phase table gather | 3.05 | 2.99 | **2.09** |
-| Bias gather | 0.40 | 0.40 | **0.33** |
+- **Tables whose segment is under 64 threads (under 256 wide), where a subgroup can span
+  segments, sum with the tree.** Only the feature table uses `subgroupAdd`; the phase table
+  uses the tree
 
 ## What did not help
 
@@ -265,9 +275,10 @@ After the GPU got faster, the breakdown for passing 6 million examples × 1 symm
   ]}
 />
 
-**CPU preprocessing is 53%, and over 80% of that is CSR building.** Feature computation
-spreads over the requested number of threads, but CSR is one thread per table, building the 2
-tables in parallel. Before the GPU got faster, "speeding up the CPU side is pointless" was
+**The heavy part of CPU preprocessing is building the CSR.** Feature computation spreads over the
+requested number of threads, so the CSR is split too, 4 threads per table. Each thread bins a quarter of the examples by row
+range, and each range fills in example order, so every row's examples keep their order
+whatever the thread count. Before the GPU got faster, "speeding up the CPU side is pointless" was
 true. **Keep a skipped optimization with its reason, and you can pick it up when the premise
 moves.**
 
@@ -277,7 +288,7 @@ moves.**
 where I last edited".** Run them one at a time behind a lock. There are 6 GPU tests:
 
 - One batch reaches the same values as the CPU reference implementation
-- **A row absent for one batch catches up to the same values as the reference** (sparse
+- **A row absent for one batch catches up to the reference within a tolerance** (sparse
   updates break on rows that sat out)
 - They match across a Lookahead fold
 - Handing mid-Lookahead state between CPU and GPU still reaches the same values as training
@@ -290,7 +301,7 @@ where I last edited".** Run them one at a time behind a lock. There are 6 GPU te
 
 - **Update sparse tables sparsely.** Pay missed steps when a row is next touched. A dense
   update loses on volume even with bandwidth to spare
-- **Write each row's last update step after step, in a separate kernel**
+- **Write each row's last update step after the row's update, in a separate kernel**
 - **Do not put work that periodically touches everything inside the per-batch kernel**
 - **Make old and new switchable in the same executable before measuring.** Decide by epoch
   wall-clock time

@@ -1,6 +1,6 @@
 ---
 title: Search and move ordering
-summary: Ordering moves in alpha-beta search so that good moves are read first. Following KUROOBI's implementation, this note covers what the two midgame searches and the exact endgame solve key on, and what was measured to reach the current form.
+summary: Ordering moves in alpha-beta search so that good moves are read first. Following KUROOBI's implementation, this note covers what the midgame search and the exact endgame solve key on, and what was measured to reach the current form.
 date: 2026-12-02
 tags: [search]
 ---
@@ -50,12 +50,10 @@ so on) in the endgame.
 
 ## Midgame ordering
 
-| Search | Used for | Ordering key |
-| --- | --- | --- |
-| Game search | Games with a clock | Mainly the opponent's mobility. Child evals only at deep nodes |
-| Fixed-depth search | Fixed-depth levels, analysis, book building, the shallow reads of the selective solve | Mainly the eval. Mobility added |
+The midgame has one search, the game search: besides games with a clock, it runs fixed-depth
+levels, analysis, book building and the shallow reads of the selective solve.
 
-**Both start with the transposition-table move.** If it cuts, the rest are not scored (except
+**It starts with the transposition-table move.** If it cuts, the rest are not scored (except
 at nodes that first hand siblings to other threads).
 
 ### Game search — the opponent's mobility first
@@ -89,57 +87,18 @@ depth 2; NNUE from depth 10. Some changes helped with moves and values unchanged
 - **ETC** — At null-window nodes of depth 6 or more, every child's transposition-table entry is looked up before reading. Time -2.0%
 - **1 remaining depth** — The children are leaves, so they are evaluated directly without calling the search function. Time -2.5%
 
-### Fixed-depth search — the eval first
-
-| Node | Key (larger first) |
-| --- | --- |
-| Null window | 0.25 × mobility term − child eval |
-| Full window (PV) | (35 × mobility term + 17 × potential mobility term) / 269 − child eval |
-
-- The mobility term is `38 − (2 × opponent's replies + opponent's corner replies)`; the potential mobility term is `38 − (empty squares next to the mover's discs)`
-- The child eval is added from depth 3. The previous best move kept in the transposition table is read second
-- Null-window nodes with 1 remaining depth build no keys: they scan by square type (corners first, X and C last) and return once alpha is beaten
-
-**Remeasure the mobility weight for the evaluation function.** The 17 : 7 that suited an eval
-returning integer disc differences lets mobility overpower the eval under NNUE.
-
-<FigBars
-  caption="Null-window mobility weight (48 positions at 36–48 empties, depth 26)"
-  unit=" s"
-  digits={1}
-  rows={[
-    { label: '17 / 7', values: 161.3, text: '161.3 s, 379M nodes' },
-    { label: '0.25', values: 104.2, text: '104.2 s, 248M nodes' },
-  ]}
-/>
-
-Between 0.12 and 0.6 there is hardly any difference.
-
 ### Making a node cheaper without changing the tree
 
-In the fixed-depth search the two together gave +27% nodes per second (40 positions, depth 14;
-the moves agree at depths 10/12/14/16).
-
-<FigBars
-  caption="Gain in nodes per second (fixed-depth search)"
-  unit="%"
-  digits={1}
-  rows={[
-    ['Copy indices, no undo', 19],
-    ["Parent pulls in child's TT line", 6.9],
-  ]}
-/>
-
-- **Copy the pattern indices instead of undoing.** Undoing per disc makes about 40 updates in a dependency chain. At 160 bytes, copying the whole array is faster; the solve does the same
+- **Copy the pattern indices instead of undoing.** Undoing per disc makes about 40 updates in a dependency chain. At 128 bytes, copying the whole array is faster; the game search and the solve both do this
 - **The parent pulls in the child's line.** A table of hundreds of MB almost always goes to main memory, and the child's entry leaves no room for a prefetch
 
 <FigFlow
-  caption="Pulling in the child's table line while ordering"
+  caption="The solve (13+ empties) pulls in every child's table line before ordering"
   legend={[['round trip to memory', 'approx'], ['hit', 'ok']]}
   steps={[
-    { n: 'Parent makes the child board', sub: 'for ordering' },
-    { n: 'Make the hash', to: { n: 'Prefetch', sub: 'L2 beats L1', role: 'approx' } },
-    { n: 'Order the remaining moves', sub: 'the round trip ends meanwhile' },
+    { n: 'Parent generates the moves' },
+    { n: "Make every child's hash", to: { n: 'Prefetch', sub: 'into L1', role: 'approx' } },
+    { n: 'Order the moves', sub: 'the round trip ends meanwhile' },
     { n: 'Child looks up the table', role: 'ok' },
   ]}
 />
@@ -149,27 +108,28 @@ The game search pulls **only the next move's line** into L2 while reading a move
 ## Endgame ordering
 
 **The solve orders with an evaluation function** (the endgame network at 30 empties and below,
-NNUE above). The transposition-table move is read on its own first.
+NNUE above). The transposition-table move is read on its own first. Ordering by empties (native build; the browser build's steps are in [the table below](#raising-the-lookahead-depth-one-ply-at-a-time)):
 
 | Empties | Ordering |
 | --- | --- |
-| 29 or more | Eval + 2-ply lookahead |
-| 20–28 | Eval + 1-ply lookahead |
+| 27 or more | Eval + 3-ply lookahead |
+| 21–26 | Eval + 2-ply lookahead |
+| 20 | Eval + 1-ply lookahead |
 | 16–19 | Eval (no lookahead) |
-| 14–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest in that order |
-| 13 or fewer | [Static ordering](#static-ordering-counts-one-side-only) |
+| 13–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest in that order |
+| 12 or fewer | [Static ordering](#static-ordering-counts-one-side-only) |
 
-The key in the bands that use the eval (smaller first):
+The key in the bands that use the eval (native build; smaller first):
 
 ```
 eval × 8
-+ opponent's replies × (24 / 16 / 15 with 0 / 1 / 2 plies of lookahead)
++ opponent's replies × (24 / 16 / 10 / 15 with 0 / 1 / 2 / 3 plies of lookahead)
 + potential mobility × 8
-− own corners and own discs edge-adjacent to them × 8
+− own corners and own discs edge-adjacent to them × 12
 ```
 
 - Replies to corners count twice. Potential mobility is the empty squares next to your own discs
-- **The deeper the lookahead, the smaller the mobility weight.** A deeper value already holds what the reply count tells
+- **The mobility weight is measured per lookahead depth.** Up to 2 plies it shrinks with depth: a deeper value already holds what the reply count tells
 
 **Nodes that read every child do not pay for the eval.** A null-window node uses static ordering
 when either holds:
@@ -218,13 +178,10 @@ ordering used a linear eval).
 
 **Where each lookahead depth starts depends on the eval used for ordering.**
 
-| Eval used for ordering | 1 ply | 2 plies | 3 plies |
-| --- | --- | --- | --- |
-| Endgame network (native) | from 20 empties | from 29 empties | not used |
-| NNUE and the small ordering NNUE (browser) | from 17 empties | from 20 empties | from 29 empties |
-
-The 14 empties where the eval starts is a measured boundary too. Starting at 13 cut nodes but
-cost time: +0.1% on FFO33-51, +5.2% on FFO40-59.
+| Eval used for ordering | Eval | 1 ply | 2 plies | 3 plies |
+| --- | --- | --- | --- | --- |
+| Endgame network (native) | from 13 empties | from 20 empties | from 21 empties | from 27 empties |
+| NNUE and the small ordering NNUE (browser) | from 14 empties | from 17 empties | from 20 empties | from 29 empties |
 
 ### Making the lookahead itself faster
 
@@ -240,11 +197,11 @@ cost time: +0.1% on FFO33-51, +5.2% on FFO40-59.
 
 - The lookahead's return values barely change, so only the cost drops
 - Pruning with alpha **negates it into an upper bound** with a 12-disc margin (an exact bound tells moves apart less well)
-- The leaf mobility weight is 0.3 discs per move with the endgame network, 1 disc with the browser NNUE
+- The leaf mobility weight is 0.5 discs per move with the endgame network, 1 disc with the browser NNUE
 
 ### Static ordering counts one side only
 
-At 13 empties and below, moves are ordered by counting the board, without the eval.
+At 12 empties and below (13 and below in the browser build), moves are ordered by counting the board, without the eval.
 
 <FigBars
   caption="Share taken by the band at 7–11 empties"
@@ -327,8 +284,6 @@ potential mobility from 9595M to 9029M nodes.
 | Lookahead one ply at a time (FFO56) | **Time -25%** (more nodes) |
 | Corner-first order in the lookahead | **Time -9 to -11%** |
 | Opponent's mobility and eval as keys in the game search | **6.1 → 5.0 s** |
-| Copy pattern indices instead of undoing | **Nodes per second +19%** |
-| Parent pulls in the child's table line | **Nodes per second +6.9%** |
 | ETC in the game search | Time -2.0% |
 
 The endgame numbers were measured when ordering used a linear eval.
@@ -347,6 +302,6 @@ The endgame numbers were measured when ordering used a linear eval.
 - [Transposition table](/en/notes/transposition-table/) — the table move, ETC, prefetching
 - [Selective search (ProbCut, MPC)](/en/notes/probcut/) — ordering and path-dependent values
 - [Exact endgame solving](/en/notes/endgame-solve/) — paths per number of empties
-- [Making the midgame search stronger](/en/notes/midgame-search/) — the two midgame searches
+- [Making the midgame search stronger](/en/notes/midgame-search/) — the midgame search
 - [NNUE](/en/notes/nnue/) — the evaluation function used for ordering
 - [Running in the browser (wasm)](/en/notes/wasm/) — the browser build's ordering network

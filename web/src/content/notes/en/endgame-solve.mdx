@@ -49,7 +49,8 @@ transposition table differ from today's (today's values are in the table under
 | 5 (6 too when the window is wide) | Any | Plain alpha-beta | A small per-thread table |
 | 1–4 | Any | A dedicated function per number of empties (no recursion) | A small per-thread table just before 4 empties |
 
-- **14 or more empties** — ordering by eval, and ETC through the shared table (looking children up in the table to see whether the node can be cut without searching).
+- **13 or more empties** — ordering by eval
+- **14 or more empties** — ETC through the shared table (looking children up in the table to see whether the node can be cut without searching).
   At 13 empties, ETC runs only in a null window, against the per-thread table
 - **12 empties and below** — the board is passed as just two 64-bit integers (the side to move's discs, the opponent's discs)
 - **Splitting the shallow tables per thread** — trades hit rate for latency. In the shared table
@@ -109,7 +110,7 @@ the β side did not pay for itself.**
 | --- | --- |
 | 3–4 | The dedicated functions play in quadrant-parity order |
 | 5–6 (plain alpha-beta) | Quadrant masks split the legal moves into five groups, walked in the order below (no sorting) |
-| Null window at 6–12, ordering at 7–13 | One of the terms of [static ordering](#static-ordering) |
+| Null window at 6–12, ordering at 7–12 | One of the terms of [static ordering](#static-ordering) |
 
 <FigFlow
   caption="The order moves are walked at 5–6 empties"
@@ -133,19 +134,20 @@ How heavy the ordering is also depends on the number of empties (native values; 
 
 | Empties | Ordering |
 | --- | --- |
-| 29 or more | Eval + **2-ply lookahead** |
-| 20–28 | Eval + **1-ply lookahead** |
+| 27 or more | Eval + **3-ply lookahead** |
+| 21–26 | Eval + **2-ply lookahead** |
+| 20 | Eval + **1-ply lookahead** |
 | 16–19 | Eval (no lookahead) |
-| 14–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest follow in that order (evaluating all makes FFO 53–58 1% slower) |
-| 13 or fewer | Static ordering |
+| 13–15 | Evaluate only the top 3 moves chosen by the non-eval terms; the rest follow in that order (evaluating all makes FFO 53–58 1% slower) |
+| 12 or fewer | Static ordering |
 
 The score when the eval is used (**lowest first**; eval and lookahead values are the child position seen from the opponent, and a reply to a corner counts as two):
 
 ```text
 eval × 8
-  + opponent's replies × (24, 16, 15)   … with 0, 1, 2 plies of lookahead
+  + opponent's replies × (24, 16, 10, 15)   … with 0, 1, 2, 3 plies of lookahead
   + potential mobility × 8
-  − own corners and own discs edge-adjacent to them × 8
+  − own corners and own discs edge-adjacent to them × 12
 ```
 
 **At null-window nodes likely to search every child, the eval is not used.** That is when the
@@ -164,13 +166,12 @@ At 30 empties and below, a **small dedicated network** does the eval (31 and abo
     { n: 'Add them up', sub: '`i16`' },
     { n: 'Clip to 0–1 and square' },
     { n: 'Dot product with 128 weights', sub: 'per number of empties' },
-    { n: 'Add the mover\'s mobility term', sub: 'weight per number of empties' },
     { n: 'Mover\'s final disc difference', sub: 'in 1/256 discs', role: 'ok' },
   ]}
 />
 
 - **No stacked layers** — it is called once per child, so its cost decides how deep the lookahead can go
-- **Incremental indices** — 32 from black's side and 32 from white's are carried through the tree above 13 empties; it reads the half for the side to move
+- **Incremental indices** — 32 from black's side and 32 from white's are carried through the tree at 13 empties and up; it reads the half for the side to move
 - **Integers only** — tests guard that NEON, AVX2 and scalar give the same value
 - **Training** — with the NNUE trainer, keeping only the per-stage tables and the output layer ([Training the evaluation function](/en/notes/training/))
 
@@ -184,7 +185,7 @@ FFO 40–59 on **today's KUROOBI**, which uses it for ordering and the run-up's 
 ### Potential mobility
 
 - **Potential mobility** — the number of empties next to the mover's discs (where the opponent may play later). Moves with more go later
-- **The weight on replies gets lighter the deeper the lookahead** — a deeper value already holds what the reply count says
+- **Up to 2 plies of lookahead, the weight on replies gets lighter the deeper it goes** — a deeper value already holds what the reply count says
 
 <FigBars
   caption="Node reduction from the two together (1 thread, every value unchanged; self-play is 180 positions not used for tuning)"
@@ -199,7 +200,7 @@ FFO 40–59 on **today's KUROOBI**, which uses it for ordering and the run-up's 
 
 ### Lookahead one ply at a time
 
-The lookahead has alpha-beta (upper bound at the node's alpha + 12 discs; +0.3 discs per reply for the side to move at the leaves), and
+The lookahead has alpha-beta (a move 12 or more discs worse than the node's alpha is cut short there; at the leaves, +0.5 discs per move for the side to move, a corner counting as two), and
 **its depth rises one ply at a time.** Odd depths can order worse from side-to-move bias, but even depths alone make each step too heavy.
 
 | How lookahead rises | FFO 56 (29 empties) | FFO 40–49 |
@@ -207,11 +208,11 @@ The lookahead has alpha-beta (upper bound at the node's alpha + 12 discs; +0.3 d
 | Even only (2 plies at 18 empties, 4 at 21) | 46.6 s / 503M nodes | 28.8 s / 547M nodes |
 | **One ply at a time** (1 ply at 18, 2 at 21, 3 at 24) | **34.8 s** / 622M nodes | **28.4 s** / 596M nodes |
 
-Nodes go up, but deeper problems get faster. Where the steps fall depends on the eval's cost; today it is 1 ply from 20 empties and 2 from 29.
+Nodes go up, but deeper problems get faster. Where the steps fall depends on the eval's cost; today it is 1 ply from 20 empties, 2 from 21 and 3 from 27.
 
 ### Static ordering
 
-At 13 empties and below, the eval is not called; moves are scored from the board alone. **A lower term only matters when the terms above it tie.**
+At 12 empties and below, the eval is not called; moves are scored from the board alone. **A lower term only matters when the terms above it tie.**
 
 | Rank | Term | Weight |
 | --- | --- | ---: |
@@ -273,7 +274,7 @@ target = α + max(0, t × empties / 16 × σ − mean)
   ([Selective search (ProbCut, MPC)](/en/notes/probcut/#use-in-the-exact-solves-run-up))
 - **The margin widens with the empties** — a wrong cut higher up reaches the root more often
 - **A static value screens first** — nodes far from the target skip the 2-ply search
-- **The eval is the endgame network at 20 empties and below, NNUE at 21 and above**
+- **The eval is the endgame network at 30 empties and below, NNUE at 31 and above**
 
 | | Run-up | Solve whose answer is the value |
 | --- | --- | --- |
@@ -352,7 +353,7 @@ The previous move's tree holds most of the next one. Clearing means reading it a
   ]}
 />
 
-All 875 moves gave the same exact values. The table is cleared only when the game changes, after a solve is cut off, just before the generation number wraps, and when measuring speed.
+All 875 moves gave the same exact values. The table is cleared only when the game changes, just before the generation number wraps, and when measuring speed.
 
 ### Reopening the window one below the known value
 

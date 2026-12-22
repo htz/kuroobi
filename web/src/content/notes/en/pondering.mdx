@@ -205,8 +205,8 @@ move would go unnoticed.
 
 | Kind of game | When to read ahead | Threads |
 | --- | --- | --- |
-| Two boards at once (one engine) | **Every board is on the opponent's turn** | Shared among the waiting boards (4 each for 2 boards on 8 threads). As soon as one board is our turn, stop them all before handing over the search. The search on our turn runs one board at a time on all threads |
-| A separate engine per game | That game is on the opponent's turn | That game's threads |
+| Two boards at once (a table per board; weights and threads shared) | **Every board is on the opponent's turn** | Shared among the waiting boards (4 each for 2 boards on 8 threads). As soon as one board is our turn, stop them all before handing over the search. The search on our turn runs one board at a time on all threads |
+| A separate engine per game (threads too) | That game is on the opponent's turn | That game's threads |
 
 ### Keep a stop from reaching another job
 

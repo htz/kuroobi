@@ -124,7 +124,7 @@ unpredictable.**
 loads. Together with removing the transposition table's bounds checks, FFO 40–59 went from
 600.4 → 581.2 s (−3.2%, node count 14,876,284,684 matches).
 
-### Writing it in SIMD (NEON, AVX2)
+### Writing it in SIMD (NEON, AVX2, AVX-512)
 
 **Compute the 8 rays together.** The first square that is not the opponent's can be isolated
 **as a single bit by a carry**.
@@ -141,14 +141,16 @@ No `anchored` check is needed.
 | Instruction set | Form |
 | --- | --- |
 | NEON | 2 rays per register, 8 rays in four 128-bit registers. Storing one set inverted makes joining the 2 sets one instruction (BCAX with `sha3`, otherwise BSL) |
-| AVX2 | The board and the bit-reversed board in 4 lanes, two 256-bit registers. No 64-bit saturating subtraction, so a compare with 0 stands in |
+| AVX2 | The 4 increasing rays and the 4 decreasing rays in two 256-bit registers, the board not reversed. Increasing: no 64-bit saturating subtraction, so a compare with 0 stands in. Decreasing: the squares the opponent does not hold are spread rightward to clear everything below the first, and a magnitude compare tells whether it is ours |
+| AVX-512 | The AVX2 form, with the first square of each decreasing ray found directly by `lzcnt` |
 | Others (wasm included) | Scalar version |
 
 - **Lay out the board in registers once per node** and reuse it for every legal move (also in
   the dedicated search for 2–4 empties). Against rebuilding it every few squares, FFO 40–59
   (1 thread) went from 300.2 → 298.1 s (−0.7%, node count 9,644,595,991 matches)
 - **The last square is scored by the count alone.** A look-up per line through that square
-  gives the counts for both us and the opponent playing there at once
+  gives the counts for both us and the opponent playing there at once. On CPUs with AVX-512, a file is
+  gathered by one `pext`
 
 ## Move generation
 
@@ -225,7 +227,7 @@ fn some_mobility<const DIR: u32>(player: u64, masked_opp: u64) -> u64 {
 FFO 40–49 from 51.14 → 48.54 s (−5.1%), FFO 50 from 67.05 → 62.22 s (−7.2%). Node count
 540,664,423 matches. **The dependency chain matters more than the operation count.**
 
-### Writing it in SIMD (NEON, AVX2)
+### Writing it in SIMD (NEON, AVX2, AVX-512)
 
 Scoring one move in ordering cost **KUROOBI 22.5 ns, Edax 7.5 ns** (267.3M nodes in 6.0 s,
 180.4M nodes in 1.35 s). Both count mobility, so move generation itself goes SIMD.
@@ -254,7 +256,10 @@ Scoring one move in ordering cost **KUROOBI 22.5 ns, Edax 7.5 ns** (267.3M nodes
 
 - **AVX2** puts the 4 directions 1, 8, 7, 9 in one register and advances the increasing and
   decreasing sides separately, 2 squares at a time (`_mm256_sllv_epi64` /
-  `_mm256_srlv_epi64`). The version is chosen at compile time (`-C target-cpu=x86-64-v3`)
+  `_mm256_srlv_epi64`)
+- **AVX-512** puts all 8 directions in one 512-bit register and advances both sides together by
+  rotation (`_mm512_rolv_epi64`)
+- The version is chosen at compile time (`-C target-cpu=x86-64-v3` for AVX2, `x86-64-v4` for AVX-512)
 - This move generation, SIMD flipping and the last-square look-up together took a 22-empties
   problem set from 6.81 → 6.06 s (same tree)
 

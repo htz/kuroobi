@@ -54,7 +54,8 @@ Its weight stays near 1.5 discs per move from the opening through the midgame.
 ## Weights by move number
 
 The same feature works differently as the game goes on; disc difference above even changes sign. So the
-weights are kept **per move number** (stages). KUROOBI has 61 stages, one per move from 0 to 60.
+weights are kept **per move number** (stages). KUROOBI has 60 stages, one per move from 0 to 59 (a full board, move 60, uses
+move 59's weights).
 
 <FigBars
   caption="Error of each evaluation function on held-out positions (RMSE of the eval against the true disc difference, in discs, lower is better). Disc difference only and mobility difference only have weights per move number. The four features: disc difference, mobility difference, corner difference, and the difference in empties next to the opponent's discs"

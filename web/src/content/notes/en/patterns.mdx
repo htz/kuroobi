@@ -48,8 +48,8 @@ Every KUROOBI evaluation function reads the board through **the same 32 patterns
 
 Each square of a shape is **a base-3 digit**, and the digits in a row make the index (3ⁿ for n squares).
 
-- **Indices are kept in colors, not sides to move** (black 0, white 1, empty 2). Reading for White goes
-  through a table that swaps the digits 0 and 1
+- **Indices are kept as each side sees the board** (own 0, opponent 1, empty 2). The indices seen from Black
+  and from White are both kept up to date, and the side to move reads its own directly
 - **They are updated incrementally, move by move.** Each square played or flipped adds "difference × 3^digit",
   and a child starts as a copy of its parent ([NNUE](/en/notes/nnue/#incremental-indices-sums-at-the-leaves))
 - **Every evaluation function keeps the patterns and their squares in the same order.** However its tables
@@ -93,12 +93,10 @@ The shapes are the same everywhere; **the table layout and width are chosen to f
 | The browser's main network | One per orientation (32 tables) | 64, phase table 16 | 52.1 MB |
 | The browser's ordering network | Shared by symmetric orientations (8 tables) | 16, phase table 8 | 3.9 MB |
 
-- **The GUI's NNUE and the browser's main network differ only in row width.** The layout is the same, so
-  incremental updates and the search carry over unchanged ([Running in the browser (wasm)](/en/notes/wasm/#evaluation-models))
+- **The GUI's NNUE and the browser's main network differ only in row width and the number of
+  phase-table buckets.** The layout is the same, so incremental updates and the search carry over unchanged ([Running in the browser (wasm)](/en/notes/wasm/#evaluation-models))
 - **The browser's two networks look up the same indices in different tables.** The ordering network's
   tables start from the main network's first columns, averaged over the orientations that share a table
-- **The GUI's endgame network keeps the indices seen from Black and from White side by side.** It needs no
-  swap for White
 
 ## Guidelines for building one
 

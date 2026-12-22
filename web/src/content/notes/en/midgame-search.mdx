@@ -1,13 +1,12 @@
 ---
 title: Making the midgame search stronger
-summary: Three additions that pay off once a midgame search has iterative deepening, alpha-beta, a transposition table and ProbCut. ProbCut inside the reduced searches, ProbCut margins set per line and per position, and stopping early on settled moves while extending the ones still in doubt.
+summary: Three additions that pay off once a midgame search has iterative deepening, alpha-beta, a transposition table and ProbCut. ProbCut inside the reduced searches, ProbCut margins looked up in a measured table and widened when there is time, and stopping early on settled moves while extending the ones still in doubt.
 date: 2026-12-02
 tags: [search]
 ---
 
 import { FigFlow } from '../../../components/notes/FigFlow';
 import { FigBars, FigRange } from '../../../components/notes/FigBars';
-import { FigColumns } from '../../../components/notes/FigAxis';
 
 The endgame is settled by exact solving. Strength beyond that depends on **how deep, and how
 wisely, the search reads the midgame it cannot solve**. On top of **iterative deepening +
@@ -15,8 +14,8 @@ alpha-beta + transposition table + ProbCut**, add three things that pay off next
 
 | # | Addition | What improves | Measured effect |
 | --- | --- | --- | --- |
-| 1 | Let ProbCut work inside the reduced searches too | Depth reached in the same time | Depth 25.3 → 30.1 in 10 s |
-| 2 | Vary the ProbCut margin per line and per position | Where the pruning goes | Depth 32.8, **+1.64 discs/game** in games |
+| 1 | Let ProbCut work inside the reduced searches too | Depth reached in the same time | Depth 25.3 → 30.4 in 10 s |
+| 2 | Look the margin up in a measured table, widen it when there is time | Values hold up with nesting | Drift from the search without pruning 0.78 → 0.66 discs (depth 17, 25 empties) |
 | 3 | Stop early on settled moves, extend the ones in doubt | What the time is spent on | All 185 moves stopped early were the same move as the search without stopping |
 
 The skeleton of the search stays as it is. Only "where to settle for a shallow read" and
@@ -26,12 +25,7 @@ The skeleton of the search stays as it is. Only "where to settle for a shallow r
 
 - Apple Silicon Mac, NNUE eval, 8 threads unless stated otherwise. Go by the ratios
 - Numbers are before/after at the point each addition went in
-- KUROOBI has two midgame searches
-
-| Search | What was measured |
-| --- | --- |
-| Midgame search for fixed levels and analysis | Additions 1 and 2 (depth reached in 10 s on 44–46 empties; games with 1 minute on the clock, in pairs with colors swapped) |
-| Search for games with a clock | Games for addition 3 |
+- Depth reached in 10 s is measured on positions with 44–46 empties
 
 ## The overall shape
 
@@ -39,7 +33,7 @@ The skeleton of the search stays as it is. Only "where to settle for a shallow r
   caption="The flow of thinking about one move, and where the three additions apply"
   legend={[['Part an addition works on', 'main']]}
   steps={[
-    { n: 'Iterative deepening', sub: 'depth 1, 2, 3, …', role: 'main', to: { n: 'Longer on the moves that need it', label: 'Addition 3', dashed: true } },
+    { n: 'Iterative deepening', sub: 'two plies at a time', role: 'main', to: { n: 'Longer on the moves that need it', label: 'Addition 3', dashed: true } },
     { n: 'alpha-beta + transposition table' },
     { n: 'ProbCut', sub: 'settles hopeless branches shallow', role: 'main', to: { n: 'Deeper', label: 'Additions 1, 2', dashed: true } },
     { n: 'Eval at the leaves' },
@@ -67,13 +61,13 @@ return search(position, depth d, ...)     // no clear verdict, so run the main s
 
 - `sigma`: standard deviation of the gap between values at depths `d'` and `d`. Measured
   beforehand
-- `t`: caution. Larger prunes less (KUROOBI uses 1.1)
-- The reduced depth is about half, **keeping parity** (the eval's bias changes with the
-  parity of the side to move)
+- `t`: caution. Larger prunes less (KUROOBI starts at 1.5 and widens it; addition 2)
+- The reduced depth comes from a table per depth, **keeping parity** (the eval's bias changes
+  with the parity of the side to move)
 
-```
-d' = 2 * (d / 4) + (d & 1)     // integer division. d=22 → 10, d=10 → 4, d=4 → 2
-```
+| Depth d | 2–8 | 9–17 | 18–22 | 23–34 | 35 and above |
+| --- | --- | --- | --- | --- | --- |
+| Reduced depth d' | 0, 1, 2, 1, 2, 3, 4 | 3–5 | 6, 7, 8, 9, 10 | 9 and 10 in turn | no pruning |
 
 ## Addition 1 — let ProbCut work inside the reduced searches too
 
@@ -96,13 +90,14 @@ nodes in there read everything again. **Most of the savings go into the decision
 
 ### Nesting it
 
-Turn ProbCut on inside the reduced searches too, with a cap on nesting (3 levels in KUROOBI).
+Turn ProbCut on inside the reduced searches too. There is no cap on nesting: reduced depths
+go to 10 at most, so the nesting runs out quickly.
 
 ```
-fn search(position, depth, alpha, beta, nest):
-    if depth >= MIN_DEPTH and nest < MAX_NEST:
-        d' = reduced(depth)
-        v' = search(position, d', ..., nest + 1)    // ← ProbCut works in here too
+fn search(position, depth, alpha, beta):
+    if 2 <= depth <= 34 and not on the PV:
+        d' = reduced_depth_table[depth]
+        v' = search(position, d', ...)    // ← ProbCut works in here too
         ...
 ```
 
@@ -114,21 +109,16 @@ fn search(position, depth, alpha, beta, nest):
 5 plies deeper in the same 10 s, and the same move as the standard form in 98.3% of 120
 positions.
 
-### Turn it off in reduced searches that reach the end of the game
+### As is, values break near the end of the game
 
-**As is, values break near the endgame.** The deep search reaches close to the end, where the
-final disc difference is an exact value, and prunes there on an estimate. Add one condition.
-
-```
-// If the main search reaches past 6 plies before the end, turn ProbCut off inside its reduced search
-nested_ok = empties >= depth d + GAP      // GAP = 6
-```
+The deep search reaches close to the end, where the final disc difference is an exact value,
+and prunes there on an estimate. σ was measured with reduced searches that did not prune, so
+it does not hold the drift the pruning inside them adds either.
 
 | Setting | Error vs. exact solve at 30 empties | Depth reached in 10 s |
 | --- | --- | --- |
 | Standard | 1.03 discs | 25.3 |
 | Always nested | **6.41 discs** | 30.4 |
-| Off only when it reaches the end | **0.97 discs** | 30.1 |
 
 <FigBars
   caption="Error vs. exact solve at 30 empties (discs, lower is better)"
@@ -137,12 +127,10 @@ nested_ok = empties >= depth d + GAP      // GAP = 6
   rows={[
     ['Standard', 1.03],
     ['Always nested', 6.41],
-    ['Off near the end', 0.97],
   ]}
 />
 
-Almost no depth lost, a smaller error than the standard form, and **+1.55 discs/game** against
-it in games (376 games, t = 2.70).
+KUROOBI keeps the nesting and makes up for it in the margin (addition 2).
 
 ### How to check it
 
@@ -155,117 +143,62 @@ it in games (376 games, t = 2.70).
 
 Skip the first, and the 6.41-disc breakage looks like a success: fewer nodes, more depth.
 
-## Addition 2 — vary the ProbCut margin per line and per position
+## Addition 2 — look the margin up in a measured table, widen it when there is time
 
-**At the same empties and depth, how often a shallow search is right varies by position.** With
-one σ formula, positions where it is right are under-pruned and those where it is wrong are
-over-pruned. Multiply the margin by two factors.
+### Look it up in a table
+
+Do not fit σ to a formula: look it up in **a table measured per cell of empties and depth**.
+The reduced depth follows from the depth, so it needs no axis. Each cell holds, besides σ, **the
+mean gap μ** between the deep and the shallow value, and the window is shifted by it.
 
 ```
-margin = t × σ(empties, depth, reduced depth) × α(position) × f(line)
+(μ, σ) = table(empties, depth)             // nearest measured cell
+margin = round(σ × 1.17 × t)               // at least 1 disc
+v' = search(position, d', alpha − margin − μ, beta + margin − μ)
+if v' >= beta  + margin − μ: return beta
+if v' <= alpha − margin − μ: return alpha
 ```
 
-### The position factor α — looked up by mobility
-
-**When the side to move has few moves, a shallow search is often wrong** (one move swings the
-game). α is looked up in a table of 4 × 4 × 6 × 3 cells.
-
-| Axis | Buckets |
+| Cell value | How it is measured |
 | --- | --- |
-| Own mobility | 4 steps: 0–5 / 6–8 / 9–11 / 12 or more |
-| Opponent's mobility | The same 4 steps |
-| Empties | 6 points: 22 / 28 / 34 / 40 / 46 / 52 |
-| Depth | 3 points: 10 / 14 / 18 |
-
-<FigFlow
-  caption="Building the α table"
-  steps={[
-    { n: 'Collect positions from game records', sub: '2,000 each at 22, 28, 34, 40, 46, 52 empties' },
-    { n: 'Search at depths 10, 14, 18 and reduced depths 4, 6, 8' },
-    { n: 'RMS of the gap per empties–depth pair' },
-    { n: 'Per mobility bucket, root mean square of gap ÷ RMS', role: 'main' },
-    { n: 'In search, interpolate linearly over empties and depth' },
-  ]}
-/>
-
-Sparse buckets are pulled toward 1 with 12 pseudo-samples of ratio 1.
-
-```
-α = sqrt( (Σ (gap / RMS)^2 + 12) / (samples + 12) )
-```
-
-The current weights carry α of **0.72–2.18**: positions pruned with the same σ differ 3× in
-their real error. Examples of the RMS (discs). **The fewer the empties, the more often shallow
-values miss.**
-
-| Depth ← reduced depth | 22 empties | 28 | 34 | 40 | 46 | 52 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 10 ← 4 | 2.67 | 2.25 | 2.23 | 1.84 | 1.89 | 1.31 |
-| 14 ← 6 | 2.43 | 2.04 | 2.09 | 1.72 | 1.67 | 1.22 |
-| 18 ← 8 | 2.45 | 1.96 | 1.75 | 1.82 | 1.69 | 1.10 |
+| μ and σ | Mean and standard deviation of deep value − reduced-depth value. Positions at nearby empties (±4) are mixed in, weighted less the further off |
+| Search | No ProbCut, transposition table cleared per position ([Selective search (ProbCut, MPC)](/en/notes/probcut/)) |
 
 - **Clear the transposition table for every search.** A warm table lets the shallow search
   return deep values, and the gap comes out too small
-- **Measure with the search you will use.** With addition 1 in, measure with nested ProbCut on
+- Widen the window by the margin on both sides and read once; when the value lands inside it,
+  its best move goes to move ordering
 
-### The line factor f — prune harder the further off the main line
+### Widen it for the nesting
 
-The more often **a move other than the first was chosen on the way from the root**, the
-narrower the margin and the harder the pruning. One more argument to the search function, +1
-for the second child on. The idea is chess's Late Move Reductions, done here with **the
-margin** instead of the depth.
+The table is measured with a search that does not prune, so it does not hold the drift addition
+1's nesting adds. **Multiply σ by 1.17 before using it.**
 
-```
-f = 1.05 / (1 + 0.05 × times off)
-```
+| σ multiplier | Drift from the search without pruning (depth 17, 25 empties) |
+| --- | --- |
+| 1.0 | 0.78 discs |
+| **1.17** (KUROOBI) | **0.66 discs** |
+| 1.33 | 0.40 discs (1.6× the time) |
 
-<FigColumns
-  caption="The line factor f, by times off the main line"
-  x={[0, 1, 3, 5, 10]}
-  values={[1.05, 1.0, 0.91, 0.84, 0.7]}
-  digits={2}
-  xLabel="Times off"
-  yLabel="f"
-/>
+### At depths that reach the end, widen the margin pass by pass
 
-### Results
+Once the game search reaches the depth to the end of the board, it **re-reads the same depth
+with wider margins**, then solves exactly. A search to a given depth (levels, analysis) stays
+at 1.5σ.
 
-| Search | Nodes at depth 22 | Depth reached in 10 s | Games vs. the standard form |
-| --- | --- | --- | --- |
-| Standard | ×1.00 | 25.3 | — |
-| Addition 1 | ×0.231 | 30.1 | +1.55 discs/game (376 games) |
-| Additions 1 + 2 | **×0.159** | **32.8** | **+1.64 discs/game** (400 games, t = 2.72) |
-
-<FigBars
-  caption="Depth reached in 10 s (44–46 empties, 8 threads)"
-  digits={1}
-  rows={[
-    ['Standard', 25.3],
-    ['Nested', 30.4],
-    ['Off near the end', 30.1],
-    ['+ line and position margins', 32.8],
+<FigFlow
+  caption="Once the full depth is reached, re-read the same depth with wider margins, then solve"
+  steps={[
+    { n: 'Iterative deepening', sub: 'two plies at a time, margin 1.5σ' },
+    { n: 'Full-depth search', sub: 'margin 1.5σ', role: 'main' },
+    { n: 'Full-depth search', sub: 'margin 2σ → 2.5σ → 3σ → 4σ', role: 'main' },
+    { n: 'Exact solve', role: 'ok' },
   ]}
 />
 
-7.5 plies deeper in the same 10 s; at depth 22 it picks the same move as the standard form
-93.3% of the time.
-
-### In games with a clock, widen the margin pass by pass
-
-The search for games with a clock uses the same σ, but sets the margin differently.
-
-| | Midgame search for fixed levels and analysis | Search for games with a clock |
-| --- | --- | --- |
-| Margin | t × σ × α × f (t = 1.1) | σ × 1.5 |
-| Depths that reach the end of the game | Off inside the reduced searches (addition 1) | Re-read the same depth in passes widening 1.5σ → 2σ → 2.5σ → 3σ → 4σ, then solve exactly |
-| Nesting cap | 3 levels | None |
-| Reduced search | Only when the static eval is far from the window, check that side with a null window | Widen the window by the margin on both sides and read once |
-| Reduced depth | `2 * (d / 4) + (d & 1)` | A table per depth (no pruning at depth 35 and above) |
-| Depth pruning starts at | 4 | 2 |
-
-- The widening passes start once the depth reaches the end of the board. **The more time,
-  the less is pruned, until the last pass is an exact solve**, so the switch to solving need
-  not be decided by the number of empties
+- **The more time, the less is pruned, until the last pass is an exact solve**, so the switch
+  to solving need not be decided by the number of empties
+- Past 60 discs on the board, the rest is read exactly without pruning
 - **When going parallel, do not split work inside the reduced searches.** Every node at depth
   20–34 runs a reduced search of depth 8–10, so splitting there opens a flood of small splits
 
@@ -280,9 +213,9 @@ The search for games with a clock uses the same σ, but sets the margin differen
   ]}
 />
 
-### σ and α belong to the eval
+### σ belongs to the eval
 
-**σ and α both say how far shallow values stray "with this eval".** Change the eval and measure
+**σ and μ both say how far shallow values stray "with this eval".** Change the eval and measure
 them again.
 
 | Where they are kept | What happens |
@@ -333,39 +266,19 @@ The table is warm and most moves fail to reach at once, so the check is cheap.
 | Read the second move's value from the transposition table | alpha-beta does not keep an exact value for the second move. Usable bounds are rarely left in the table |
 | Check only the move ordered second | The real rival is sometimes third or lower. Miss it and a bad move gets settled early |
 
-### Parameters, and why
+### Parameters
 
-The midgame search given only a deadline has the same decision, reading each move but the
-best with a null window one at a time. **The game search decides early with a large gap; the
-midgame search decides deep with a small one.**
+| Parameter | Value |
+| --- | --- |
+| Deepening per iteration | 2 plies |
+| Smallest depth to decide at | 20 |
+| Gap counted as settled | 5 discs |
+| Best move stable | Same for the last 2 iterations |
+| When deciding starts | By depth alone |
+| Extension | Yes (below) |
 
-| Parameter | Game search | Midgame search with a deadline |
-| --- | --- | --- |
-| Deepening per iteration | 2 plies | 1 ply |
-| Smallest depth to decide at | 20 | 28 |
-| Gap counted as settled | 5 discs | 2 discs |
-| Best move stable | Same for the last 2 iterations | Same as 1 or 2 iterations before |
-| When deciding starts | By depth alone | 10% of the budget |
-| Extension | Yes (below) | No |
-
-- **The smallest depth of 28 for a 2-disc gap is measured.** Stopping at depth 19 and 25 lost
-  2 discs; at 28–39, 0
-- **Start deciding at 10% of the budget.** In parallel search an iteration's time jumps, and
-  starting late misses the chance. Over 20 positions at 30 s, 9 stopped when starting at 10%,
-  3 at 30% (same moves chosen)
-
-### The best move swaps with parity
-
-**Some positions have A best at even depths and B at odd depths, both stable** (one position
-swapped every iteration from depth 24 to 29). That is parity's bias, not doubt. When deepening
-one ply at a time, count "same as two iterations ago" as unchanged too.
-
-```
-settled = (best == prev_best) or (best == prev_prev_best)
-```
-
-The game search, deepening two plies at a time, does not need this
-([Aligning the parity of search depth](/en/notes/even-depth/)).
+A search to a given depth (levels, analysis) run with a deadline makes no such decision; past
+half the deadline it starts no new iteration.
 
 ### The extending side
 
@@ -419,20 +332,22 @@ this happens, and in a game it survives into the next move.
 | Do not write values equal to the sentinel | No node puts a value equal to the sentinel in the transposition table |
 | Do not write a root with narrowed moves | The value of a root that read only "all but the best" is not that position's value |
 
-- **Express the abort as a type and it cannot be forgotten.** KUROOBI's game search returns
+- **Express the abort as a type and it cannot be forgotten.** KUROOBI's search returns
   `Option`, with `None` for an abort; a child's `None` makes the parent return `None` at once
 - Once in, check that **a search without a deadline gives exactly the same node count**
   (depth 22, 1 thread: 4,188,862 both before and after)
 
 ## Guidelines for building one
 
-- **Let ProbCut work inside the reduced searches too.** But turn it off at depths that reach
-  the end (forget and values drift 6 discs)
-- **Do not settle for one margin formula.** The real error differs 3× with mobility. Prune
-  lines off the main line harder
-- **Carry σ and α with the eval.** Measure them again when the weights change
+- **Let ProbCut work inside the reduced searches too.** σ is measured without pruning, so
+  widen the margin by that much
+- **At depths that reach the end, re-read with wider margins and finish with an exact
+  solve.** Pruning there as is drifts 6 discs
+- **Measure the margin per cell of empties and depth and look it up.** Shift the window by the
+  mean gap μ too
+- **Carry σ with the eval.** Measure it again when the weights change
 - **Do not split time evenly.** Stop settled moves and give the time saved to moves in doubt
-- **Call a move "settled" only after checking every move.** Do not count parity swaps as doubt
+- **Call a move "settled" only after checking every move**
 - **After adding a way to stop the search mid-way, recheck what is left in the
   transposition table**
 - **Node count is not the result.** Check the error vs. exact solves and the disc difference

@@ -52,7 +52,7 @@ than thinking on the spot.** What they hold differs.
       head: 'One search at a time between games',
       note: 'automatic after each game',
       steps: [
-        { n: '③ Take in a game', sub: 'eval moves and alternatives, write back to the root' },
+        { n: '③ Take in a game', sub: 'write the moves played back to the root, keep alternatives' },
         { n: 'Keep in a separate file', sub: 'the learned part', role: 'main' },
       ],
     },
@@ -213,10 +213,16 @@ out with no list of banned moves and no threshold.**
   { label: 'Instead', moves: 'c4e3f5c5c3g6e2d3', notes: { 8: { value: '+3.1', role: 'ok', text: 'what the book plays instead' } } },
 ]} />
 
-It runs automatically after every game. Each position passed gets evals for **the move played**
-and **the alternative** (the best of the other legal moves, at depth 18), and the final disc
-difference (or the last position's search value if the game did not finish) is written back to
-the root by negamax.
+It runs automatically after every game. The final disc difference (or the last position's
+search value if the game did not finish) is written back to the root by negamax as the value of
+**the move played** at each position passed; the move played is not searched. **The
+alternative** (the best of the other legal moves) depends on where the position already is.
+
+| Position passed | Alternative |
+| --- | --- |
+| In the learned part | The entry stays as it is (no search) |
+| In the main book | The main book's entry is copied |
+| In neither | The other legal moves are searched at depth 18, and the best is kept |
 
 - **Each position's value is "the best of its candidates"**, so the loss rises only through the
   stretch where the alternative was still bad. It stops at the **losing move**, where a good

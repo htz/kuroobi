@@ -1,28 +1,25 @@
 ---
 title: Parallel search
-summary: How to share an alpha-beta search across threads. When to use YBWC, which shares out siblings, and Lazy SMP, which runs copies of the search, where to split, how to pass aborts down, and how to check correctness, from KUROOBI's measurements.
+summary: How to share an alpha-beta search across threads. Where YBWC, which shares out siblings, should split, how to pass aborts down, and how to check correctness, from KUROOBI's measurements.
 date: 2026-12-02
 tags: [search]
 ---
 
 import { FigFlow } from '../../../components/notes/FigFlow';
-import { FigBars, FigRange } from '../../../components/notes/FigBars';
-import { FigColumns } from '../../../components/notes/FigAxis';
+import { FigBars } from '../../../components/notes/FigBars';
 
 Alpha-beta is **sequentially dependent** (the left branch's result sets the right branch's window).
-Parallelizing means filling the cores without breaking that dependency. In all three of KUROOBI's
-searches, YBWC does the main work.
+Parallelizing means filling the cores without breaking that dependency. Both of KUROOBI's searches
+split with YBWC.
 
-| | Endgame (exact solve) | Game search (with a clock) | Fixed-depth and analysis search |
-| --- | --- | --- | --- |
-| Method | **YBWC** | **YBWC** | **YBWC + Lazy SMP in shallow iterations only** |
-| Nodes that split | 16+ empties (13+ when a thread is free) | 9+ remaining depth (5+ when a thread is free) | 5+ remaining depth (6+ with 2 threads), 1 less when a thread is free |
-| Everyone reading the same tree | **Rejected** (idle time turns into duplicate work) | **Rejected** (more nodes) | **Used up to depth 10 only** (no work to split) |
-| Result (1 → 8 threads) | FFO 40–59: 182.3 → 25.9 s | — | **5.0–5.2×** at depth 30 |
-| Matches the sequential search | Value **does** (an exact solve has to) | **Not necessarily** | **Not necessarily** |
-| How correctness is checked | Against the sequential exact value | Against the exact value, with a network that does no pruning | By self-consistency |
-
-**What decides it is whether the tree has enough work to split**, not which method is better.
+| | Endgame (exact solve) | Game, fixed-depth and analysis search |
+| --- | --- | --- |
+| Method | **YBWC** | **YBWC** |
+| Nodes that split | 16+ empties (13+ when a thread is free) | 9+ remaining depth (7+ while a thread sleeps, 5+ while a thread looks for work) |
+| Everyone reading the same tree | **Rejected** (idle time turns into duplicate work) | **Rejected** (more nodes) |
+| Result (1 → 8 threads) | FFO 40–59: 182.3 → 25.9 s | — |
+| Matches the sequential search | Value **does** (an exact solve has to) | **Not necessarily** |
+| How correctness is checked | Against the sequential exact value | Against the exact value, with a network that does no pruning; a fixed depth with ProbCut off, against a plain negamax |
 
 ## Measurement conditions
 
@@ -156,9 +153,8 @@ descendants took 8 threads from **3.69× → 4.25×** the speed of 1 thread (FFO
 - Splits are nested, so **follow the parent links so an outer cutoff stops inner searches too**
 - **The child the parent is reading itself** also stops when a helper cuts. Watching only the outer
   abort reads an already cut subtree to the end
-- **Leave room for one split per nesting level per thread.** With 32 slots, 32 threads had 60% of
-  their splits refused and read them alone (FFO 40–59 with 256 slots: 32 threads 7.01 → 6.05 s, 16
-  threads −4.8%)
+- **Make each split when it happens instead of from slots set aside.** When the slots run out, a split
+  is refused and read alone
 
 ### Where it stands
 
@@ -193,9 +189,7 @@ This method runs copies of the search on idle workers. In the endgame it was slo
 />
 
 Nodes 597M → 726M, nodes per second 122M → 138M, and the run-up 1.43 → 1.73 s. **Idle time only
-turned into duplicate work competing with YBWC.** Lazy SMP helps in **searches so shallow there are no
-split points**, and it is used in the shallow iterations of the fixed-depth search
-([below](#shallow-iterations-lazy-smp)).
+turned into duplicate work competing with YBWC.**
 
 ### What remains: the run-up
 
@@ -254,8 +248,8 @@ So **unread siblings are left open at the node**, and free threads and the paren
 
 **What remains is "idle time", not "per-core efficiency".** Cache-line alignment, spinning before
 sleeping and tuning the condition variable were all within noise. Break down the CPU time before choosing
-a measure. Once idle time dropped, mutex waits showed at about 14%; making the list of open nodes a
-`RwLock` gave 73.0 → 68.4 ns/node.
+a measure. A thread looking through the list of open nodes looks again later if the list is taken,
+instead of waiting: waiting would hold up the list's owners.
 
 ### The parent takes over a preempted helper's work
 
@@ -272,13 +266,14 @@ threads near the core count stops helping.
   ]}
 />
 
-8 threads at depth 21: 1.842 → 1.747 s (4 and 6 threads the same). The next two searches share this machinery.
+8 threads at depth 21: 1.842 → 1.747 s (4 and 6 threads the same). Only the midgame search takes work over; keeping siblings open is shared with the endgame.
 
-### The game search
+### The game, fixed-depth and analysis search
 
-The search that plays the midgame in games with a clock. It uses YBWC only.
+The search that plays the midgame in games with a clock. Fixed depths, analysis and book building use
+the same search, with the same split conditions.
 
-- At **9 or more remaining depth** (5 or more when a thread is free), read the first move alone, then open the siblings (all of them from the start at null-window nodes expected to fail low)
+- Always at **9 or more remaining depth**, at 7 or more while a thread sleeps, and at 5 or more while an awake thread looks for work, read the first move alone, then open the siblings (all of them from the start at null-window nodes expected to fail low)
 - Siblings are read with a null window; at a PV node the parent re-reads the ones that exceeded the window with a wide window once all are in
 - A helper starts from a copy of the parent's history heuristic
 - When the parent takes over a sibling, it reads it alone: helpers that joined the copy's splits only repeated work (depth 22: 4 threads 1.108 → 1.062 s, 8 threads 0.771 → 0.696 s)
@@ -314,58 +309,6 @@ search of depth 8–10, and splitting there opens a flood of small splits: 5–1
 | **YBWC, shallow searches on 1 thread** | **67 / 65 s** |
 
 At fixed depths up to 24 there was no difference; the loss **only showed when reading to the end**.
-
-### The fixed-depth and analysis search
-
-The search for fixed levels, analysis and book building. **Lazy SMP up to depth 10, YBWC from 11.**
-The lower limit for splitting is 5 remaining depth (6 with 2 threads, where going lower only adds nodes
-without filling idle time).
-
-#### Shallow iterations: Lazy SMP
-
-There is no work in the tree to split, so **idle workers run copies of the search.** Helpers are
-**woken and folded each iteration**: their job is to fill the table for the iteration the main thread is
-about to run, so a helper still on an old iteration is wasted. Helpers are spread along two axes.
-
-| Axis | Value (index from 0) | Why |
-| --- | --- | --- |
-| Depth | `main depth + 2 × ctz(index+1)` | Concentrates near the current iteration, a few scouting ahead. Spreading 0–2 evenly biases work to depths the main thread does not reach |
-| Selectivity | `ProbCut margin × 1.18^min(index / 2, 2)` (index / 2 rounded down) | Two helpers at the same depth and selectivity only rebuild the same entries |
-
-<FigColumns
-  caption="How many plies deeper than the main thread each helper reads"
-  x={[0, 1, 2, 3, 4, 5, 6, 7]}
-  values={[0, 2, 0, 4, 0, 2, 0, 6]}
-  xLabel="Helper index"
-  yLabel="Plies"
-/>
-
-#### Deep iterations: YBWC, and getting ahead on the next depth
-
-From depth 11 all threads split siblings, but at the end of an iteration the work runs out. Filling it
-with siblings read ahead means reading behind a move that cut (40% of all nodes). **The work certainly
-needed is the next depth**, so with 3 or more threads one thread starts one ply deeper from the root and
-opens those nodes too. It stops when the current depth finishes.
-
-<FigRange
-  caption="Before and after getting ahead on the next depth (depth 26, 48 positions, range over alternating runs)"
-  legend={[['Before', 'quiet'], ['After', 'main']]}
-  min={20}
-  max={50}
-  ticks={[20, 30, 40, 50]}
-  unit=" s"
-  rows={[
-    { label: '3 threads, before', from: 45.4, to: 47.8, quiet: true, text: '45.4–47.8 s' },
-    { label: '3 threads, after', from: 38.2, to: 42.1, text: '38.2–42.1 s' },
-    { label: '4 threads, before', from: 36.8, to: 38.0, quiet: true, text: '36.8–38.0 s' },
-    { label: '4 threads, after', from: 34.1, to: 35.6, text: '34.1–35.6 s' },
-    { label: '8 threads, before', from: 29.4, to: 32.2, quiet: true, text: '29.4–32.2 s' },
-    { label: '8 threads, after', from: 23.9, to: 26.4, text: '23.9–26.4 s' },
-  ]}
-/>
-
-At 8 threads the cores running went 6.2 → 7.0 with the same node count. With 2 threads the only worker
-is taken up by this, 62.7 → 64.6 s, so it is not used.
 
 ### Parallelize even with a deadline
 
@@ -410,21 +353,21 @@ Aborts are the same.
 | --- | --- |
 | Endgame parallel search | Play the returned move and check the disc difference matches the sequential exact value |
 | Game search | With a network whose weights are all 0 (ProbCut does nothing), continue a search stopped midway at 1 and 4 threads and check the value read to the end matches the exact value |
-| Fixed-depth parallel search | Check **self-consistency** (agreement is not expected) |
+| Fixed depth | With ProbCut off, check the value, and the value after playing the returned move, match a plain negamax |
 | The path real games take | Check the same on the layer games go through (with a deadline) |
 | Deadline | Check a fallback move is returned when aborted |
 
 - **In the midgame, parallel and sequential need not agree.** How ProbCut cuts depends on the table's
-  contents and the reading order, and Lazy SMP helpers put other depths in the shared table. A checker
-  that demands agreement reports normal nondeterminism as a defect
+  contents and the reading order. A checker that demands agreement reports normal nondeterminism as a
+  defect
 - **You need a way to break things on purpose.** An abort happens once in thousands of moves in real
   play, so force aborts at a set frequency. The wrong form disagrees on 4–5% of 320 positions, the right form on 0
 
 ## Guidelines for building one
 
-**First, see whether the tree has work to split.** If it does, YBWC; if it is so shallow it does not, Lazy SMP. Even within one engine the answer flips from stage to stage.
+**Fill idle time by splitting, not with copies of the search (Lazy SMP).** Copies compete with YBWC and slow it down.
 
-Filling by splitting (YBWC):
+Splitting (YBWC):
 
 - **Do not split before the window is settled**
 - **Split at every depth, not just the root**
@@ -435,12 +378,7 @@ Filling by splitting (YBWC):
 - **Do not split inside shallow searches (ProbCut)**
 - **A waiting parent helps only under itself, and takes over a preempted helper's work**
 
-Filling with copies (Lazy SMP in shallow iterations):
-
-- **Wake and fold helpers each iteration**
-- **Spread depth and selectivity**
-
-For both:
+Correctness and measuring:
 
 - **Matching values do not prove correctness.** Check by actually playing the returned move
 - **Break what remains down into "idle time" and "per-core efficiency" before choosing a measure**

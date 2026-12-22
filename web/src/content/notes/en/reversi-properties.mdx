@@ -37,7 +37,7 @@ Evals of symmetric boards differ by **0.5–2.5 discs** in the NNUE, but not sha
   digits={2}
 />
 
-The symmetry is used on the training-data side (all 8 orientations, or one orientation per epoch).
+The symmetry is used on the training-data side (each epoch, every position is turned to one of the 8 orientations, drawn at random).
 
 ## Counting the game end
 
@@ -97,7 +97,7 @@ the node is cut without searching.
 
 ### Order without an eval lexicographically
 
-At 13 empties or fewer, moves are ordered without the eval. **The opponent's mobility nearly decides; the
+At 12 empties or fewer, moves are ordered without the eval. **The opponent's mobility nearly decides; the
 rest only breaks ties.**
 
 | Item | Weight |
@@ -123,22 +123,22 @@ Mix all the items as they are, and **a difference in corner stability outweighs 
 
 ### Add with weights where an eval is available
 
-At 14 empties or more, it is added to the same key as the eval (ascending). At 14–15 empties the eval is computed only for the top 3 moves chosen by the non-eval terms.
+At 13 empties or more, it is added to the same key as the eval (ascending). At 13–15 empties the eval is computed only for the top 3 moves chosen by the non-eval terms.
 
 ```text
 eval × 8
-+ opponent's mobility × (24, 16, 15)   … when the eval looks ahead 0, 1, 2 plies
++ opponent's mobility × (24, 16, 10, 15)   … when the eval looks ahead 0, 1, 2, 3 plies
 + potential mobility × 8
-− own corners and own discs edge-adjacent to them × 8
+− own corners and own discs edge-adjacent to them × 12
 ```
 
-- **The deeper the lookahead, the lighter mobility weighs.** A deep value already includes the opponent's move count
-- At the lookahead's leaves too, each move the side to move has is added to the eval as 0.3 discs
+- **Up to 2 plies of lookahead, the deeper it goes, the lighter mobility weighs.** A deep value already includes the opponent's move count
+- At the lookahead's leaves too, each move the side to move has is added to the eval as 0.5 discs (a corner counting as two)
 
 ### Potential mobility
 
 The number of **empty squares touching your own discs**; fewer is better (**count the empty squares**, not
-the discs). Used only at 14 empties or more; adding it at 13 or fewer or at the leaves does not pay. With the
+the discs). Used only at 13 empties or more; adding it at 12 or fewer or at the leaves does not pay. With the
 per-lookahead weights, node counts fell 9.0% on FFO 33–51 and 5.9% on 40–59 (1 thread, measured with weight 7).
 
 ## The parity of empties
@@ -147,8 +147,8 @@ Split the empties into 4 quadrants and **search moves in quadrants left with an 
 
 | Empties | How parity is used |
 | --- | --- |
-| 14 or more | Not used |
-| 6–13 | An item in the eval-free ordering (weaker than corner stability, stronger than square value) |
+| 13 or more | Not used |
+| 6–12 | An item in the eval-free ordering (weaker than corner stability, stronger than square value) |
 | 5 (6 too when the window is wide) | Move order in plain alpha-beta |
 | 3–4 | Move order on the dedicated path |
 
@@ -162,9 +162,9 @@ At 5–6 empties there is no ordering: the quadrant masks split the moves into 5
 
 | Tried | Result |
 | --- | --- |
-| Adding it to the eval key at 14 empties or more | Nodes −0.6% to +2.0% (does not pay) |
-| Weight of the 6–13 item at 2¹⁴ or more | More nodes |
-| The 6–13 item + leaf mobility weight 0.5 → 1.0 | Nodes −3.8% on FFO 33–51, −1.2% on FFO 40–59 (1 thread) |
+| Adding it to the eval key | Nodes −0.6% to +2.0% (does not pay) |
+| Weight of the eval-free ordering's item at 2¹⁴ or more | More nodes |
+| The eval-free ordering's item + leaf mobility weight 0.5 → 1.0 | Nodes −3.8% on FFO 33–51, −1.2% on FFO 40–59 (1 thread) |
 | Just splitting 5–6 empties into odd and even | FFO 40–45: 773M → 717M nodes |
 | The 5-group order above (against splitting only by quadrant parity and corners) | FFO 40–49: nodes −6.4%, time −3.0% (1 thread, including the same rule at 4 empties) |
 
