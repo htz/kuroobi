@@ -198,12 +198,17 @@ or the pattern set changes; versions start again at 1.
 random moves, then the engine plays itself to the end; every searched
 position becomes one `.rec` record (see [learning.md](learning.md))
 carrying its search value and the game's final disc difference. Random
-moves are neither searched nor recorded. Each job also appends one line
+moves are neither searched nor recorded unless `--record-random-from`
+asks for them; those records are marked random, so training takes their
+search value and not the game's result. Each job also appends one line
 per game (moves, final disc difference for Black, random plies) to
 `games_NN.txt`; a game from `--starts` puts its start board in front.
 
 ```sh
 gendata --out-dir selfplay --jobs 8 --games 10000
+
+# Random moves that stay near good play, and their positions recorded too
+gendata --out-dir selfplay --random-range 8-58 --uniform-plies 8 --record-random-from 11
 
 # One game from each position the opening records reach at ply 7
 gendata --out-dir out-val --starts-ply 7 --starts openings.rec
@@ -216,6 +221,10 @@ gendata --out-dir out-val --starts-ply 7 --starts openings.rec
 | `--threads <n>` | 1 | Search threads per job |
 | `--games <n>` / `--positions <n>` | unlimited | Stop after this many games or records |
 | `--random-plies <list>` | `12,14,16` | Random opening moves, taken in turn game by game |
+| `--random-range <lo>-<hi>` | — | Instead of `--random-plies`: each game's random moves number the smaller of two draws from the range |
+| `--uniform-plies <n>` | every random move | Random moves after the first n are drawn from the best moves of a shallow search instead of from every legal move |
+| `--random-depth <n>` / `--random-top <n>` / `--random-margin <discs>` | 6 / 3 / 3 | That shallow search's depth, how many of its best moves may be drawn, and how far below the best one they may score |
+| `--record-random-from <ply>` | — | Search and record the positions random moves are played from, from this ply on |
 | `--depth <n>` | 16 | Midgame search depth |
 | `--no-mpc` | off | Midgame search without ProbCut |
 | `--solve-empties <n>` | 20 | Solve exactly from this many empties |

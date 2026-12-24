@@ -2,11 +2,18 @@
 //! 24 bytes, `.rec`) plus one transcript line per game. Random opening moves are
 //! not searched and not recorded; the transcript keeps them. Just above the solve,
 //! a selective endgame solve replaces the midgame search (`SELECTIVE_T`).
+//! With `--random-range`, a game's random moves number the smaller of two draws from the range.
+//! With `--uniform-plies N`, random moves after the first N are drawn from the best `--random-top`
+//! moves within `--random-margin` discs of the best at `--random-depth`.
+//! With `--record-random-from PLY`, the positions random moves are played from are searched and
+//! recorded too, from that ply on, marked random: their teacher is the search value.
 //! With `--starts`, each game starts from one position of the given records instead:
 //! no random moves, every start played once, in an order shuffled by the seed.
 //!
 //! Usage: gendata [--out-dir DIR] [--jobs N] [--threads 1] [--games N] [--positions N]
-//!                [--random-plies 12,14,16] [--depth 16] [--no-mpc] [--solve-empties 20]
+//!                [--random-plies 12,14,16 | --random-range 8-58] [--uniform-plies N]
+//!                [--random-depth 6] [--random-top 3] [--random-margin 3] [--record-random-from PLY]
+//!                [--depth 16] [--no-mpc] [--solve-empties 20]
 //!                [--selective 21:1.1,22:0.8,23:0.6,24:0.4|none]
 //!                [--hash-mid 22] [--hash-end 22] [--endgame PATH] [--eval PATH]
 //!                [--shard-size N] [--seed N] [--starts FILE.rec]... [--starts-ply N]
@@ -28,6 +35,12 @@ struct Args {
     positions: u64,
     games: u64,
     random_plies: Vec<u32>,
+    random_range: Option<(u32, u32)>,
+    uniform_plies: Option<u32>,
+    random_depth: u32,
+    random_top: usize,
+    random_margin: f32,
+    record_random_from: Option<u32>,
     depth: u32,
     mpc: bool,
     solve_empties: u8,
@@ -52,6 +65,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         games: 0,
         // Below 12 the openings repeat: 4 plies reach 236 positions, 12 reach 994k.
         random_plies: vec![12, 14, 16],
+        random_range: None,
+        uniform_plies: None,
+        random_depth: 6,
+        random_top: 3,
+        random_margin: 3.0,
+        record_random_from: None,
         depth: 16,
         mpc: true,
         solve_empties: 20,
@@ -80,6 +99,20 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .collect::<Result<_, _>>()
                     .map_err(|e| format!("{f}: {e}"))?
             }
+            "--random-range" => {
+                let v = value(&f, args)?;
+                a.random_range = Some(
+                    v.split_once('-')
+                        .and_then(|(lo, hi)| Some((lo.parse().ok()?, hi.parse().ok()?)))
+                        .filter(|&(lo, hi)| lo <= hi)
+                        .ok_or_else(|| format!("{f} {v}: needs LO-HI"))?,
+                )
+            }
+            "--uniform-plies" => a.uniform_plies = Some(num(&f, args)?),
+            "--random-depth" => a.random_depth = num(&f, args)?,
+            "--random-top" => a.random_top = num(&f, args)?,
+            "--random-margin" => a.random_margin = num(&f, args)?,
+            "--record-random-from" => a.record_random_from = Some(num(&f, args)?),
             "--depth" => a.depth = num(&f, args)?,
             "--no-mpc" => a.mpc = false,
             "--solve-empties" => a.solve_empties = num(&f, args)?,
@@ -104,6 +137,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     }
     if a.jobs == 0 || a.threads == 0 {
         return Err("--jobs and --threads must be at least 1".into());
+    }
+    if a.random_top == 0 || a.random_depth == 0 {
+        return Err("--random-top and --random-depth must be at least 1".into());
     }
     Ok(a)
 }
@@ -154,6 +190,10 @@ impl Rng {
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
     fn pick(&mut self, moves: u64) -> Position {
         let k = (self.next() % moves.count_ones() as u64) as u32;
         let mut m = moves;
@@ -163,6 +203,49 @@ impl Rng {
         Position(m.trailing_zeros() as u8)
     }
 }
+
+/// The value of `b` for its side to move at `depth`, through a pass or at the end of the game.
+fn value_through_pass(engine: &mut Engine, b: &Board, depth: u32) -> f32 {
+    if b.movable() != 0 {
+        return engine.eval_position(b, depth.max(1)).value;
+    }
+    let mut passed = *b;
+    passed.pass();
+    if passed.movable() != 0 {
+        return -engine.eval_position(&passed, depth.max(1)).value;
+    }
+    let black = kuroobi::solver::final_score(b) as f32;
+    if b.player() == Color::Black {
+        black
+    } else {
+        -black
+    }
+}
+
+/// A move drawn from the best `--random-top` within `--random-margin` discs of the best at `--random-depth`.
+fn plausible_move(engine: &mut Engine, a: &Args, b: &Board, rng: &mut Rng) -> Position {
+    let mut scored: Vec<(f32, Position)> = b
+        .movable_iter()
+        .map(|m| {
+            let mut kid = *b;
+            let _ = kid.make_move(m);
+            (-value_through_pass(engine, &kid, a.random_depth - 1), m)
+        })
+        .collect();
+    scored.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let best = scored[0].0;
+    let n = scored
+        .iter()
+        .take(a.random_top)
+        .take_while(|&&(v, _)| v >= best - a.random_margin)
+        .count();
+    scored[rng.below(n as u64) as usize].1
+}
+
+/// Searched positions random moves are played from come up again and again early in the game.
+const SEEN_MAX: usize = 1_000_000;
+
+type Searched = (f32, ScoreKind, u8, Position);
 
 type StartKey = (u64, u64, bool);
 
@@ -323,7 +406,8 @@ fn main() {
         }
     }
     eprintln!(
-        "gendata: {} jobs x {} threads, depth {}{} solve {}, selective {:?}, random plies {:?}\n         \
+        "gendata: {} jobs x {} threads, depth {}{} solve {}, selective {:?}, random plies {}\n         \
+         random moves {}, random positions {}\n         \
          hash mid {} end {}, endgame {} eval {} -> {}\n         seed {}",
         a.jobs,
         a.threads,
@@ -331,7 +415,21 @@ fn main() {
         if a.mpc { "" } else { " (no MPC)" },
         a.solve_empties,
         a.selective,
-        a.random_plies,
+        match a.random_range {
+            Some((lo, hi)) => format!("the smaller of two draws from {lo}-{hi}"),
+            None => format!("{:?}", a.random_plies),
+        },
+        match a.uniform_plies {
+            Some(n) => format!(
+                "uniform for {n}, then the best {} within {} discs at depth {}",
+                a.random_top, a.random_margin, a.random_depth
+            ),
+            None => String::from("uniform"),
+        },
+        match a.record_random_from {
+            Some(p) => format!("recorded from ply {p}"),
+            None => String::from("not recorded"),
+        },
         a.hash_mid,
         a.hash_end,
         a.endgame.display(),
@@ -454,7 +552,8 @@ fn worker(
             return;
         }
     };
-    let mut searched: Vec<(Board, f32, ScoreKind, u8, Position)> = Vec::with_capacity(64);
+    let mut searched: Vec<(Board, f32, ScoreKind, u8, Position, bool)> = Vec::with_capacity(64);
+    let mut seen: std::collections::HashMap<StartKey, Searched> = std::collections::HashMap::new();
     while !stop.load(Ordering::Relaxed)
         && (a.positions == 0 || positions.load(Ordering::Relaxed) < a.positions)
         && (a.games == 0 || games.load(Ordering::Relaxed) < a.games)
@@ -469,9 +568,18 @@ fn worker(
         let n_random = if start.is_some() {
             0
         } else {
-            let n = a.random_plies[rot];
-            rot = (rot + 1) % a.random_plies.len();
-            n
+            match a.random_range {
+                Some((lo, hi)) => {
+                    let mut draw = || lo + rng.below(u64::from(hi - lo + 1)) as u32;
+                    let first = draw();
+                    first.min(draw())
+                }
+                None => {
+                    let n = a.random_plies[rot];
+                    rot = (rot + 1) % a.random_plies.len();
+                    n
+                }
+            }
         };
         searched.clear();
         let mut moves = String::new();
@@ -485,23 +593,47 @@ fn worker(
                     break;
                 }
             }
-            let mv = if ply < n_random {
-                rng.pick(b.movable())
-            } else if let Some(t) = selective_t(a, b.empty_count() as u32) {
-                let ev = engine.solve_selective(&b, t);
-                let Some(best) = ev.pos else { break };
-                searched.push((b, ev.value, ScoreKind::Selective, selective_depth(t), best));
-                best
+            let random = ply < n_random;
+            let found = if random && a.record_random_from.is_none_or(|from| ply < from) {
+                None
+            } else if let Some(&hit) = seen.get(&start_key(&b)).filter(|_| random) {
+                Some(hit)
             } else {
-                let ev = engine.choose(&b);
-                let Some(best) = ev.pos else { break };
-                let (kind, depth) = if ev.exact {
-                    (ScoreKind::Exact, 0)
-                } else {
-                    (ScoreKind::Midgame, ev.depth.min(63) as u8)
+                let ev = match selective_t(a, b.empty_count() as u32) {
+                    Some(t) => {
+                        let ev = engine.solve_selective(&b, t);
+                        ev.pos
+                            .map(|best| (ev.value, ScoreKind::Selective, selective_depth(t), best))
+                    }
+                    None => {
+                        let ev = engine.choose(&b);
+                        ev.pos.map(|best| {
+                            if ev.exact {
+                                (ev.value, ScoreKind::Exact, 0, best)
+                            } else {
+                                (ev.value, ScoreKind::Midgame, ev.depth.min(63) as u8, best)
+                            }
+                        })
+                    }
                 };
-                searched.push((b, ev.value, kind, depth, best));
-                best
+                let Some(ev) = ev else { break };
+                if random {
+                    if seen.len() >= SEEN_MAX {
+                        seen.clear();
+                    }
+                    seen.insert(start_key(&b), ev);
+                }
+                Some(ev)
+            };
+            if let Some((value, kind, depth, best)) = found {
+                searched.push((b, value, kind, depth, best, random));
+            }
+            let mv = match found {
+                Some((_, _, _, best)) if !random => best,
+                _ if a.uniform_plies.is_some_and(|n| ply >= n) => {
+                    plausible_move(&mut engine, a, &b, &mut rng)
+                }
+                _ => rng.pick(b.movable()),
             };
             moves += &mv.to_kifu();
             let _ = b.make_move(mv);
@@ -522,7 +654,8 @@ fn worker(
             stop.store(true, Ordering::Relaxed);
             break;
         }
-        for (i, &(board, score, score_kind, score_depth, mv)) in searched.iter().enumerate() {
+        for (i, &(board, score, score_kind, score_depth, mv, random)) in searched.iter().enumerate()
+        {
             let black = board.player() == Color::Black;
             let (mover, opponent) = if black {
                 (board.black, board.white)
@@ -535,7 +668,7 @@ fn worker(
                 score,
                 game_score: if black { final_black } else { -final_black },
                 ply: 60 - board.empty_count(),
-                random: false,
+                random,
                 sq: mv.0,
                 black_to_move: black,
                 score_kind,
