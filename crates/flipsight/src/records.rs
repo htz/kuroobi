@@ -304,7 +304,7 @@ pub fn view(id: i64, q: &Query) -> View {
                 _ => v.draw += 1,
             }
         }
-        v.avg = (!rows.is_empty()).then(|| diffs / rows.len() as f64);
+        v.avg = (!rows.is_empty()).then_some(diffs / rows.len() as f64);
         let mut rated_at = vec![None; rows.len()];
         let mut rates = Vec::new();
         let mut rated_rows = Vec::new();

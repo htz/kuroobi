@@ -144,7 +144,7 @@ impl Progress {
             self.kind.load(Relaxed),
             self.depth.load(Relaxed),
             (b < 64).then_some(b),
-            (m != i32::MIN).then(|| m as f32 / 1000.0),
+            (m != i32::MIN).then_some(m as f32 / 1000.0),
         )
     }
 }
