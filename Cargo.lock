@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "book-release"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "serde",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "flipsight"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "libc",
@@ -1488,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "ggs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "libc",
@@ -1681,14 +1681,14 @@ dependencies = [
 
 [[package]]
 name = "gtp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
 ]
 
 [[package]]
 name = "gui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "book-release",
  "flipsight",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "kuroobi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -2358,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "serde_json",
@@ -2919,7 +2919,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
 name = "play"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "libc",
@@ -4690,7 +4690,7 @@ dependencies = [
 
 [[package]]
 name = "train"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "zstd",
@@ -5007,7 +5007,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
 ]
@@ -5134,7 +5134,7 @@ dependencies = [
 
 [[package]]
 name = "weights"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kuroobi",
  "serde",
