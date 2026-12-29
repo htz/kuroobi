@@ -2,7 +2,7 @@
 name = "ggs"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-only"
 description = "The GGS client shared by kuroobi's GUI and CLI"
 
 [[bin]]

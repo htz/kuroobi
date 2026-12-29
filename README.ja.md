@@ -223,4 +223,4 @@ CI は push と pull request で、エンジン (書式・clippy・テスト・f
 
 ## ライセンス
 
-MIT ([LICENSE](LICENSE))
+GPL-3.0 ([LICENSE](LICENSE)) · © 2026 htz

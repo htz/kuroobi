@@ -182,7 +182,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <div style="display: flex; flex-direction: column">
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">KUROOBI</span>
-<div style="flex: 1; min-width: 0; min-height: var(--h-ctrl); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap">MIT License · © 2026 htz</div>
+<div style="flex: 1; min-width: 0; min-height: var(--h-ctrl); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap">GPL-3.0 · © 2026 htz</div>
 </div>
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">オープンソース</span>
@@ -659,7 +659,7 @@ class Component extends DCLogic {
       showEngine: cat === 'engine',
       showAbout: cat === 'about',
       licenses: cat === 'about' && this.props.licenses === 'yes',
-      noticeText: 'MIT License\n\nCopyright (c) 2026 htz\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software…\n\n========================================\ndirs 6.0.0, libc 0.2.189, serde 1.0.229, serde_json 1.0.151, sha2 0.10.9, …\n========================================\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software")…\n\n========================================\ntauri 2.11.5, tao 0.35.3, wry 0.55.1, …\n========================================\n\n                                 Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n…',
+      noticeText: '                    GNU GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007\n\n Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n Everyone is permitted to copy and distribute verbatim copies\n of this license document, but changing it is not allowed.\n\n                            Preamble\n\n  The GNU General Public License is a free, copyleft license for\nsoftware and other kinds of works.…\n\n========================================\ndirs 6.0.0, libc 0.2.189, serde 1.0.229, serde_json 1.0.151, sha2 0.10.9, …\n========================================\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software")…\n\n========================================\ntauri 2.11.5, tao 0.35.3, wry 0.55.1, …\n========================================\n\n                                 Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n…',
       showView: cat === 'view',
       showAi: cat === 'ai',
       ...(() => {

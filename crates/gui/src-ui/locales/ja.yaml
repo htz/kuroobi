@@ -1156,7 +1156,7 @@ settings:
       mac_x86_64: "Intel"
       x86_64: "x64"
     build: "ビルド"
-    kuroobi_license: "MIT License · © 2026 htz"
+    kuroobi_license: "GPL-3.0 · © 2026 htz"
     licenses: "ライセンス"
     links: "リンク"
     open_source: "オープンソース"

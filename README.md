@@ -252,4 +252,4 @@ How to work in this repository is written up in [CLAUDE.md](CLAUDE.md).
 
 ## License
 
-MIT ([LICENSE](LICENSE))
+GPL-3.0 ([LICENSE](LICENSE)) · © 2026 htz

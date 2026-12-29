@@ -2,7 +2,7 @@
 name = "web"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-only"
 description = "Kuroobi for web's engine: the functions the page calls, built for the browser"
 
 # Not in the workspace's default-members: features unify across what one cargo run builds,
