@@ -234,6 +234,11 @@ impl Book {
     }
 
     pub fn load(path: &Path) -> std::io::Result<Book> {
+        // Behind `dyn Read`, `File`'s `read_to_end` stays in and asks WASI for `fd_filestat_get` and `fd_seek`, which
+        // the page's threads do not have.
+        #[cfg(target_arch = "wasm32")]
+        let f = BufReader::new(std::fs::File::open(path)?);
+        #[cfg(not(target_arch = "wasm32"))]
         let f = BufReader::new(crate::weights_file::open(path)?);
         Book::read(f).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
     }
