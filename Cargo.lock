@@ -335,6 +335,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "book-release"
+version = "0.1.0"
+dependencies = [
+ "kuroobi",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
 name = "brotli"
 version = "8.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1679,6 +1690,7 @@ dependencies = [
 name = "gui"
 version = "0.1.0"
 dependencies = [
+ "book-release",
  "flipsight",
  "ggs",
  "kuroobi",

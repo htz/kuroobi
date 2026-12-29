@@ -68,6 +68,11 @@ fn installed_in(downloads: &Path) -> Option<PathBuf> {
     (plain && dir.is_dir()).then_some(dir)
 }
 
+/// The folder the app downloads the book into; what is learned beside it stays there from one version to the next.
+pub fn book_downloads_dir() -> Option<PathBuf> {
+    Some(user_config_dir()?.join("kuroobi/book"))
+}
+
 /// `Contents/Resources` of the macOS app bundle this program runs from, if it runs from one.
 pub fn bundle_resources() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -267,13 +272,25 @@ impl Resources {
     }
 
     pub fn book_path(&self) -> PathBuf {
-        // Choosing a folder of weights moves neither the book nor what was learned beside it.
+        self.book_path_with(book_downloads_dir().map(|d| d.join("book.zst")))
+    }
+
+    /// The chosen book, then the downloaded one unless a folder was chosen over it, then the folder's.
+    fn book_path_with(&self, downloaded: Option<PathBuf>) -> PathBuf {
+        if let Some(p) = &self.book {
+            return p.clone();
+        }
+        // Outside developers' builds, choosing a folder of weights moves neither the book nor what was learned
+        // beside it.
+        let own = cfg!(feature = "developer") && (self.dir.is_some() || dir_from_env());
         let dir = if cfg!(feature = "developer") {
             self.dir()
         } else {
             default_dir()
         };
-        self.book.clone().unwrap_or_else(|| dir.join("book.txt"))
+        downloaded
+            .filter(|p| !own && p.exists())
+            .unwrap_or_else(|| dir.join("book.zst"))
     }
 
     pub fn detailed(&self) -> Vec<(&'static str, PathBuf, bool, u64, String)> {
@@ -355,7 +372,7 @@ mod tests {
     fn going_over_to_other_weights_keeps_the_book() {
         let dir = std::env::temp_dir().join(format!("kuroobi-over-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("book.txt"), "").unwrap();
+        std::fs::write(dir.join("book.zst"), "").unwrap();
         let mut r = Resources {
             dir: Some(dir.clone()),
             eval: Some(dir.join("other.zst")),
@@ -364,7 +381,7 @@ mod tests {
         for to in [None, Some(PathBuf::from("/lab"))] {
             r.use_weights(to.clone());
             assert_eq!((&r.dir, &r.eval), (&to, &None));
-            assert_eq!(r.book, Some(dir.join("book.txt")));
+            assert_eq!(r.book, Some(dir.join("book.zst")));
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -376,7 +393,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(r.eval_path(), PathBuf::from("/tmp/w/eval.zst"));
-        assert_eq!(r.book_path(), PathBuf::from("/tmp/w/book.txt"));
+        assert_eq!(r.book_path(), PathBuf::from("/tmp/w/book.zst"));
+    }
+
+    #[test]
+    fn the_downloaded_book_is_used_until_a_book_or_a_folder_is_chosen() {
+        let dir = std::env::temp_dir().join(format!("kuroobi-bookdl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let got = dir.join("book.zst");
+        let none = Resources::default();
+        assert_ne!(none.book_path_with(Some(got.clone())), got);
+        std::fs::write(&got, "").unwrap();
+        if !dir_from_env() {
+            assert_eq!(none.book_path_with(Some(got.clone())), got);
+        }
+        let chosen = Resources {
+            book: Some(PathBuf::from("/other/opening.txt")),
+            ..Default::default()
+        };
+        assert_eq!(
+            chosen.book_path_with(Some(got.clone())),
+            PathBuf::from("/other/opening.txt")
+        );
+        #[cfg(feature = "developer")]
+        {
+            let folder = Resources {
+                dir: Some(PathBuf::from("/tmp/w")),
+                ..Default::default()
+            };
+            assert_eq!(
+                folder.book_path_with(Some(got.clone())),
+                PathBuf::from("/tmp/w/book.zst")
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

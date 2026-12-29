@@ -230,7 +230,7 @@ book:
     next: "次の手"
     position: "この局面"
   source:
-    file: "book.txt"
+    file: "book.zst"
     learned: "実戦の学習"
   src:
     learned: "学習"
@@ -415,6 +415,11 @@ engine:
     no_record: "棋譜がありません"
     white_flagged: "白の時間切れ"
 err:
+  book_damaged: "届いたファイルが壊れています"
+  book_disk: "保存できません"
+  book_none: "このビルド用の定石は配布されていません"
+  book_offline: "GitHub に接続できません"
+  book_status: "GitHub がエラーを返しました"
   fs_already_added: "{name} は追加済みです"
   fs_ggs_playing: "GGS の対局が終わるまで切り替えられません"
   fs_not_started: "FlipSight が始まっていません"
@@ -1220,7 +1225,16 @@ settings:
     black: "黒が下"
     white: "白が下"
   book:
+    again: "もう一度"
+    check: "更新を確認"
+    checking: "確認中…"
+    download: "ダウンロード"
+    downloading: "ダウンロード中…"
+    newest: "最新"
+    release: "バージョン {version}"
+    reset: "ダウンロード版に戻す"
     title: "定石"
+    update: "バージョン {version} に更新"
   file:
     book_missing: "見つかりません。実戦から育つ book_learn.txt だけを使います"
     choose: "選択…"

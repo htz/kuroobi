@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { api, onApp, type WeightsRelease, type WeightsStatus } from './api';
+import { api, onApp, type BookStatus, type WeightsRelease, type WeightsStatus } from './api';
 import { t, tErr, useLang } from './i18n';
 import { markApplied } from './applied';
-import { BookRow, SettingGroup, SettingRow, useFiles, type FileInfo } from './Dialogs';
+import { SettingGroup, SettingRow, useFiles, type FileInfo } from './Dialogs';
+import { BookRow } from './BookFile';
 import { Button, Progress, TextField } from './components/primitives';
 
 export function useWeights(): WeightsStatus | null {
@@ -86,13 +87,13 @@ function WeightsRow({ weights: w, files }: { weights: WeightsStatus | null; file
 }
 
 /** Settings > Engine: the files the engine reads. */
-export function FilesSettings({ weights }: { weights: WeightsStatus | null }) {
+export function FilesSettings({ weights, book }: { weights: WeightsStatus | null; book: BookStatus | null }) {
   useLang();
   const files = useFiles();
   return (
     <SettingGroup title={t('settings.files.title')}>
       <WeightsRow weights={weights} files={files} />
-      <BookRow info={files.get('book')} />
+      <BookRow book={book} info={files.get('book')} />
     </SettingGroup>
   );
 }

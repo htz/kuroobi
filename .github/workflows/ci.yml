@@ -41,7 +41,7 @@ jobs:
           ci='^\.github/workflows/ci\.yml$'
           cargo='^(\.cargo/|Cargo\.(toml|lock)$)'
           # crates/mcp and crates/ggs include the GUI's en.yaml.
-          engine="$ci|$cargo|\.rs$|^(src|tests|benches|problems)/|^crates/(ggs|flipsight|gtp|mcp|play|train|weights)/|^crates/gui/src-ui/locales/"
+          engine="$ci|$cargo|\.rs$|^(src|tests|benches|problems)/|^crates/(ggs|flipsight|gtp|mcp|play|train|weights|book-release)/|^crates/gui/src-ui/locales/"
           web_engine="$ci|$cargo|^(src|crates/web)/"
           site="$ci|^(web|crates/web|crates/gui/icons)/|^crates/gui/src-ui/tokens\.css$"
           gui="$ci|$cargo|^(src|crates/(gui|ggs|flipsight|play|weights))/"

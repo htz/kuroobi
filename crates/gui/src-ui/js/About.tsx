@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type WeightsStatus } from './api';
+import { api, type BookStatus, type WeightsStatus } from './api';
 import { t, tErr, useLang } from './i18n';
 import { Modal, Overlay } from './components/layout';
 import { Button } from './components/primitives';
@@ -44,12 +44,13 @@ function Licenses({ onClose }: { onClose: () => void }) {
 }
 
 /** Settings > About: the version, the links and the licences. */
-export function AboutSettings({ weights }: { weights: WeightsStatus | null }) {
+export function AboutSettings({ weights, book }: { weights: WeightsStatus | null; book: BookStatus | null }) {
   useLang();
   const [about, setAbout] = useState<{ version: string; os: string; arch: string } | null>(null);
   const [licenses, setLicenses] = useState(false);
   useEffect(() => { void api.about().then(setAbout).catch(() => {}); }, []);
   const used = weights?.used;
+  const usedBook = book?.used;
   return (
     <>
       <SettingGroup title="KUROOBI">
@@ -59,6 +60,9 @@ export function AboutSettings({ weights }: { weights: WeightsStatus | null }) {
         </SettingRow>
         {used && <SettingRow label={t('settings.weights.title')}>
           <span style={numbers}>{t('settings.weights.release', { version: used.version })}</span>
+        </SettingRow>}
+        {usedBook && <SettingRow label={t('settings.book.title')}>
+          <span style={numbers}>{t('settings.book.release', { version: usedBook.version })}</span>
         </SettingRow>}
       </SettingGroup>
       <SettingGroup title={t('settings.about.links')}>

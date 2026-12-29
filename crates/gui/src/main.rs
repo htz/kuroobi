@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod book;
 #[cfg(feature = "developer")]
 mod control;
 #[cfg(feature = "developer")]
@@ -914,7 +915,7 @@ async fn pick_resource(handle: tauri::AppHandle, kind: String) -> Result<Option<
     let picked = match kind.as_str() {
         "dir" => d.blocking_pick_folder().map(|p| p.to_string()),
         "book" => d
-            .add_filter(i18n::t("backend.filter.book"), &["txt"])
+            .add_filter(i18n::t("backend.filter.book"), &["zst", "txt"])
             .blocking_pick_file()
             .map(|p| p.to_string()),
         _ => d
@@ -1753,6 +1754,10 @@ fn main() {
             weights::weights_download,
             weights::weights_cancel,
             weights::weights_folder,
+            book::book_status,
+            book::book_check,
+            book::book_download,
+            book::book_reset,
             stop_search,
             think,
             apply_move,
@@ -1795,6 +1800,7 @@ fn main() {
             #[cfg(not(feature = "developer"))]
             let loaded = || {};
             weights::start(app.handle());
+            book::start(app.handle());
             preload_engine(
                 st.engine.clone(),
                 st.stop.clone(),

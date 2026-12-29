@@ -1,10 +1,10 @@
 import { sizeText } from './fs';
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, emitApp, onApp, type ExportFormat, type HashView, type KifuPreview, type ThreadsView } from './api';
+import { api, onApp, type ExportFormat, type HashView, type KifuPreview, type ThreadsView } from './api';
 import { TATAMI, type Prefs, type Theme } from './prefs';
 import { t, useLang, tErr } from './i18n';
 import { Caption, FlashNote, Modal, Overlay, Section, useFlash } from './components/layout';
-import { Button, Segmented, Select, TextArea, TextField, Toggle } from './components/primitives';
+import { Button, Segmented, Select, TextArea, Toggle } from './components/primitives';
 import { Board } from './components/board';
 import { markApplied } from './applied';
 import { MoveScrub, StoneDot } from './components/data';
@@ -165,7 +165,7 @@ export function ExportKifu({ format, onFormat, names, onClose }: {
   );
 }
 
-function fmtSize(n: number): string {
+export function fmtSize(n: number): string {
   if (n <= 0) return '';
   if (n < 1024) return n + ' ' + t('unit.b');
   if (n < 1024 * 1024) return Math.round(n / 1024) + ' ' + t('unit.kb');
@@ -248,30 +248,6 @@ export function useFiles(): Map<string, FileInfo> {
     return () => { alive = false; void off.then((f) => f()); };
   }, []);
   return files;
-}
-
-/** The book file: where it is, a button to pick another, and whether it was found. */
-export function BookRow({ info }: { info?: FileInfo }) {
-  const missing = !!info?.p && !info.ok;
-  const pick = async () => {
-    const path = await api.pickResource('book');
-    if (!path) return;
-    await api.setResource('book', path);
-    emitApp('resources-changed');
-    markApplied();
-  };
-  return (
-    <SettingRow label={t('settings.book.title')}
-                help={info?.ok ? [t('settings.file.loaded'), fmtSize(info.size)].filter(Boolean).join(' · ') : undefined}
-                error={missing && t('settings.file.book_missing')}>
-      <span style={{ display: 'flex', gap: 'var(--sp-2)', width: '100%', maxWidth: 'var(--w-control)' }}>
-        <span style={{ flex: 1, minWidth: 0, display: 'flex' }}>
-          <TextField mono value={info?.p ?? ''} placeholder={t('settings.file.unset')} invalid={missing} />
-        </span>
-        <Button onClick={() => void pick()}>{t('settings.file.choose')}</Button>
-      </span>
-    </SettingRow>
-  );
 }
 
 /** Learning from finished games: the switch, how much of the book it wrote, and the way to its log. */

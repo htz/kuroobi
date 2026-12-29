@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use kuroobi::book::{board_from_key, Book, Candidate, Entry};
+use kuroobi::book::{after, board_from_key, Book, Candidate, Entry};
 use kuroobi::engine::{Engine, EngineConfig};
 use kuroobi::{wthor, Board, Position};
 use train::{num, value};
 
 struct Args {
     scan: Option<PathBuf>,
+    grow: bool,
+    margin: f32,
     deepen: bool,
     out: PathBuf,
     max_ply: usize,
@@ -28,8 +30,10 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut a = Args {
         scan: None,
+        grow: false,
+        margin: 2.0,
         deepen: false,
-        out: PathBuf::from("weights/book.txt"),
+        out: PathBuf::from("weights/book.zst"),
         max_ply: 24,
         min_games: 3,
         depth: 26,
@@ -47,6 +51,8 @@ fn parse_args() -> Result<Args, String> {
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--scan" => a.scan = Some(PathBuf::from(value(&flag, args)?)),
+            "--grow" => a.grow = true,
+            "--margin" => a.margin = num(&flag, args)?,
             "--deepen" => a.deepen = true,
             "--out" | "--book" => a.out = PathBuf::from(value(&flag, args)?),
             "--max-ply" => a.max_ply = num(&flag, args)?,
@@ -134,6 +140,46 @@ fn scan(dir: &Path, max_ply: usize, min_games: u32, book: &mut Book) -> std::io:
     }
     eprintln!("registered {kept} positions as candidates (from {total_games} games)");
     Ok(())
+}
+
+/// Adds, as candidates, the positions reached from the opening by moves the book values within `margin` of the best.
+fn grow(book: &mut Book, margin: f32, max_ply: usize) -> usize {
+    let mut level = vec![Board::new()];
+    let mut seen: std::collections::HashSet<(u64, u64)> = Default::default();
+    let (mut added, mut waiting) = (0usize, 0usize);
+    for ply in 0..max_ply {
+        let mut next = Vec::new();
+        let at_ply = level.len();
+        for board in level {
+            let key = Book::key(&board).0;
+            let Some(e) = book.get_raw(key) else {
+                book.insert_raw(key, Entry::default());
+                added += 1;
+                continue;
+            };
+            if !e.complete {
+                waiting += 1;
+                continue;
+            }
+            let Some(cands) = book.candidates(&board) else {
+                continue;
+            };
+            let best = cands[0].1;
+            for (mv, value) in cands {
+                let child = after(&board, mv);
+                if value >= best - margin
+                    && !child.is_game_over()
+                    && seen.insert(Book::key(&child).0)
+                {
+                    next.push(child);
+                }
+            }
+        }
+        eprintln!("ply {ply}: {at_ply} positions");
+        level = next;
+    }
+    eprintln!("{added} positions added as candidates, {waiting} more not yet scored on every move");
+    added
 }
 
 fn deepen(book: &mut Book, a: &Args) -> Result<(), String> {
@@ -328,6 +374,15 @@ fn main() -> std::process::ExitCode {
             eprintln!("scan failed: {e}");
             return std::process::ExitCode::FAILURE;
         }
+        if let Err(e) = book.save(&a.out) {
+            eprintln!("save failed: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("saved: {} positions -> {}", book.len(), a.out.display());
+    }
+
+    if a.grow {
+        grow(&mut book, a.margin, a.max_ply);
         if let Err(e) = book.save(&a.out) {
             eprintln!("save failed: {e}");
             return std::process::ExitCode::FAILURE;

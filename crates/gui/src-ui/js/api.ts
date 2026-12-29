@@ -40,6 +40,17 @@ export interface WeightsStatus {
   lack: 'missing' | 'refused' | null;
 }
 
+export interface BookRelease { version: string; created: string; bytes: number }
+
+export interface BookStatus {
+  /** The downloaded release in use; null while a file of the user's is. */
+  used: BookRelease | null;
+  /** Whether there is a downloaded book to go back to. */
+  downloaded: boolean;
+  offer: BookRelease | null; newest: boolean;
+  checking: boolean; downloading: boolean; error: string | null;
+}
+
 /** The control socket that `kuroobi-mcp` (shell or MCP server) drives the app through. */
 export interface ControlInfo {
   enabled: boolean; active: boolean; forced_off: boolean; socket: string; ctl: string;
@@ -72,6 +83,11 @@ export const api = {
   weightsCheck: () => call<void>('weights_check', {}),
   weightsDownload: () => call<void>('weights_download', {}),
   weightsCancel: () => call<void>('weights_cancel', {}),
+  bookStatus: () => call<BookStatus>('book_status', {}),
+  bookCheck: () => call<void>('book_check', {}),
+  bookDownload: () => call<void>('book_download', {}),
+  /** Back from a file of the user's to the downloaded book. */
+  bookReset: () => call<void>('book_reset', {}),
   /** A folder's weights, or with null the downloaded ones. */
   weightsFolder: (path: string | null) => call<void>('weights_folder', { path }),
   resourceStatus: () => call<[string, string, boolean, number, string][]>('resource_status', {}),

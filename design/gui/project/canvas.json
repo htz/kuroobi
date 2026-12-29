@@ -1522,6 +1522,78 @@
    "x": 2720,
    "y": 920,
    "page": "release"
+  },
+  "SettingsBookUpdate.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · Newer version",
+   "w": 1280,
+   "x": 42160,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookDownloading.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · Downloading",
+   "w": 1280,
+   "x": 43520,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookFailed.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · Download failed",
+   "w": 1280,
+   "x": 44880,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookChecked.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · Checked, the newest",
+   "w": 1280,
+   "x": 46240,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookCheckFailed.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · Check failed",
+   "w": 1280,
+   "x": 47600,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookOwn.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · A file",
+   "w": 1280,
+   "x": 48960,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookOwnOnly.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · A file, nothing downloaded",
+   "w": 1280,
+   "x": 50320,
+   "y": 0,
+   "page": "settings"
+  },
+  "SettingsBookNone.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Settings · Book · None yet",
+   "w": 1280,
+   "x": 51680,
+   "y": 0,
+   "page": "settings"
   }
  },
  "createdOnFiles": {
@@ -2033,6 +2105,14 @@
   "SettingsWeightsNoneChecking.dc.html",
   "SettingsWeightsNoneRefused.dc.html",
   "SettingsWeightsOwnOnly.dc.html",
+  "SettingsBookUpdate.dc.html",
+  "SettingsBookDownloading.dc.html",
+  "SettingsBookFailed.dc.html",
+  "SettingsBookChecked.dc.html",
+  "SettingsBookCheckFailed.dc.html",
+  "SettingsBookOwn.dc.html",
+  "SettingsBookOwnOnly.dc.html",
+  "SettingsBookNone.dc.html",
   "ReleasePlay.dc.html",
   "ReleaseStudy.dc.html",
   "ReleaseBook.dc.html",

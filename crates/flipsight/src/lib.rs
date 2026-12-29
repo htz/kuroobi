@@ -26,7 +26,7 @@ pub struct Options {
     pub token: String,
     /// Threads for each leg's engine, as the site counts them; a match's two legs use twice that.
     pub threads: usize,
-    /// Folder holding `endgame.zst`, `eval.zst` and `book.txt`; `None` keeps `resources.conf`'s.
+    /// Folder holding `endgame.zst`, `eval.zst` and `book.zst`; `None` keeps `resources.conf`'s.
     pub weights: Option<PathBuf>,
     pub use_book: bool,
     /// Seconds kept back from the clock on every move.
@@ -839,7 +839,7 @@ impl Bot {
         if let Some(d) = &o.weights {
             engine_cfg.endgame = d.join("endgame.zst");
             engine_cfg.eval = d.join("eval.zst");
-            engine_cfg.book = d.join("book.txt");
+            engine_cfg.book = d.join("book.zst");
         }
         let assets = EngineAssets::load(&engine_cfg)?;
         Bot::with_assets(o, engine_cfg, assets)

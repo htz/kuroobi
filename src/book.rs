@@ -63,6 +63,13 @@ pub fn board_from_key(key: (u64, u64)) -> Board {
     Board::from_discs(key.0, key.1, crate::Color::Black)
 }
 
+/// The file's layout, in its first line; a released book is tagged with it.
+pub const FORMAT: u32 = 1;
+
+fn header() -> String {
+    format!("KUROOBI_BOOK_{FORMAT}")
+}
+
 #[derive(Clone, Default)]
 pub struct Book {
     map: HashMap<(u64, u64), Entry>,
@@ -192,26 +199,29 @@ impl Book {
         Position(map_square(pos.index(), i))
     }
 
+    /// Compressed when the name ends in `.zst`.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let tmp = path.with_extension("tmp");
-        {
-            let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            writeln!(f, "KUROOBI_BOOK_3")?;
-            for ((p, o), e) in &self.map {
-                write!(
-                    f,
-                    "{p:016x} {o:016x} {} {} {}",
-                    e.depth,
-                    e.games,
-                    u8::from(e.complete)
-                )?;
-                for c in &e.moves {
-                    write!(f, " {}:{:.3}:{}", c.mv.index(), c.value, c.games)?;
-                }
-                writeln!(f)?;
+        let mut text = Vec::new();
+        writeln!(text, "{}", header())?;
+        for ((p, o), e) in &self.map {
+            write!(
+                text,
+                "{p:016x} {o:016x} {} {} {}",
+                e.depth,
+                e.games,
+                u8::from(e.complete)
+            )?;
+            for c in &e.moves {
+                write!(text, " {}:{:.3}:{}", c.mv.index(), c.value, c.games)?;
             }
-            f.flush()?;
+            writeln!(text)?;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if path.extension().is_some_and(|e| e == "zst") {
+            text = zstd::encode_all(text.as_slice(), 19)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, text)?;
         std::fs::rename(tmp, path)
     }
 
@@ -224,7 +234,7 @@ impl Book {
     }
 
     pub fn load(path: &Path) -> std::io::Result<Book> {
-        let f = BufReader::new(std::fs::File::open(path)?);
+        let f = BufReader::new(crate::weights_file::open(path)?);
         Book::read(f).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
     }
 
@@ -260,13 +270,14 @@ impl Book {
         for (i, line) in f.lines().enumerate() {
             let line = line?;
             if i == 0 {
-                if line.trim() != "KUROOBI_BOOK_3" {
+                if line.trim() != header() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         format!(
-                            "expected KUROOBI_BOOK_3, found {:?} \
+                            "expected {}, found {:?} \
                              (rebuild it with `bookgen --scan` and \
                              `--deepen --all-moves`)",
+                            header(),
                             line.trim()
                         ),
                     ));
@@ -504,7 +515,7 @@ mod tests {
             [("f6".to_string(), 3.0, 5), ("d6".to_string(), 1.0, 0)]
         );
         assert!(Book::read_web(&bytes[..bytes.len() - 1]).is_err());
-        assert!(Book::read_web(b"KUROOBI_BOOK_3").is_err());
+        assert!(Book::read_web(header().as_bytes()).is_err());
     }
 
     #[test]
@@ -531,7 +542,7 @@ mod tests {
             read.probe(&b).map(|(p, v, _)| (p, v)),
             book.probe(&b).map(|(p, v, _)| (p, v))
         );
-        assert!(Book::read(&b"KUROOBI_BOOK_2\n"[..]).is_err());
+        assert!(Book::read(&b"KUROOBI_BOOK_0\n"[..]).is_err());
     }
 
     #[test]
@@ -628,7 +639,7 @@ mod tests {
         let absent = dir.join("kuroobi_book_absent.txt");
         assert!(Book::load_or_new(&absent).unwrap().is_empty());
         let old = dir.join("kuroobi_book_old_format.txt");
-        std::fs::write(&old, "KUROOBI_BOOK_2\n").unwrap();
+        std::fs::write(&old, "KUROOBI_BOOK_0\n").unwrap();
         assert!(Book::load_or_new(&old).is_err());
         std::fs::remove_file(&old).unwrap();
     }
@@ -658,16 +669,22 @@ mod tests {
                 complete: true,
             },
         );
-        let path = std::env::temp_dir().join("kuroobi_book_test.txt");
-        book.save(&path).unwrap();
-        let back = Book::load(&path).unwrap();
-        assert_eq!(back.len(), 1);
-        let e = back.get_raw(key).unwrap();
-        assert_eq!(e.depth, 26);
-        assert_eq!(e.moves.len(), 2);
-        assert!((e.moves[0].value + 2.0).abs() < 1e-6);
-        assert_eq!(e.moves[1].games, 3);
-        std::fs::remove_file(&path).ok();
+        for name in ["kuroobi_book_test.txt", "kuroobi_book_test.zst"] {
+            let path = std::env::temp_dir().join(name);
+            book.save(&path).unwrap();
+            let packed = std::fs::read(&path)
+                .unwrap()
+                .starts_with(&[0x28, 0xB5, 0x2F, 0xFD]);
+            assert_eq!(packed, name.ends_with(".zst"));
+            let back = Book::load(&path).unwrap();
+            assert_eq!(back.len(), 1);
+            let e = back.get_raw(key).unwrap();
+            assert_eq!(e.depth, 26);
+            assert_eq!(e.moves.len(), 2);
+            assert!((e.moves[0].value + 2.0).abs() < 1e-6);
+            assert_eq!(e.moves[1].games, 3);
+            std::fs::remove_file(&path).ok();
+        }
     }
 
     #[test]

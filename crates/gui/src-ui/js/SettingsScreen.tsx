@@ -1,6 +1,6 @@
 import { isWindows } from './platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, developerApi, emitApp, ggsApi, onApp, type ControlInfo, type SavedServer, type WeightsStatus } from './api';
+import { api, developerApi, emitApp, ggsApi, onApp, type ControlInfo, type BookStatus, type SavedServer, type WeightsStatus } from './api';
 import type { Account, GgsSnapshot } from './types';
 import type { Prefs } from './prefs';
 import { DEFAULT_DECLINE, fingerKey, gtypeLabel } from './ggs';
@@ -11,6 +11,7 @@ import { Button, Checks, Dot, Segmented, Select, TextField } from './components/
 import { Tag } from './components/ggs';
 import { EngineSettings, SettingGroup, SettingRow, SettingToggle, ViewSettings, type LearnSetting } from './Dialogs';
 import { FilesSettings, weightsDot } from './Weights';
+import { bookDot } from './BookFile';
 import { AboutSettings } from './About';
 import { FormulaField } from './GgsScreens';
 import { openNewLogin } from './ggs/Login';
@@ -41,8 +42,9 @@ export function settingsTitle(cat: SettingsCat): string {
 }
 
 /** The settings screen: categories on the left, rows on the right. Every change applies at once. */
-export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLogin, learn }: {
+export function SettingsScreen({ weights, book, cat, onCat, prefs, setPref, snap, onLogin, learn }: {
   weights: WeightsStatus | null;
+  book: BookStatus | null;
   cat: SettingsCat; onCat: (c: SettingsCat) => void;
   /** Leaves settings for the login screen (to add an account). */
   onLogin: () => void;
@@ -65,7 +67,7 @@ export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLo
               return (
                 <ListRow key={id} on={on} rule={false} onClick={() => onCat(id)} style={{ fontWeight: on ? 600 : 400 }}>
                   {label}
-                  {id === 'engine' && weightsDot(weights) && <span style={{ marginLeft: 'auto', display: 'flex' }}><Dot tone="gold" /></span>}
+                  {id === 'engine' && (weightsDot(weights) || bookDot(book)) && <span style={{ marginLeft: 'auto', display: 'flex' }}><Dot tone="gold" /></span>}
                 </ListRow>
               );
             })}
@@ -74,10 +76,10 @@ export function SettingsScreen({ weights, cat, onCat, prefs, setPref, snap, onLo
       </div>
       <div className="k-scroll" style={{ flex: 1, minWidth: 0, minHeight: 0, padding: 'var(--sp-4) var(--sp-1) 0' }}>
         <div style={{ maxWidth: 'var(--w-settings)', display: 'flex', flexDirection: 'column' }}>
-          {cat === 'engine' && <FilesSettings weights={weights} />}
+          {cat === 'engine' && <FilesSettings weights={weights} book={book} />}
           {cat === 'engine' && <EngineSettings learn={learn} />}
           {cat === 'view' && <ViewSettings prefs={prefs} setPref={setPref} />}
-          {cat === 'about' && <AboutSettings weights={weights} />}
+          {cat === 'about' && <AboutSettings weights={weights} book={book} />}
           {__DEVELOPER__ && <>
           {cat === 'ai' && <AiSettings />}
           {cat === 'ggs-me' && (snap && snap.conn === 'online' ? <GgsMeSettings snap={snap} /> : <Offline />)}

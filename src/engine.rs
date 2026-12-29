@@ -78,7 +78,7 @@ impl Default for EngineConfig {
             solver_hash_bits: 22,
             endgame: PathBuf::from("weights/endgame.zst"),
             eval: PathBuf::from("weights/eval.zst"),
-            book: PathBuf::from("weights/book.txt"),
+            book: PathBuf::from("weights/book.zst"),
             use_book: true,
             book_tolerance: 1.0,
         }
@@ -999,7 +999,7 @@ mod tests {
     fn engines_on_the_same_book_files_share_one_copy() {
         let dir = std::env::temp_dir().join(format!("kuroobi-books-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (base_file, learned_file) = (dir.join("book.txt"), dir.join("book_learn.txt"));
+        let (base_file, learned_file) = (dir.join("book.zst"), dir.join("book_learn.txt"));
         let entry = |depth| crate::book::Entry {
             depth,
             complete: true,

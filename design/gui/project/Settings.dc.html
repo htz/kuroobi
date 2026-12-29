@@ -89,8 +89,15 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">定石</span>
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start">
-<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="{{wBook}}" placeholder="未指定" mono="{{wBook}}"></x-import></span><x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import></span>
-<span style="font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums">{{wBookNote}}</span>
+<span style="display: flex; gap: var(--sp-2); width: 100%; max-width: 520px"><span style="flex: 1; min-width: 0; display: flex"><x-import component-from-global-scope="KuroobiUI.TextField" value="{{bPlace}}" placeholder="未指定" invalid="{{bMissing}}" mono="{{bOwn}}"></x-import></span><sc-if value="{{bIdle}}" hint-placeholder-val="{{true}}">
+<x-import component-from-global-scope="KuroobiUI.Button">選択…</x-import>
+</sc-if><x-import component-from-global-scope="KuroobiUI.Button" variant="{{bBtnKind}}" disabled="{{bAsking}}">{{bBtn}}</x-import></span>
+<sc-if value="{{bUsingOk}}" hint-placeholder-val="{{true}}">
+<span style="font-size: var(--fs-6); color: var(--sub); font-variant-numeric: tabular-nums">{{bUsing}}</span>
+</sc-if>
+<sc-if value="{{bUsingBad}}" hint-placeholder-val="{{false}}">
+<span style="font-size: var(--fs-6); color: var(--bad); font-variant-numeric: tabular-nums">{{bUsing}}</span>
+</sc-if>
 </div>
 </div>
 </div>
@@ -156,6 +163,10 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 <div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
 <span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">重み</span>
 <div style="flex: 1; min-width: 0; min-height: var(--h-ctrl); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap"><span style="font-variant-numeric: tabular-nums">バージョン 1.3</span></div>
+</div>
+<div style="display: flex; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-weak)">
+<span style="width: 200px; flex: none; line-height: var(--h-ctrl); white-space: nowrap">定石</span>
+<div style="flex: 1; min-width: 0; min-height: var(--h-ctrl); display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap"><span style="font-variant-numeric: tabular-nums">バージョン 1.1</span></div>
 </div>
 </div>
 </x-import>
@@ -554,7 +565,7 @@ a{color:var(--accent)}a:hover{color:var(--text)}
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"licenses":{"editor":"select","options":["no","yes"],"default":"no"},"release":{"editor":"select","options":["no","yes"],"default":"no"},"applied":{"editor":"select","options":["no","yes"],"default":"no"},"book":{"editor":"select","options":["loaded","missing"],"default":"loaded"},"dialog":{"editor":"select","options":["none","delete-account","server","password","password-bad"],"default":"none"},"weights":{"editor":"select","options":["latest","own","own-only","checking","checked","check-failed","update","downloading","failed","none","none-checking","none-downloading","none-offline","none-refused"],"default":"latest"},"cat":{"editor":"select","options":["engine","view","about","ai","me","account","play","form"],"default":"account"},"ai":{"editor":"select","options":["listening","closed","taken"],"default":"listening"},"client":{"editor":"select","options":["claude","desktop","cursor","codex","gemini","vscode"],"default":"claude"},"copied":{"editor":"select","options":["no","yes"],"default":"no"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"licenses":{"editor":"select","options":["no","yes"],"default":"no"},"release":{"editor":"select","options":["no","yes"],"default":"no"},"applied":{"editor":"select","options":["no","yes"],"default":"no"},"book":{"editor":"select","options":["loaded","missing"],"default":"loaded"},"dialog":{"editor":"select","options":["none","delete-account","server","password","password-bad"],"default":"none"},"weights":{"editor":"select","options":["latest","own","own-only","checking","checked","check-failed","update","downloading","failed","none","none-checking","none-downloading","none-offline","none-refused"],"default":"latest"},"bookfile":{"editor":"select","options":["latest","own","own-only","none","checking","checked","check-failed","update","downloading","failed"],"default":"latest"},"cat":{"editor":"select","options":["engine","view","about","ai","me","account","play","form"],"default":"account"},"ai":{"editor":"select","options":["listening","closed","taken"],"default":"listening"},"client":{"editor":"select","options":["claude","desktop","cursor","codex","gemini","vscode"],"default":"claude"},"copied":{"editor":"select","options":["no","yes"],"default":"no"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const ui = window.KuroobiUI;
@@ -572,13 +583,16 @@ class Component extends DCLogic {
     // 'none…': nothing to play with, so this screen stays and the menu is locked; 'none-refused': the files there are for another build
     const w = this.props.weights ?? 'latest';
     const wNone = w.startsWith('none'), wUpdate = ['update', 'downloading', 'failed'].includes(w);
+    // The book: versions of its own, apart from the weights'. 'latest', after the button 'checking', 'checked', 'check-failed'; a newer one 'update', 'downloading', 'failed'; 'own': a file of one's own, 'own-only': with nothing downloaded yet; 'none': no file where the book is looked for.
+    const b = this.props.bookfile ?? (wNone ? 'none' : 'latest');
+    const bOwn = b.startsWith('own') || b === 'none', bBusy = b === 'downloading', bBad = ['check-failed', 'failed', 'none'].includes(b);
     const wBusy = w.endsWith('downloading'), wBad = ['check-failed', 'failed', 'none-offline'].includes(w), wAsking = w.endsWith('checking');
     const mark = (c) => ({
       ...c,
       ground: c.id === cat ? 'var(--card)' : 'transparent',
       mark: c.id === cat ? 'inset 2px 0 0 var(--accent)' : 'none',
       weight: c.id === cat ? 600 : 400,
-      dot: c.id === 'engine' && wUpdate,
+      dot: c.id === 'engine' && (wUpdate || b === 'update'),
     });
     const catGroups = [
       { title: 'アプリ', items: [
@@ -610,7 +624,11 @@ class Component extends DCLogic {
       wLack: w === 'none-refused' ? 'この重みは使えません' : '重みがありません', wIcon: 17,
       wBoxW: wNone ? 'calc(100% + 2 * var(--sp-3))' : '100%', wBoxMax: wNone ? 'calc(520px + 2 * var(--sp-3))' : 'none',
       wBoxOut: wNone ? '0 calc(-1 * var(--sp-3))' : '0', wBoxEdge: wNone ? '1px solid var(--bad)' : '0', wBoxIn: wNone ? 'var(--sp-3) calc(var(--sp-3) - 1px)' : '0',
-      wBook: wNone ? '' : '~/kuroobi/book/book.txt', wBookNote: wNone ? '' : '読み込み済み · 4.6 MB',
+      bOwn, bIdle: !bBusy, bAsking: bBusy || b === 'checking', bMissing: b === 'none', bUsingOk: !bBad, bUsingBad: bBad,
+      bPlace: b === 'none' ? '~/Library/Application Support/kuroobi/book.zst' : bOwn ? '~/work/lab/book.zst' : 'バージョン 1.1',
+      bBtn: bBusy ? 'ダウンロード中…' : b === 'failed' ? 'もう一度' : b === 'checking' ? '確認中…' : b === 'update' ? 'バージョン 1.2 に更新' : b === 'none' || b === 'own-only' ? 'ダウンロード' : b === 'own' ? 'ダウンロード版に戻す' : '更新を確認',
+      bBtnKind: b === 'update' ? 'primary' : 'secondary',
+      bUsing: b === 'none' ? '見つかりません。実戦から育つ book_learn.txt だけを使います' : bBad ? 'GitHub に接続できません' : bBusy ? 'バージョン 1.2 · 273 KB' : bOwn ? '読み込み済み · 273 KB' : '273 KB · 2026-12-29' + (b === 'checked' ? ' · 最新' : ''),
       wBtn: wBusy ? '中止' : ['failed', 'none-offline'].includes(w) ? 'もう一度' : wAsking ? '確認中…' : wUpdate ? 'バージョン 1.4 に更新' : wNone || w === 'own-only' ? 'ダウンロード' : w === 'own' ? 'ダウンロード版に戻す' : '更新を確認',
       wBtnKind: (wUpdate || wNone) && !wBusy ? 'primary' : 'secondary',
       wRefused: w === 'none-refused', wUsingOk: !wBad, wUsingBad: wBad,

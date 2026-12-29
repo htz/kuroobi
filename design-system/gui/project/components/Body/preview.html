@@ -30,7 +30,7 @@
           h(Toolbar, { dock: { open, onToggle: () => setOpen((o) => !o) } }, h(Button, null, '戻る'), h(Button, null, '最初へ')),
           h('div', { style: { flex: 1 } })),
         h(Dock, { open },
-          h(Section, { title: 'この局面' }, h(KeyValue, { label: '出所', value: 'book.txt' })))),
+          h(Section, { title: 'この局面' }, h(KeyValue, { label: '出所', value: 'book.zst' })))),
       resources());
   }
   // GGS screens have no Dock, only Nav | Main (result and player details overlay the window as a Drawer). The WindowBar shows no subtitle either

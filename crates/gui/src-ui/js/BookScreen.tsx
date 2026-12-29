@@ -64,18 +64,25 @@ export function useBookBrowse(on: boolean): BookBrowse {
     return [...need].filter((k) => !(k in nodes));
   }, [root, open, nodes]);
 
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!on || want.length === 0) return;
     let alive = true;
+    let timer: number | undefined;
     void Promise.all(want.map((k) => api.bookNode(k).then((n) => [k, n] as const)))
       .then((pairs) => {
         if (!alive) return;
         setNodes((prev) => ({ ...prev, ...Object.fromEntries(pairs) }));
         setErr('');
       })
-      .catch((e) => { if (alive) setErr(tErr(e)); });
-    return () => { alive = false; };
-  }, [on, want]);
+      .catch((e) => {
+        if (!alive) return;
+        setErr(tErr(e));
+        // The engine is loading again after its files changed: asked again until it has.
+        if (String(e).startsWith('err.engine_not_ready')) timer = window.setTimeout(() => setAgain((n) => n + 1), 500);
+      });
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [on, want, again]);
 
   const toggle = useCallback((key: string) => {
     setOpen((prev) => {

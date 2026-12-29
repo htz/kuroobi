@@ -1,0 +1,13 @@
+[package]
+name = "book-release"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The released book: what a release holds and how the app takes it"
+
+[dependencies]
+kuroobi = { path = "../..", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = "2"

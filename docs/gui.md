@@ -37,7 +37,7 @@ built at x86-64-v4: only the vector kernels, whose code differs, go without the 
 
 The weights and the book are not inside: until it has weights, the app stays on
 Settings → Engine, which downloads them or takes a folder that has them.
-The book is picked there too.
+The book is downloaded or picked there too; the app plays without one.
 
 Weights are published as releases of their own repository,
 [kuroobi-weights](https://github.com/htz/kuroobi-weights), tagged
@@ -45,6 +45,13 @@ Weights are published as releases of their own repository,
 `~/Library/Application Support/kuroobi/` (`%APPDATA%\kuroobi\` on Windows), the version before kept beside the one in use.
 Once a day at launch the app asks GitHub for a newer version and marks
 Settings when there is one; it downloads nothing by itself.
+
+The book is published the same way in a repository of its own,
+[kuroobi-book](https://github.com/htz/kuroobi-book), under its own format
+and versions (`v<book format>.<release>`), so a new weights format leaves
+the book as it is and the other way round. It goes to `book/` in the same
+folder, where a newer version takes the place of the one before and what
+the app learned beside it stays.
 
 The app writes nothing into itself: the book it learns and its log go to
 `~/Library/Application Support/kuroobi/` too.
@@ -221,7 +228,7 @@ left lists the branches with each move's value and the number of games
 it was played in; clicking a row makes it the new root, and **Open in
 study** takes the line into Study. On the board only book moves can be
 pressed. The right panel shows **This position** (its value, depth and
-**Source**: book.txt or Learned from play) and **Next move**. ← goes
+**Source**: book.zst or Learned from play) and **Next move**. ← goes
 back, ↑ to the start, → follows the best move. Without a book file the
 screen says so and offers **Open Settings**.
 
@@ -295,7 +302,7 @@ the search value at the end) is written back to the root with negamax.
   value; past that the search decides, and it picks the losing move again.
   Within the tolerance, the randomised pick can also go back to a move the
   loss pushed down. So a move **learning demoted** — below its value in
-  `book.txt`, or with no value there, and below the position's best learned
+  `book.zst`, or with no value there, and below the position's best learned
   move — is never played: wherever the book or the search picks it, at any
   number of empties, the learned best is played instead. A move the solver
   read out stays, since learned values are game results, not solves. A person who

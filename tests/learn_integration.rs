@@ -15,7 +15,7 @@ fn absorbs_a_game_and_biases_the_choice() {
     let res = Resources::load(Path::new("/nonexistent"));
     let dir = std::env::temp_dir().join("kuroobi_learn_it");
     std::fs::create_dir_all(&dir).unwrap();
-    let book_path = dir.join("book.txt"); // nonexistent: learn from scratch
+    let book_path = dir.join("book.zst"); // nonexistent: learn from scratch
     let learn_path = dir.join("book_learn.txt");
     let _ = std::fs::remove_file(&learn_path);
 
@@ -107,7 +107,7 @@ fn repeated_matches_diverge_after_losses() {
     let mk = |dir: &Path, depth: u32, solve: u8| EngineConfig {
         endgame: res.endgame_path(),
         eval: res.eval_path(),
-        book: dir.join("book.txt"), // nonexistent (no book)
+        book: dir.join("book.zst"), // nonexistent (no book)
         depth,
         solve_empties: solve,
         threads: 1,

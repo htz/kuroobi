@@ -8,7 +8,7 @@ tag=${1:?usage: release-notes.sh <tag>}
 prev=$(git describe --tags --abbrev=0 --match 'v*' "$tag^" 2>/dev/null || true)
 
 # What the app is built from: the engine, the GUI and the crates only it uses.
-paths=(src crates/gui crates/play crates/weights)
+paths=(src crates/gui crates/play crates/weights crates/book-release)
 section() { # <title> <prefix>
   local lines
   lines=$(git log --no-merges --reverse --format=%s "$prev..$tag" -- "${paths[@]}" \

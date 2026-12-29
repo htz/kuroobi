@@ -12,7 +12,7 @@ their usage; `kuroobi-gtp` starts serving, `gendata` starts generating and
 `bookgen` reports the book it finds. None has `--help`.
 
 Paths default relative to the working directory (`weights/eval.zst`,
-`weights/endgame.zst`, `weights/book.txt`), so run the tools from the
+`weights/endgame.zst`, `weights/book.zst`), so run the tools from the
 repository root or pass the paths.
 
 | Purpose | Command |
@@ -240,26 +240,38 @@ only carry the job number.
 ### bookgen
 
 **Generates the opening book.** Built in three stages. The book is
-loaded from and saved to `--out` (`weights/book.txt` by default).
+loaded from and saved to `--out` (`weights/book.zst` by default): text,
+zstd-compressed when the name ends in `.zst`, and read alike either way.
 
 ```sh
 # 1. Collect frequent opening positions from WTHOR (official tournament
 #    records, .wtb files) as candidates (unevaluated)
-bookgen --scan data/source/wthor --max-ply 24 --min-games 3 --out book.txt
+bookgen --scan data/source/wthor --max-ply 24 --min-games 3 --out book.zst
 
 # 2. Search unevaluated and shallowly evaluated entries deeper than a
 #    real game does
-bookgen --deepen --out book.txt --depth 26 --solve 30 [--limit 500]
+bookgen --deepen --out book.zst --depth 26 --solve 30 [--limit 500]
 
 # 3. Score every legal move, so the shallow entries can name a best move
-bookgen --deepen --out book.txt --all-moves --min-empties 54 --depth 26 --solve 30
+bookgen --deepen --out book.zst --all-moves --min-empties 54 --depth 26 --solve 30
+```
+
+A book from KUROOBI's own search alone needs no records: `--grow` adds the
+positions the book's own values lead to, and each run takes the tree one
+move further.
+
+```sh
+# Repeat until --grow adds nothing: the opening first, then a ply a run
+bookgen --out book.zst --grow --margin 2 --max-ply 10 --deepen --all-moves --threads 1
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out <path>` / `--book <path>` | `weights/book.txt` | The book to load and save |
+| `--out <path>` / `--book <path>` | `weights/book.zst` | The book to load and save |
 | `--scan <dir>` | — | Add positions from every `.wtb` file in the directory as candidates |
-| `--max-ply <n>` | 24 | How deep into each record `--scan` looks |
+| `--grow` | off | Add, as candidates, the positions reached from the opening by moves within `--margin` of the best, through entries scored on every move |
+| `--margin <discs>` | 2 | How far below a position's best move `--grow` still follows |
+| `--max-ply <n>` | 24 | How deep into each record `--scan` looks, and how many moves from the opening `--grow` goes |
 | `--min-games <n>` | 3 | Records a position needs to become a candidate |
 | `--deepen` | off | Search every entry evaluated shallower than `--depth`, most-played first |
 | `--depth <n>` | 26 | Midgame search depth |
@@ -288,10 +300,23 @@ keeps that cost on the shallow part that is actually played from --
 entries below ~48 empties are four fifths of the file and 4% of the
 recorded visits.
 
-The format is `KUROOBI_BOOK_3`; older files are rejected rather than
+The format is `KUROOBI_BOOK_1` (`book::FORMAT`); files of another format are rejected rather than
 guessed at: the engine says so and plays without one, and neither
 `bookgen` nor learning writes over it. Move it away, rebuild with `--scan`
 and top up with `--deepen --all-moves`.
+
+### Releasing the book
+
+`crates/book-release/release.sh <book.zst>` publishes the file as the next
+version of the book format this checkout reads: it loads it, copies it
+under a name that carries its hash, writes `manifest.json` (format,
+version, size, SHA-256, positions) and, once confirmed, creates the
+release in [kuroobi-book](https://github.com/htz/kuroobi-book). Needs
+`gh`, logged in.
+
+The book's format and versions are its own, apart from the weights':
+raise `book::FORMAT` when the file's layout changes; versions start again
+at 1.
 
 ## Playing
 
@@ -411,7 +436,7 @@ FS_BOT_TOKEN=fsbm_... kuroobi-flipsight [--weights DIR] [--threads N] [--pause N
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--weights <dir>` | the files the GUI uses | Folder holding `endgame.zst`, `eval.zst` and `book.txt` |
+| `--weights <dir>` | the files the GUI uses | Folder holding `endgame.zst`, `eval.zst` and `book.zst` |
 | `--threads <n>` | half the GUI's setting | Threads for each leg's engine, as FlipSight counts and limits them (declared to the site); a match's two legs think at once, so it takes twice that |
 | `--book` | off | Use the opening book |
 | `--margin <s>` | 2.0 | Seconds kept back from the clock on every move, on top of the 2 s the engine keeps of any clock |

@@ -16,6 +16,7 @@ import { EditBoard, EditDock, EditTools, boardText, useBoardEdit, useEditKeys } 
 import { Board, type Cell } from './components/board';
 import { EvalGraph, MoveScrub, ScoreRow, StoneDot, srcIsBook, srcLabel } from './components/data';
 import { useWeights, weightsDot } from './Weights';
+import { bookDot, useBookFile } from './BookFile';
 import { Nav, NavRow, navLocal, ggsNav, Toasts, NAV_IDS, type NavId, type NavItem, type NavSection } from './components/ggs';
 import { Button, Progress, Segmented, Select, Toggle } from './components/primitives';
 import { BookDock, BookPane, BookTree, useBookBrowse } from './BookScreen';
@@ -100,6 +101,7 @@ export function App() {
   const [navRaw, setNavRaw] = useState<NavId>('play');
   const conn = connOf(ggs?.conn);
   const weights = useWeights();
+  const bookFile = useBookFile();
   // Nothing works without weights, so the app stays on the screen that gets them.
   const locked = !!weights?.lack;
   const nav = locked ? 'settings' : reachable(navRaw, conn, fs);
@@ -115,10 +117,6 @@ export function App() {
   const checkBook = useCallback(() => {
     void api.hasBook().then(setHasBook).catch(() => { /* engine not started yet */ });
   }, [setHasBook]);
-  useEffect(() => {
-    const off = onApp('resources-changed', checkBook);
-    return () => { void off.then((f) => f()); };
-  }, [checkBook]);
 
   useEngineSettings(g, prefs.learnGgs, prefs.bookTolLocal);
   useEngineTurn(g);
@@ -190,6 +188,11 @@ export function App() {
     if (wasLearning.current && !learning) reloadBook();
     wasLearning.current = learning;
   }, [learning, reloadBook]);
+  // Another book file: what was read of the one before is read again.
+  useEffect(() => {
+    const off = onApp('resources-changed', reloadBook);
+    return () => { void off.then((f) => f()); };
+  }, [reloadBook]);
   const { items: learnLog, reload: learnLogReload } = useLearnLog(
     isBook && bookTab === 'log', learning);
 
@@ -602,7 +605,7 @@ export function App() {
       <Nav items={navLocal()} ggsItems={ggsItems} conn={conn}
            sections={sections} active={nav} onSelect={setNav} locked={locked}
            footer={<NavRow item={{ id: 'settings', label: t('ggs.nav.settings'), icon: 'prefs', hint: keys('⌘,'),
-                                   dot: weightsDot(weights) && !isSettings ? 'gold' : undefined }}
+                                   dot: (weightsDot(weights) || bookDot(bookFile)) && !isSettings ? 'gold' : undefined }}
                            active={isSettings} onSelect={setNav} />} />
 
       <Main inset={dockOpen && hasDock}>
@@ -680,7 +683,7 @@ export function App() {
           )}
       </Toolbar>}
 
-        {isSettings ? <SettingsScreen weights={weights} cat={settingsCat} onCat={setSettingsCat} prefs={prefs}
+        {isSettings ? <SettingsScreen weights={weights} book={bookFile} cat={settingsCat} onCat={setSettingsCat} prefs={prefs}
                                        setPref={(k, v) => { setPref(k, v); markApplied(); }} snap={ggs}
                                        onLogin={() => setNav('ggs-login')}
                                        learn={{ on: g.learnOn, set: (on) => { setPref('learnLocal', on); markApplied(); },
