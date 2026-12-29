@@ -967,6 +967,8 @@ impl Bot {
             "engine": "KUROOBI",
             "os": std::env::consts::OS,
             "engine_threads": ctl.threads,
+            // The site keeps a bot offline until it tells what a match's two legs use together, 8 at most.
+            "threads_total": threads_total(ctl.threads),
             // One leg's: a match's two legs each have their own engine and tables.
             "hash_mb": self.tables_of(ctl.hash).table_mb().round(),
             "ponder": ctl.ponder && ctl.level.is_none(),
@@ -1274,6 +1276,11 @@ impl Bot {
             Reply::Failed(e) => log(&format!("environment not sent: {e}")),
         }
     }
+}
+
+/// A match's two legs think at once, each on its own engine with the bot's threads.
+fn threads_total(leg_threads: usize) -> usize {
+    leg_threads.max(1) * 2
 }
 
 /// Our state as the stream gives it: the last `state` event, kept current by `match` and `move` events.
@@ -2374,6 +2381,12 @@ mod tests {
     fn windows_names_its_cpu_and_memory() {
         assert!(cpu_name().is_some_and(|s| !s.is_empty()));
         assert!(play::env::total_memory() > 1 << 30);
+    }
+
+    #[test]
+    fn the_most_threads_a_leg_gets_fill_the_site_limit_for_a_match() {
+        assert_eq!(threads_total(manager::MAX_THREADS), 8);
+        assert_eq!(threads_total(1), 2);
     }
 
     #[test]

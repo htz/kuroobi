@@ -446,7 +446,7 @@ FS_BOT_TOKEN=fsbm_... kuroobi-flipsight [--weights DIR] [--threads N] [--pause N
 | Option | Default | Meaning |
 |---|---|---|
 | `--weights <dir>` | the files the GUI uses | Folder holding `endgame.zst`, `eval.zst` and `book.zst` |
-| `--threads <n>` | half the GUI's setting | Threads for each leg's engine, as FlipSight counts and limits them (declared to the site); a match's two legs think at once, so it takes twice that |
+| `--threads <n>` | half the GUI's setting, 4 at most | Threads for each leg's engine, 1 to 4. A match's two legs think at once, so it takes twice that; FlipSight allows a match 8 threads and is told both numbers |
 | `--book` | off | Use the opening book |
 | `--margin <s>` | 2.0 | Seconds kept back from the clock on every move, on top of the 2 s the engine keeps of any clock |
 | `--lag <s>` | 0.4 | First guess of the seconds a move loses to the stream and the network; measured from then on, and 1.1 times it (0.5 s at least) is kept back for each move still to play |

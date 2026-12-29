@@ -22,7 +22,8 @@ fn main() -> ExitCode {
         base: "https://othelloclub.com".into(),
         token,
         // Per leg: a match's two legs think at once on half the configured threads.
-        threads: (play::env::search_threads(&play::env::resources()) / 2).max(1),
+        threads: (play::env::search_threads(&play::env::resources()) / 2)
+            .clamp(1, flipsight::manager::MAX_THREADS),
         weights: None,
         use_book: false,
         margin: 2.0,
@@ -43,7 +44,12 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--base" => o.base = val(),
             "--weights" => o.weights = Some(PathBuf::from(val())),
-            "--threads" => o.threads = val().parse().unwrap_or(o.threads),
+            "--threads" => {
+                o.threads = val()
+                    .parse()
+                    .unwrap_or(o.threads)
+                    .clamp(1, flipsight::manager::MAX_THREADS)
+            }
             "--book" => o.use_book = true,
             "--margin" => o.margin = val().parse().unwrap_or(o.margin),
             "--lag" => o.lag = val().parse().unwrap_or(o.lag),

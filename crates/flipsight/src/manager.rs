@@ -358,7 +358,7 @@ fn who(token: &str) -> Result<Who, String> {
 /// A disconnected bot's records are read from the site at most this often.
 const SYNC_EVERY: Duration = Duration::from_secs(60);
 
-/// FlipSight's limit on one engine's threads.
+/// One leg's engine: FlipSight lets a match's two legs use 8 threads together.
 pub const MAX_THREADS: usize = 4;
 
 /// Matches at once this bot takes.

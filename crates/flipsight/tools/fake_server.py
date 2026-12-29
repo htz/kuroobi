@@ -273,6 +273,9 @@ class H(BaseHTTPRequestHandler):
                 return
             if a == "agent_environment":
                 print("ENVIRONMENT", json.dumps(req["environment"]), flush=True)
+                total = req["environment"].get("threads_total")
+                if type(total) is not int or not 1 <= total <= 8:
+                    return self.reply(400, {"ok": False, "error": "threads_total_required"})
                 return self.reply(200, {"ok": True})
             m = matches.get(req.get("match_id"))
             if a == "agent_accept":
