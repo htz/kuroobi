@@ -885,7 +885,8 @@ impl Engine {
             JobStep::Search(b) => {
                 let saved_solve = self.config.solve_empties;
                 self.config.solve_empties = saved_solve.min(20);
-                let v = self.value_at(&b, learn_depth, None);
+                // `b` is one move past the position being valued: an even depth from there, as the book's own.
+                let v = self.value_at(&b, learn_depth.saturating_sub(1), None);
                 self.config.solve_empties = saved_solve;
                 job.feed(v.value);
                 None
